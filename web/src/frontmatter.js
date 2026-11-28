@@ -123,8 +123,9 @@ export function split(text) {
 
 /** Reassemble a note; an empty raw block gives just the body. */
 export function join(raw, body) {
+    // Without front matter the body is the whole note, kept exactly.
+    if (!raw.trim()) return body;
     const cleanBody = body.replace(/^\n+/, '');
-    if (!raw.trim()) return cleanBody;
     let out = '---\n' + raw;
     if (!out.endsWith('\n')) out += '\n';
     out += '---\n';

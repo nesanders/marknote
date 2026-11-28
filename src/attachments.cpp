@@ -117,6 +117,18 @@ QString uniqueName(const QString &dir, const QString &fileName)
     }
 }
 
+bool isEmptyBlock(const QString &markdown)
+{
+    static const QRegularExpression re(u"^\\s*\\[📎\\]\\(\\s*\\)\\s*$"_s);
+    return re.match(markdown).hasMatch();
+}
+
+bool isImageName(const QString &fileName)
+{
+    static const QRegularExpression re(u"\\.(png|jpe?g|gif|webp|svg|avif|bmp)$"_s, QRegularExpression::CaseInsensitiveOption);
+    return re.match(fileName).hasMatch();
+}
+
 QString attach(const QString &notePath, const QString &source, QString *error)
 {
     const QFileInfo src(source);
@@ -176,6 +188,9 @@ QString kindOf(const QMimeType &mime, const QString &fileName)
 
 QVariantMap AttachmentHelper::info(const QUrl &note, const QString &markdown) const
 {
+    if (Attachments::isEmptyBlock(markdown)) {
+        return {{u"valid"_s, true}, {u"empty"_s, true}};
+    }
     const auto att = Attachments::parse(markdown);
     if (!att) {
         return {{u"valid"_s, false}};
@@ -225,4 +240,43 @@ QString AttachmentHelper::attach(const QUrl &note, const QUrl &file)
         Q_EMIT statusMessage(error);
     }
     return md;
+}
+
+QString AttachmentHelper::attachDropped(const QUrl &note, const QUrl &file)
+{
+    const QString md = attach(note, file);
+    if (md.isEmpty() || !Attachments::isImageName(file.fileName())) {
+        return md;
+    }
+    // "[📎 name](link)" -> "![name](link)"
+    const auto att = Attachments::parse(md);
+    if (!att) {
+        return md;
+    }
+    QString alt = QFileInfo(att->name).completeBaseName();
+    alt.remove(QRegularExpression(u"[\\[\\]\\\\]"_s));
+    return u"![%1](%2)"_s.arg(alt, md.mid(md.indexOf(u"]("_s) + 2).chopped(1));
+}
+
+QString AttachmentHelper::emptyBlock() const
+{
+    return Attachments::emptyBlock.toString();
+}
+
+void AttachmentHelper::requestFile(QObject *block)
+{
+    Q_EMIT fileRequested(block);
+}
+
+void AttachmentHelper::dropFiles(QObject *block, const QList<QUrl> &urls, bool replace)
+{
+    QList<QUrl> files;
+    for (const QUrl &url : urls) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
+            files << url;
+        }
+    }
+    if (!files.isEmpty()) {
+        Q_EMIT filesDropped(block, files, replace);
+    }
 }

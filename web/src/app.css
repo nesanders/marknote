@@ -278,7 +278,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .rendered p { margin-top: 0; margin-bottom: 0.8em; }
 .rendered ul, .rendered ol { padding-left: 1.6em; }
 .rendered li { margin: 0.15em 0; }
-.rendered li.task-item { list-style: none; margin-left: -1.4em; }
+.rendered li.task-item { list-style: none; margin: 0.3em 0 0.3em -1.4em; }
+/* A list under a checklist item: indented by a checkbox and its gap, like the desktop. */
+.rendered li.task-item > ul, .rendered li.task-item > ol { padding-left: 3.15em; margin: 0.3em 0 0; }
 .rendered li.task-item > p { margin: 0; }
 .rendered input.task { width: 1.1em; height: 1.1em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); }
 .rendered blockquote { border-left: 3px solid var(--accent); margin-left: auto; padding: 0.1em 0 0.1em 1em; color: var(--muted); }
@@ -570,3 +572,10 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .attachment-card .att-download:hover { background: var(--hover); color: var(--accent-strong); }
 .attachment-card.missing { opacity: 0.65; border-style: dashed; }
 .cm-rendered-attachment { cursor: text; }
+
+/* Editor: nested list items indented like the rendered view; checklist rows get a little more room. */
+.cm-list-indent { display: inline-block; white-space: pre; }
+.cm-line.cm-task-line { padding-top: 0.12em; padding-bottom: 0.12em; }
+.attachment-card.attachment-empty { border-style: dashed; cursor: pointer; background: transparent; }
+.attachment-card.attachment-empty .att-name { font-weight: 500; color: var(--muted); }
+.attachment-card.attachment-empty:hover, .attachment-card.drop-target { border-color: var(--accent); background: var(--hover); }

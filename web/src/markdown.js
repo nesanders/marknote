@@ -7,7 +7,7 @@
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
-import { parseAttachment } from './attachments.js';
+import { parseAttachment, isEmptyAttachment } from './attachments.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
 
@@ -44,11 +44,18 @@ md.renderer.rules.html_inline = (tokens, idx) => tokens[idx].content;
 md.core.ruler.after('inline', 'marknote_attachments', (state) => {
     const tokens = state.tokens;
     for (let i = 0; i + 2 < tokens.length; ++i) {
-        if (tokens[i].type !== 'paragraph_open' || tokens[i].hidden || tokens[i + 1].type !== 'inline' || tokens[i + 2].type !== 'paragraph_close') continue;
+        // Top-level paragraphs only (not in a quote or list), as on the desktop.
+        if (tokens[i].type !== 'paragraph_open' || tokens[i].level !== 0 || tokens[i + 1].type !== 'inline' || tokens[i + 2].type !== 'paragraph_close') continue;
+        const line = tokens[i].map ? tokens[i].map[0] + (state.env?.lineOffset ?? 0) : -1;
+        if (isEmptyAttachment(tokens[i + 1].content)) {
+            const t = new state.Token('html_block', '', 0);
+            t.content = `<div class="attachment attachment-empty" data-line="${line}" role="button">📎 Drop a file here, or click to choose a file</div>\n`;
+            tokens.splice(i, 3, t);
+            continue;
+        }
         const att = parseAttachment(tokens[i + 1].content);
         if (!att) continue;
         const t = new state.Token('html_block', '', 0);
-        const line = tokens[i].map ? tokens[i].map[0] + (state.env?.lineOffset ?? 0) : -1;
         t.content = `<div class="attachment" data-attachment="${md.utils.escapeHtml(att.href)}" data-name="${md.utils.escapeHtml(att.name)}" data-line="${line}">📎 ${md.utils.escapeHtml(att.name)}</div>\n`;
         tokens.splice(i, 3, t);
     }

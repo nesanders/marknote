@@ -28,6 +28,8 @@ BlockTemplate {
         void root.refresh;
         return AttachmentHelper.info(NavigationController.noteFullPath, root.attachmentMd);
     }
+    // An empty attachment block ("[📎]()"): a drop zone that a file fills in.
+    readonly property bool isEmpty: root.info.empty ?? false
     readonly property bool missing: !root.info.exists
     readonly property bool onDrive: (root.info.driveId ?? "").length > 0
 
@@ -46,10 +48,74 @@ BlockTemplate {
     }
 
     blockComponent: Item {
-        implicitHeight: card.implicitHeight
+        implicitHeight: root.isEmpty ? emptyCard.implicitHeight : card.implicitHeight
+
+        // Files dropped on a card go below it; on an empty block, in its place.
+        DropArea {
+            id: dropArea
+            anchors.fill: parent
+            z: 10
+            keys: ["text/uri-list"]
+            onDropped: (drop) => {
+                if (drop.hasUrls) {
+                    AttachmentHelper.dropFiles(root.block, drop.urls, root.isEmpty);
+                    drop.accept(Qt.CopyAction);
+                }
+            }
+        }
+
+        QQC2.Control {
+            id: emptyCard
+
+            visible: root.isEmpty
+            width: Math.min(parent.width, Kirigami.Units.gridUnit * 34)
+            padding: Kirigami.Units.largeSpacing
+            hoverEnabled: true
+
+            Accessible.role: Accessible.Button
+            Accessible.name: i18nc("@action:button", "Attach a file")
+
+            background: Rectangle {
+                radius: Kirigami.Units.cornerRadius * 2
+                color: dropArea.containsDrag || emptyCard.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.10) : "transparent"
+                border.width: root.isSelected || dropArea.containsDrag ? 2 : 1
+                border.color: root.isSelected || dropArea.containsDrag ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.25)
+
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onTapped: AttachmentHelper.requestFile(root.block)
+                }
+            }
+
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.largeSpacing
+                Kirigami.Icon {
+                    source: "mail-attachment"
+                    implicitWidth: Kirigami.Units.iconSizes.medium
+                    implicitHeight: implicitWidth
+                    opacity: 0.6
+                }
+                ColumnLayout {
+                    spacing: 0
+                    Layout.fillWidth: true
+                    QQC2.Label {
+                        text: i18nc("@info empty attachment block", "Drop a file here")
+                        font.weight: Font.DemiBold
+                        color: Kirigami.Theme.disabledTextColor
+                    }
+                    QQC2.Label {
+                        text: i18nc("@info empty attachment block", "or click to choose a file")
+                        font: Kirigami.Theme.smallFont
+                        color: Kirigami.Theme.disabledTextColor
+                    }
+                }
+            }
+        }
 
         QQC2.Control {
             id: card
+
+            visible: !root.isEmpty
 
             width: Math.min(parent.width, Kirigami.Units.gridUnit * 34)
             padding: Kirigami.Units.largeSpacing

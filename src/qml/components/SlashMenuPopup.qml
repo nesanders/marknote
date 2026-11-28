@@ -27,12 +27,13 @@ Popup {
         { group: i18n("Lists"), md: "-", name: i18n("Bullet List"), type: "unordered_list", icon: "format-list-unordered", description: i18n("Unordered bulleted list") },
         { group: i18n("Lists"), md: "1.", name: i18n("Numbered List"), type: "ordered_list", icon: "format-list-ordered", description: i18n("Numbered sequential list") },
         { group: i18n("Lists"), md: "- [ ]", name: i18n("Checklist"), type: "task_list", icon: "view-list-details", description: i18n("Task list with checkboxes") },
-        { group: i18n("Lists"), md: "todo", name: i18n("To-do list"), type: "todo", icon: "checkbox", description: i18n("Checklist with due dates and a Done section") },
+        { group: i18n("Lists"), md: "todo", name: i18n("To-Do List"), type: "todo", icon: "checkbox", description: i18n("Checklist with due dates and a Done section") },
         { group: i18n("Blocks"), md: ">", name: i18n("Quote"), type: "blockquote", icon: "format-text-blockquote", description: i18n("Quote or callout block") },
         { group: i18n("Blocks"), md: "```", name: i18n("Code Block"), type: "code", icon: "code-context", description: i18n("Code snippet with syntax") },
         { group: i18n("Blocks"), md: "```mermaid", name: i18n("Mermaid Diagram"), type: "mermaid", icon: "view-preview", description: i18n("Flowchart, sequence, or architecture diagram") },
         { group: i18n("Blocks"), md: "---", name: i18n("Divider"), type: "divider", icon: "insert-horizontal-rule", description: i18n("Horizontal dividing line") },
         { group: i18n("Blocks"), md: "|", name: i18n("Table"), type: "table", icon: "insert-table", description: i18n("Tabular data grid") },
+        { group: i18n("Blocks"), md: "attachment", name: i18n("Attachment"), type: "attachment", icon: "mail-attachment", description: i18n("An empty attachment block to drop a file on") },
         { group: i18n("Blocks"), md: "file", name: i18n("File…"), type: "file", icon: "mail-attachment", description: i18n("Attach a file to this note") },
         { group: "", md: "Esc", name: i18n("Close menu"), type: "close", icon: "dialog-close", description: i18n("Dismiss this menu") }
     ]

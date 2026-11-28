@@ -239,3 +239,23 @@ test('manual order: KDE list format, placing, renaming, new notes last', async (
     await lib.createNote(null, 'AAA new');
     assert.equal(top().at(-1), 'AAA new');
 });
+
+test('moving a note takes its own attachments along, not shared ones', async () => {
+    const { drive, lib } = await setup();
+    const trip = byTitle(lib, 'Trip to Lisbon');
+    const overhaul = byTitle(lib, 'Marknote overhaul');
+    await lib.readNote(trip.id);
+    await lib.move(trip.id, overhaul.id);
+    assert.equal(trip.movedFiles, 1);
+    const pdf = [...drive.nodes.values()].find((n) => n.name === 'Itinerary.pdf');
+    assert.deepEqual(pdf.parents, [overhaul.id]);
+    assert.ok(lib.files.has('Marknote overhaul/Itinerary.pdf'));
+    assert.deepEqual(lib.resolveImage(trip.id, 'Itinerary.pdf'), { path: 'Marknote overhaul/Itinerary.pdf' });
+
+    // A file another note next to it also links stays where it is.
+    const other = await lib.createNote(overhaul.id, 'Also links');
+    await lib.saveNote(other.id, '# Also links\n\n[📎 Itinerary.pdf](Itinerary.pdf)\n');
+    await lib.move(trip.id, null);
+    assert.equal(trip.movedFiles, 0);
+    assert.deepEqual([...drive.nodes.values()].find((n) => n.name === 'Itinerary.pdf').parents, [overhaul.id]);
+});

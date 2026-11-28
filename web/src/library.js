@@ -977,6 +977,27 @@ export class Library extends EventTarget {
         return false;
     }
 
+    /**
+     * The files next to a note that only it links to (attachments, images):
+     * they move with the note, so its relative links keep working. Files that
+     * another note in the same folder also links to stay.
+     */
+    ownFiles(id) {
+        const item = this.items.get(id);
+        const text = this.texts.get(id);
+        if (!item || item.isFolder || text === undefined) return [];
+        const notePath = this.pathOf(id);
+        const dirOf = (p) => p.split('/').slice(0, -1).join('/');
+        const targets = (t) => [...(t ?? '').matchAll(/\]\(\s*(<[^>\n]+>|[^\s)]+)/g)].map((m) => m[1].replace(/^<|>$/g, ''));
+        const resolve = (src, path) => resolveAssetPath(src, path, this.notebook?.name ?? '', this.files).path;
+        const mine = new Set(targets(text).map((src) => resolve(src, notePath)).filter((p) => p && dirOf(p) === dirOf(notePath)));
+        for (const other of this.items.values()) {
+            if (other.id === id || other.isFolder || other.parentId !== item.parentId) continue;
+            for (const src of targets(this.texts.get(other.id))) mine.delete(resolve(src, this.pathOf(other.id)));
+        }
+        return [...mine].map((p) => this.files.get(p)).filter(Boolean);
+    }
+
     async move(id, toParentId) {
         const item = this.items.get(id);
         if (item.parentId === toParentId) return item;
@@ -984,11 +1005,23 @@ export class Library extends EventTarget {
         const names = this.siblingsNames(toParentId);
         if (names.has(item.name)) throw new Error(`“${item.title}” already exists there.`);
         const to = toParentId ?? this.notebook.id;
+        // A note's own attachments and images go with it (unless the name is taken there).
+        const destDir = toParentId ? this.pathOf(toParentId) : '';
+        const own = this.ownFiles(id).filter((f) => !this.files.has(destDir ? `${destDir}/${f.name}` : f.name) && !names.has(f.name));
         await this.guard(() => this.drive.move(id, item.driveParentId, to));
         item.parentId = toParentId;
         item.driveParentId = to;
-        if (item.isFolder) this.reindexFiles();
+        for (const f of own) {
+            try {
+                await this.guard(() => this.drive.move(f.id, f.parentId, to));
+                f.parentId = to;
+            } catch {
+                // the note moved; this file stays where it was
+            }
+        }
+        if (item.isFolder || own.length) this.reindexFiles();
         this.emit('tree');
+        item.movedFiles = own.length;
         return item;
     }
 

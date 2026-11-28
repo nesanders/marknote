@@ -3,6 +3,8 @@
 
 #include "imagelinks.h"
 
+#include "../attachments.h"
+
 #include "crypto/vaults.h"
 
 #include <QDateTime>
@@ -156,6 +158,28 @@ Report rewriteFile(const QString &notePath, const Rewriter &fn)
 
 } // namespace
 
+namespace
+{
+/// Whether a note in @p dir (other than ones already moved away) links @p file.
+bool linkedFromOtherNote(const QString &dir, const QString &file)
+{
+    const QStringList notes = QDir(dir).entryList({u"*.md"_s}, QDir::Files);
+    for (const QString &name : notes) {
+        bool ok = false;
+        const QString text = readText(QDir(dir).filePath(name), &ok);
+        if (!ok) {
+            continue;
+        }
+        for (const Link &link : find(text)) {
+            if (resolve(link.target, dir) == QDir::cleanPath(file)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+}
+
 QList<Link> find(const QString &text)
 {
     QList<Link> out;
@@ -171,8 +195,24 @@ QList<Link> find(const QString &text)
         if (inCode || m.captured(1).isEmpty()) {
             continue;
         }
-        out.append({m.capturedStart(1), m.capturedEnd(1), m.captured(1)});
+        out.append({m.capturedStart(1), m.capturedEnd(1), m.captured(1), false});
     }
+    // Attachments (docs/attachments.md): "[📎 name](target)", also moved with notes.
+    static const QRegularExpression attachment(u"(?<!!)\\[📎[^\\]\\n]*\\]\\([ \\t]*(<[^>\\n]*>|[^\\s()]+)"_s);
+    auto at = attachment.globalMatch(text);
+    while (at.hasNext()) {
+        const auto m = at.next();
+        const qsizetype start = m.capturedStart();
+        const bool inCode = std::any_of(code.cbegin(), code.cend(), [start](const auto &r) {
+            return start >= r.first && start < r.second;
+        });
+        if (!inCode && !m.captured(1).isEmpty()) {
+            out.append({m.capturedStart(1), m.capturedEnd(1), m.captured(1), true});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Link &a, const Link &b) {
+        return a.from < b.from;
+    });
     return out;
 }
 
@@ -286,11 +326,15 @@ Report noteMoved(const QString &oldNotePath, const QString &newNotePath, const Q
             return relativeLink(newDir, image); // keep pointing at the same place
         }
         const QFileInfo info(image);
-        const bool ownImage = info.absolutePath() == oldDir && info.fileName().startsWith(noteBase + u'_');
+        // An attachment next to the note goes with it, unless another note
+        // there links it too (then the link is pointed back at it).
+        const bool ownAttachment = link.attachment && info.absolutePath() == oldDir && !linkedFromOtherNote(oldDir, image);
+        const bool ownImage = ownAttachment || (info.absolutePath() == oldDir && info.fileName().startsWith(noteBase + u'_'));
         if (ownImage) {
             QString target = QDir(newDir).filePath(info.fileName());
             if (QFileInfo::exists(target)) {
-                target = attachmentPath(newDir, noteBase, info.suffix());
+                target = ownAttachment ? QDir(newDir).filePath(Attachments::uniqueName(newDir, info.fileName()))
+                                       : attachmentPath(newDir, noteBase, info.suffix());
             }
             if (QFile::rename(image, target)) {
                 ++report.moved;

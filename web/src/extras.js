@@ -4,7 +4,7 @@
 // Rendering that needs large libraries, loaded only when a note uses it:
 // KaTeX for math, Mermaid for diagrams. Also fills in images.
 
-import { fillAttachmentCard } from './attachments.js';
+import { fillAttachmentCard, fillEmptyCard } from './attachments.js';
 
 let katexPromise = null;
 let mermaidPromise = null;
@@ -94,6 +94,10 @@ export async function enhance(container, { images, attachments } = {}) {
                 img.replaceWith(span);
             }
         })());
+    }
+    for (const el of container.querySelectorAll('.attachment-empty:not([data-done])')) {
+        el.dataset.done = '1';
+        fillEmptyCard(el);
     }
     for (const el of container.querySelectorAll('.attachment[data-attachment]:not([data-done])')) {
         el.dataset.done = '1';

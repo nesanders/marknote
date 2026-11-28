@@ -164,6 +164,22 @@ private Q_SLOTS:
         QVERIFY(QFile::exists(s + u"/A/shared.png"_s));
     }
 
+    void testMovingANoteTakesItsAttachments()
+    {
+        const QString s = freshStorage();
+        write(s + u"/A/Report.pdf"_s, "own");
+        write(s + u"/A/Shared.pdf"_s, "shared");
+        write(s + u"/A/Other.md"_s, "[📎 Shared.pdf](Shared.pdf)\n");
+        write(s + u"/A/Note.md"_s, "[📎 Report.pdf](Report.pdf)\n\n[📎 Shared.pdf](Shared.pdf)\n\n![web](https://e.com/x.png)\n");
+        QDir().mkpath(s + u"/A/Sub"_s);
+        QVERIFY(QFile::rename(s + u"/A/Note.md"_s, s + u"/A/Sub/Note.md"_s));
+        const auto r = ImageLinks::noteMoved(s + u"/A/Note.md"_s, s + u"/A/Sub/Note.md"_s, s + u"/A"_s, s + u"/A"_s);
+        QCOMPARE(r.moved, 1);
+        QCOMPARE(read(s + u"/A/Sub/Note.md"_s), u"[📎 Report.pdf](Report.pdf)\n\n[📎 Shared.pdf](../Shared.pdf)\n\n![web](https://e.com/x.png)\n"_s);
+        QCOMPARE(read(s + u"/A/Sub/Report.pdf"_s), u"own"_s);
+        QVERIFY(QFile::exists(s + u"/A/Shared.pdf"_s)); // Other.md links it too
+    }
+
     void testMovingANoteToAnotherNotebookCopiesSharedImages()
     {
         const QString s = freshStorage();

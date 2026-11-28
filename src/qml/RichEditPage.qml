@@ -284,9 +284,11 @@ EditPage {
         if (md.length === 0) {
             return;
         }
-        CommandManager.insertBlockBelow(target, md);
+        // Replacing the empty paragraph (or empty attachment block) is one undo step.
         if (replace) {
-            CommandManager.removeBlocks([target]);
+            CommandManager.replaceBlock(target, md);
+        } else {
+            CommandManager.insertBlockBelow(target, md);
         }
     }
 
@@ -299,10 +301,17 @@ EditPage {
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: {
             close();
+            if (root.pendingDrop) {
+                const drop = root.pendingDrop;
+                root.pendingDrop = null;
+                root.finishDrop(drop.block, drop.urls, drop.replace);
+                return;
+            }
             attachDialog.open();
         }
         onRejected: {
             close();
+            root.pendingDrop = null;
             root.attachTarget = null;
         }
     }
@@ -317,8 +326,46 @@ EditPage {
         onRejected: root.attachTarget = null
     }
 
+    // Files dropped on the note (or on an empty attachment block): images go
+    // in as images, other files as attachments, one block each, one undo step.
+    property var pendingDrop: null // {block, urls, replace} while the encrypted-notebook question is open
+
+    function dropFiles(block, urls, replace: bool): void {
+        if (Vaults.isEncrypted(root.noteFullPath.toString())) {
+            root.pendingDrop = { block: block, urls: urls, replace: replace };
+            attachEncryptedDialog.open();
+            return;
+        }
+        root.finishDrop(block, urls, replace);
+    }
+
+    function finishDrop(block, urls, replace: bool): void {
+        let parts = [];
+        for (const url of urls) {
+            const md = AttachmentHelper.attachDropped(root.noteFullPath, url);
+            if (md.length > 0) {
+                parts.push(md);
+            }
+        }
+        if (!block || parts.length === 0) {
+            return;
+        }
+        const markdown = parts.join("\n\n");
+        if (replace) {
+            CommandManager.replaceBlock(block, markdown);
+        } else {
+            CommandManager.insertBlockBelow(block, markdown);
+        }
+    }
+
     Connections {
         target: AttachmentHelper
+        function onFileRequested(block): void {
+            root.startAttach(block, true);
+        }
+        function onFilesDropped(block, urls, replace: bool): void {
+            root.dropFiles(block, urls, replace);
+        }
         function onStatusMessage(message: string): void {
             const window = root.Window.window;
             if (window && window.showPassiveNotification) {
@@ -683,6 +730,15 @@ EditPage {
             root.startAttach(currentBlock, wasEmpty);
             return;
         }
+        if (item.type === "attachment") {
+            // An empty attachment block, in place of the empty paragraph (one undo step).
+            if (wasEmpty) {
+                CommandManager.replaceBlock(currentBlock, AttachmentHelper.emptyBlock());
+            } else {
+                CommandManager.insertBlockBelow(currentBlock, AttachmentHelper.emptyBlock());
+            }
+            return;
+        }
 
         root.insertBlockBelow(currentBlock, item.type);
 
@@ -705,6 +761,10 @@ EditPage {
     function insertBlockBelow(currentBlock, type: string): void {
         if (type === "file") {
             root.startAttach(currentBlock, false);
+            return;
+        }
+        if (type === "attachment") {
+            CommandManager.insertBlockBelow(currentBlock, AttachmentHelper.emptyBlock());
             return;
         }
         CommandManager.insertParagraphBelow(currentBlock, "");

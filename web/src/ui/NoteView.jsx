@@ -6,8 +6,8 @@ import * as FM from '../frontmatter.js';
 import { renderMarkdown } from '../markdown.js';
 import * as Todo from '../todo.js';
 import { openDuePicker, closeDuePicker } from './duepicker.js';
-import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow } from './slash.js';
-import { attachmentMarkdown } from '../attachments.js';
+import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
+import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
@@ -56,23 +56,46 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
 
     const resolveAttachment = (src) => library.resolveAttachment(item.id, src);
 
-    // Files attached below the cursor (docs/attachments.md), in the order picked.
-    const addFiles = async (files) => {
+    // Where chosen files go: {pos} in the editor (an empty attachment block
+    // there is filled), {line} in the rendered view, or null (below the cursor).
+    const attachTarget = useRef(null);
+    const chooseFile = (target = null) => {
+        attachTarget.current = target;
+        attachInput.current?.click();
+    };
+
+    // Files attached (docs/attachments.md), in the order picked or dropped.
+    const addFiles = async (files, target = attachTarget.current) => {
+        attachTarget.current = null;
         if (!files.length) return;
         if (library.vault && !confirm('Attachments are not encrypted: the file is stored on Google Drive as it is. Attach anyway?')) return;
         let after = null; // each one goes after the previous one
+        let line = target?.line ?? null;
         for (const file of files) {
             setUploading((n) => n + 1);
             try {
                 const { name, link } = await library.addAttachment(item.id, file);
                 const md = attachmentMarkdown(name, link);
                 if (viewRef.current) {
-                    after = insertBlockBelow(viewRef.current, md, after);
+                    after = after === null && target?.pos !== undefined && target?.pos !== null
+                        ? fillOrInsert(viewRef.current, md, target.pos)
+                        : insertBlockBelow(viewRef.current, md, after);
                 } else {
-                    // The editor was closed during the upload: add it at the end of the note.
+                    // The rendered view (or the editor closed during the upload):
+                    // into the empty block it was dropped on, else at the end.
                     const latest = FM.split(library.text(item.id) ?? '');
-                    const body = latest.body.replace(/\s*$/, '');
-                    await library.saveNote(item.id, FM.join(latest.raw, `${body}${body ? '\n\n' : ''}${md}\n`));
+                    const lines = latest.body.split('\n');
+                    if (line !== null && isEmptyAttachment(lines[line] ?? '')) {
+                        lines[line] = md;
+                    } else if (line !== null && line < lines.length) {
+                        lines.splice(line + 1, 0, '', md);
+                        line += 2;
+                    } else {
+                        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+                        lines.push(...(lines.length ? ['', md] : [md]), '');
+                        line = null;
+                    }
+                    await library.saveNote(item.id, FM.join(latest.raw, lines.join('\n')));
                     setText(library.text(item.id));
                 }
             } catch (e) {
@@ -237,6 +260,11 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             });
             return;
         }
+        const empty = e.target.closest('.attachment-empty');
+        if (empty) {
+            chooseFile({ line: Number(empty.dataset.line) });
+            return;
+        }
         const sort = e.target.closest('[data-todo-sort]');
         if (sort) {
             const body = Todo.apply(split.body, { type: 'sort', line: Number(sort.dataset.line), sort: sort.dataset.todoSort });
@@ -308,12 +336,8 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                 <>
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
-                        onFile={() => attachInput.current?.click()} onImageFiles={addImages} />
-                    <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"
-                        onChange={(e) => {
-                            addFiles([...e.target.files]);
-                            e.target.value = '';
-                        }} />
+                        onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onImageFiles={addImages}
+                        onAttachFiles={(files, pos) => addFiles(files, { pos })} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
                             addImages([...e.target.files]);
@@ -329,7 +353,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                                             <button role="menuitemradio" aria-checked={blockMenu.current === b.label} class={blockMenu.current === b.label ? 'on' : ''}
                                                 onClick={() => {
                                                     setBlockMenu(null);
-                                                    if (viewRef.current) applyBlockType(viewRef.current, b.label, () => fileInput.current?.click(), () => attachInput.current?.click());
+                                                    if (viewRef.current) applyBlockType(viewRef.current, b.label, () => fileInput.current?.click(), () => chooseFile());
                                                 }}>
                                                 <span>{b.label}</span>{b.hint && <code>{b.hint}</code>}
                                             </button>
@@ -354,10 +378,29 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                     </div>
                 </>
             ) : (
-                <article class="rendered" ref={articleRef} onClick={onContentClick} onKeyDown={onContentKey} onToggleCapture={onToggleDetails}
+                <article class="rendered" ref={articleRef} onClick={onContentClick} onKeyDown={onContentKey}
+                    onDragOver={(e) => {
+                        if (!e.dataTransfer?.types?.includes('Files')) return;
+                        e.preventDefault();
+                        e.target.closest?.('.attachment-empty')?.classList.add('drop-target');
+                    }}
+                    onDragLeave={(e) => e.target.closest?.('.attachment-empty')?.classList.remove('drop-target')}
+                    onDrop={(e) => {
+                        const files = [...(e.dataTransfer?.files ?? [])];
+                        if (!files.length) return;
+                        e.preventDefault();
+                        const empty = e.target.closest?.('.attachment-empty');
+                        empty?.classList.remove('drop-target');
+                        addFiles(files, empty ? { line: Number(empty.dataset.line) } : null);
+                    }} onToggleCapture={onToggleDetails}
                     onDblClick={(e) => !e.target.closest('a,input,button,summary') && setEditing(true)}
                     dangerouslySetInnerHTML={{ __html: html || '<p class="hint">Empty note. Tap ✎ to write.</p>' }} />
             ))}
+            <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"
+                onChange={(e) => {
+                    addFiles([...e.target.files]);
+                    e.target.value = '';
+                }} />
         </section>
     );
 }

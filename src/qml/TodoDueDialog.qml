@@ -35,7 +35,7 @@ Item {
             onTriggered: root.picked(TodoHelper.addDays(TodoHelper.today(), 1))
         }
         QQC2.MenuItem {
-            text: i18nc("@action:inmenu due date", "Next week")
+            text: i18nc("@action:inmenu due date", "Next Week")
             icon.name: "go-last"
             onTriggered: root.picked(TodoHelper.addDays(TodoHelper.today(), 7))
         }

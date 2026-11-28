@@ -22,6 +22,7 @@ struct Link {
     qsizetype from = 0; ///< position of the destination in the text (inside the parentheses)
     qsizetype to = 0;
     QString target; ///< as written, e.g. "a%20b.png", "<a b.png>", "file:///…"
+    bool attachment = false; ///< an attachment "[📎 name](target)" rather than an image
 };
 
 struct Report {

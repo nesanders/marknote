@@ -6,6 +6,7 @@
 
 import * as Todo from '../todo.js';
 import { dispatchBody } from './todoedit.js';
+import { isEmptyAttachment } from '../attachments.js';
 
 /** [label, section, markdown hint, text to insert ("|" marks the cursor)] */
 const BLOCKS = [
@@ -24,11 +25,12 @@ const BLOCKS = [
     ['Math', 'Blocks', '$$', '$$\n|\n$$'],
     ['Diagram (Mermaid)', 'Blocks', '```mermaid', '```mermaid\ngraph TD\n    A[Start] --> B[Next]|\n```'],
     ['Image…', 'Blocks', '![]()', null],
+    ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n|'],
     ['File…', 'Blocks', '📎', null],
 ];
 
 const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks'].map((name, rank) => [name, { name, rank }]));
-const KEYWORDS = { 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
+const KEYWORDS = { Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
 export function slashSource(onImage, onFile) {
     return (context) => {
@@ -86,7 +88,7 @@ const ANY_PREFIX = /^([ \t]*)(#{1,6} |[-*+] \[[ xX]\] |\d+[.)] \[[ xX]\] |[-*+] 
 const LIST_TYPES = new Set(['Bulleted list', 'Numbered list', 'Checklist', 'To-do list']);
 
 /** Blocks that must not follow a paragraph line directly (they would join or change it). */
-const NEEDS_BLANK_BEFORE = new Set(['Table', 'Divider', 'File…']);
+const NEEDS_BLANK_BEFORE = new Set(['Table', 'Divider', 'File…', 'Attachment']);
 
 /** The last line (1-based) of the block around `n`: its to-do block, else its run of non-blank lines. */
 function blockEnd(state, n) {
@@ -192,4 +194,15 @@ export function insertBlockBelow(view, text, after = null) {
     view.dispatch({ changes, selection: { anchor } });
     view.focus();
     return pos.end;
+}
+
+/**
+ * Puts an attachment where `pos` is: into the empty attachment block on that
+ * line, else as a new block below. Returns the end of the inserted text.
+ */
+export function fillOrInsert(view, text, pos) {
+    const line = view.state.doc.lineAt(Math.min(pos, view.state.doc.length));
+    if (!isEmptyAttachment(line.text)) return insertBlockBelow(view, text, line.from);
+    view.dispatch({ changes: { from: line.from, to: line.to, insert: text } });
+    return line.from + text.length;
 }

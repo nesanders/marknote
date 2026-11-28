@@ -103,7 +103,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, resolveImage, resolveAttachment, onImage, onFile, onImageFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
     const host = useRef(null);
     const changeRef = useRef(onChange);
     changeRef.current = onChange;
@@ -117,8 +117,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
     attachRef.current = resolveAttachment;
     const fileRef = useRef(onFile);
     fileRef.current = onFile;
+    const attachFilesRef = useRef(onAttachFiles);
+    attachFilesRef.current = onAttachFiles;
     const mode = useRef(new Compartment());
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src })), todoBlocks(), EditorView.editorAttributes.of({ class: 'cm-live' })] : [EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), EditorView.editorAttributes.of({ class: 'cm-live' })] : [EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.()) }];
@@ -148,12 +150,18 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
                             return true;
                         },
                         drop(e, view) {
-                            const files = [...(e.dataTransfer?.files ?? [])].filter((f) => f.type.startsWith('image/'));
-                            if (!files.length || !filesRef.current) return false;
+                            // Images go in as images; other files as attachments where dropped.
+                            const all = [...(e.dataTransfer?.files ?? [])];
+                            const images = all.filter((f) => f.type.startsWith('image/'));
+                            const others = all.filter((f) => !f.type.startsWith('image/'));
+                            if (!all.length) return false;
                             e.preventDefault();
-                            const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-                            if (pos !== null) view.dispatch({ selection: { anchor: pos } });
-                            filesRef.current(files);
+                            const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length;
+                            if (images.length && filesRef.current) {
+                                view.dispatch({ selection: { anchor: pos } });
+                                filesRef.current(images);
+                            }
+                            if (others.length) attachFilesRef.current?.(others, pos);
                             return true;
                         },
                     }),

@@ -262,7 +262,7 @@ void TreeItem::groupAttachments(const QSharedPointer<MD::Document> &doc, const Q
             continue;
         }
         const QString text = lines.mid(start, end - start + 1).join(u'\n');
-        if (!Attachments::parse(text)) {
+        if (!Attachments::parse(text) && !Attachments::isEmptyBlock(text)) {
             continue;
         }
         auto raw = QSharedPointer<MD::RawHtml>::create();

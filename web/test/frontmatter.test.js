@@ -59,3 +59,10 @@ test('ids are sortable ULIDs; initial block has id and created', () => {
 test('tag normalization matches the desktop app', () => {
     assert.equal(FM.normalizeTag('  ##two words, x '), 'two-words-x');
 });
+
+test('a note without front matter keeps its leading blank lines', async () => {
+    const FM = await import('../src/frontmatter.js');
+    const text = '\n\nStarts lower\n';
+    const { raw, body } = FM.split(text);
+    assert.equal(FM.join(raw, body), text);
+});

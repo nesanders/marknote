@@ -276,6 +276,30 @@ Item {
         z: 99
     }
 
+    // Files dropped from a file manager anywhere on the note: one block each
+    // below the block they land on (images as images, other files as
+    // attachments; an empty attachment block takes them itself).
+    DropArea {
+        anchors.fill: parent
+        keys: ["text/uri-list"]
+        onDropped: (drop) => {
+            if (!drop.hasUrls || !richDocumentHandler.treeModel) {
+                return;
+            }
+            const contentY = drop.y - blockListView.y + blockListView.contentY;
+            let index = root.getIndexAtContentY(contentY);
+            let item = index >= 0 ? blockListView.itemAtIndex(index) : null;
+            if (!item && blockListView.count > 0) {
+                item = blockListView.itemAtIndex(blockListView.count - 1);
+            }
+            const block = item ? item.block : CommandManager.insertionTarget();
+            if (block) {
+                AttachmentHelper.dropFiles(block, drop.urls, false);
+                drop.accept(Qt.CopyAction);
+            }
+        }
+    }
+
     DelegateModel {
         id: treeDelegateModel
         model: richDocumentHandler.treeModel
