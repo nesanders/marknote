@@ -13,7 +13,7 @@ import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import { renderMarkdown } from '../markdown.js';
 import { renderMath, renderMermaid } from '../extras.js';
 import { toggleInEditor } from './todoedit.js';
-import { parseAttachment, fillAttachmentCard } from '../attachments.js';
+import { parseAttachment, fillAttachmentCard, isEmptyAttachment, fillEmptyCard } from '../attachments.js';
 
 // ---- widgets ----------------------------------------------------------------
 
@@ -91,6 +91,13 @@ class RenderedWidget extends WidgetType {
             el.innerHTML = renderMarkdown(this.source);
         } else if (this.kind === 'hr') {
             el.appendChild(document.createElement('hr'));
+        } else if (this.kind === 'attachment-empty') {
+            fillEmptyCard(el);
+            el.addEventListener('dragover', (e) => {
+                if (e.dataTransfer?.types?.includes('Files')) el.classList.add('drop-target');
+            });
+            el.addEventListener('dragleave', () => el.classList.remove('drop-target'));
+            el.addEventListener('drop', () => el.classList.remove('drop-target'));
         } else if (this.kind === 'attachment') {
             el.title = '';
             fillAttachmentCard(el, this.extra.name, {});
@@ -118,6 +125,11 @@ class RenderedWidget extends WidgetType {
         }
         el.addEventListener('mousedown', (e) => {
             if (e.target.closest?.('a')) return; // an attachment's Drive or download link
+            if (this.kind === 'attachment-empty') {
+                e.preventDefault();
+                this.extra.choose?.(view.posAtDOM(el)); // choose a file for this block
+                return;
+            }
             e.preventDefault();
             const pos = view.posAtDOM(el);
             view.dispatch({ selection: { anchor: Math.min(pos + (this.kind === 'hr' ? 0 : 1), view.state.doc.length) } });
@@ -162,7 +174,7 @@ function findMath(text) {
     return out;
 }
 
-function build(state, resolveImage, resolveAttachment) {
+function build(state, resolveImage, resolveAttachment, chooseFile) {
     const decos = [];
     const add = (from, to, deco) => decos.push(deco.range(from, to));
     const active = activeLines(state);
@@ -200,12 +212,16 @@ function build(state, resolveImage, resolveAttachment) {
             case 'Link': {
                 if (isActive(from)) return;
                 const ln = state.doc.lineAt(from);
+                if (isEmptyAttachment(ln.text) && /^\[📎/u.test(ln.text) && (ln.number === 1 || !state.doc.line(ln.number - 1).text.trim())) {
+                    add(ln.from, ln.to, Decoration.replace({ widget: new RenderedWidget('attachment-empty', '', { choose: chooseFile }), block: true }));
+                    return false;
+                }
                 const att = parseAttachment(ln.text);
                 // Only a paragraph of its own is a card (as in the rendered view):
                 // right under a text line it would continue that paragraph.
                 const prev = ln.number > 1 ? state.doc.line(ln.number - 1).text : '';
                 const next = ln.number < state.doc.lines ? state.doc.line(ln.number + 1).text : '';
-                if (att && !prev.trim() && (!next.trim() || /^\s{0,3}(#|>|[-*+]\s|\d+[.)]\s|```|~~~|<)/.test(next))) {
+                if (att && /^\[📎/u.test(ln.text) && !prev.trim() && (!next.trim() || /^\s{0,3}(#|>|[-*+]\s|\d+[.)]\s|```|~~~|<)/.test(next))) {
                     add(ln.from, ln.to, Decoration.replace({ widget: new RenderedWidget('attachment', att.href, { name: att.name, resolve: resolveAttachment }), block: true }));
                     return false;
                 }
@@ -237,6 +253,15 @@ function build(state, resolveImage, resolveAttachment) {
                 return false;
             }
             case 'ListMark': {
+                // Nested items: widen their leading spaces to a checkbox's width
+                // per level, as the desktop indents them (always, so lines keep their place).
+                const ln = state.doc.lineAt(from);
+                let depth = -1;
+                for (let p = node.node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth += 1;
+                if (depth > 0 && from > ln.from && !state.sliceDoc(ln.from, from).trim()) {
+                    add(ln.from, from, Decoration.mark({ class: 'cm-list-indent', attributes: { style: `width: ${depth * 1.75}em` } }));
+                }
+                if (node.node.parent?.getChild('Task')) add(ln.from, ln.from, line('cm-task-line'));
                 if (isActive(from)) return;
                 const item = node.node.parent;
                 const text = state.sliceDoc(from, to);
@@ -341,11 +366,11 @@ function* visibleLines(state) {
  * The live preview extension. @param resolveImage (src) => Promise<{url}|{missing}>
  * @param resolveAttachment (src) => Promise<Library.resolveAttachment result>
  */
-export function livePreview(resolveImage, resolveAttachment) {
+export function livePreview(resolveImage, resolveAttachment, chooseFile) {
     const field = StateField.define({
-        create: (state) => build(state, resolveImage, resolveAttachment),
+        create: (state) => build(state, resolveImage, resolveAttachment, chooseFile),
         update(value, tr) {
-            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return build(tr.state, resolveImage, resolveAttachment);
+            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return build(tr.state, resolveImage, resolveAttachment, chooseFile);
             return value;
         },
         provide: (f) => EditorView.decorations.from(f),

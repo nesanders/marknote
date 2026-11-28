@@ -21,6 +21,34 @@ export function isAttachmentTarget(href) {
     return !/\.md$/i.test(path);
 }
 
+/** An empty attachment block, "[📎]()": a drop zone that a chosen or dropped file fills in. */
+export const EMPTY_ATTACHMENT = '[📎]()';
+const EMPTY_RE = /^\s*\[📎\]\(\s*\)\s*$/u;
+export function isEmptyAttachment(text) {
+    return EMPTY_RE.test(text);
+}
+
+/** Fills `el` with the drop zone card of an empty attachment block. */
+export function fillEmptyCard(el) {
+    el.textContent = '';
+    el.classList.add('attachment-card', 'attachment-empty');
+    const icon = document.createElement('span');
+    icon.className = 'att-icon';
+    icon.textContent = '📎';
+    const body = document.createElement('span');
+    body.className = 'att-body';
+    const title = document.createElement('span');
+    title.className = 'att-name';
+    title.textContent = 'Drop a file here';
+    const meta = document.createElement('span');
+    meta.className = 'att-meta';
+    meta.textContent = 'or click to choose a file';
+    body.append(title, meta);
+    el.append(icon, body);
+    el.setAttribute('role', 'button');
+    el.title = 'Attach a file';
+}
+
 /** {name, href} when a line (or paragraph) is an attachment, else null. */
 export function parseAttachment(text) {
     const m = LINE_RE.exec(text);

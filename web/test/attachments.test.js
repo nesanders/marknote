@@ -41,6 +41,9 @@ test('rendered as a card placeholder', () => {
     const html = renderUnsafeForTests('Intro\n\n[📎 Itinerary.pdf](Itinerary.pdf)\n\n- [📎 in a list](x.pdf)\n');
     assert.match(html, /<div class="attachment" data-attachment="Itinerary.pdf" data-name="Itinerary.pdf" data-line="2">/);
     assert.match(html, /<li>.*<a href="x.pdf">📎 in a list<\/a>/s);
+    // Only top-level paragraphs, as on the desktop: not in a quote or loose list item.
+    const nested = renderUnsafeForTests('> [📎 q.pdf](q.pdf)\n\n- item\n\n  [📎 l.pdf](l.pdf)\n');
+    assert.doesNotMatch(nested, /class="attachment"/);
 });
 
 test('attachments stay inside the note folder', () => {

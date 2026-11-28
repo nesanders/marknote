@@ -341,6 +341,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             setLoading(false);
             const linkedNb = link && library.notebooks.find((n) => n.id === link.nb);
             const last = linkedNb ?? library.notebooks.find((n) => n.id === settings.lastNotebook) ?? (wide || link ? library.notebooks[0] : null);
+            if (link && !last && !library.online) setLink({ ...link, offline: true }); // nothing cached yet
             if (last) {
                 await openNotebook(last, { keepNote: true });
                 const linked = link ? await openLink(link, last) : false;
@@ -418,6 +419,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             if (library.notebook !== locked) await openNotebook(locked, { keepNote: true });
             return waitForUnlock(l, locked);
         }
+        if (!item && !library.online) {
+            // Offline: this device may not have the note yet. Try again once online.
+            setLink({ ...l, offline: true });
+            toast('You are offline: the linked note opens when the connection is back.', 'warning');
+            return false;
+        }
         doneWithLink();
         if (!item) {
             toast('The linked note was not found. It may have been deleted, or be in a notebook that is not added here.', 'warning');
@@ -426,6 +433,21 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         showNote(item.id);
         return true;
     };
+
+    // A link opened offline: try again when the connection is back.
+    useEffect(() => {
+        if (!link?.offline) return undefined;
+        const retry = async () => {
+            if (!library.notebooks.length) await library.loadNotebooks().catch(() => {});
+            const start = library.notebooks.find((n) => n.id === link.nb) ?? library.notebook ?? library.notebooks[0];
+            if (!start) return;
+            if (library.notebook !== start) await openNotebook(start, { keepNote: true });
+            else await library.refresh().catch(() => {});
+            openLink({ note: link.note, nb: link.nb }, start);
+        };
+        addEventListener('online', retry);
+        return () => removeEventListener('online', retry);
+    }, [link]);
 
     // A link into a locked notebook: open the note once it is unlocked.
     useEffect(() => {

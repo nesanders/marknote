@@ -676,6 +676,58 @@ async function demoAttachments(browser, errors) {
     await ctx.close();
 }
 
+async function demoAttachmentDrops(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Scratch")');
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-content');
+    const source = async () => {
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const text = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-live');
+        return text;
+    };
+    // + › Attachment: an empty block, shown as a drop zone.
+    await page.locator('.cm-line', { hasText: 'A plain note' }).click();
+    await page.getByRole('button', { name: 'Block type' }).click();
+    await page.locator('.block-menu button', { hasText: /^Attachment/ }).click();
+    await page.waitForSelector('.cm-rendered-attachment-empty');
+    assert.match(await source(), /A plain note without front matter\.\n\n\[📎\]\(\)/);
+    await shot(page, 'attachment-empty-block');
+    // Clicking it chooses a file, which fills it.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.cm-rendered-attachment-empty').click()]);
+    await chooser.setFiles({ name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Notes.txt")');
+    assert.doesNotMatch(await source(), /\[📎\]\(\)/);
+    // Dropping a file onto the editor adds it as an attachment where it was dropped.
+    const target = await page.locator('.cm-line', { hasText: 'A plain note' }).boundingBox();
+    const dt = await page.evaluateHandle(() => {
+        const t = new DataTransfer();
+        t.items.add(new File(['%PDF'], 'Dropped.pdf', { type: 'application/pdf' }));
+        return t;
+    });
+    await page.dispatchEvent('.cm-content', 'drop', { dataTransfer: dt, clientX: target.x + 20, clientY: target.y + 5 });
+    await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Dropped.pdf")');
+    assert.match(await source(), /A plain note without front matter\.\n\n\[📎 Dropped\.pdf\]\(Dropped\.pdf\)/);
+    // In the rendered view, an empty block is filled by choosing a file too.
+    await page.locator('.cm-line', { hasText: 'A plain note' }).click();
+    await page.getByRole('button', { name: 'Block type' }).click();
+    await page.locator('.block-menu button', { hasText: /^Attachment/ }).click();
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered .attachment-empty');
+    const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.rendered .attachment-empty').click()]);
+    await chooser2.setFiles({ name: 'Later.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+    await page.waitForSelector('.rendered .attachment-card .att-name:has-text("Later.txt")');
+    assert.equal(await page.locator('.rendered .attachment-empty').count(), 0);
+    await ctx.close();
+}
+
 async function demoManualOrder(browser, errors) {
     const page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
     watch(page, errors);
@@ -842,7 +894,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
