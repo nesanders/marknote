@@ -102,7 +102,7 @@ BlockTemplate {
         hoverEnabled: true
 
         QQC2.ToolTip.visible: hovered && !muted
-        QQC2.ToolTip.text: i18nc("@info:tooltip", "Due %1", due)
+        QQC2.ToolTip.text: i18nc("@info:tooltip %1 is a date such as Tomorrow or Mar 4", "Due %1", TodoHelper.dateLabel(chip.due))
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
         contentItem: QQC2.Label {
@@ -156,7 +156,7 @@ BlockTemplate {
 
                 QQC2.ToolButton {
                     id: sortButton
-                    text: root.todo.sort === "due" ? i18nc("@action:button to-do order", "By due date") : i18nc("@action:button to-do order", "Manual order")
+                    text: root.todo.sort === "due" ? i18nc("@action:button to-do order", "By Due Date") : i18nc("@action:button to-do order", "Manual Order")
                     icon.name: "view-sort"
                     font: Kirigami.Theme.smallFont
                     display: QQC2.AbstractButton.TextBesideIcon
@@ -431,7 +431,7 @@ BlockTemplate {
                         opacity: 0.7
                     }
                     QQC2.Label {
-                        text: i18nc("@action:button number of done items", "Done (%1)", root.todo.done.length)
+                        text: i18ncp("@action:button number of done items", "Done (%1)", "Done (%1)", root.todo.done.length)
                         color: doneHeader.hovered ? Kirigami.Theme.textColor : Kirigami.Theme.disabledTextColor
                         font.pointSize: root.fontSize * 0.9
                     }
@@ -477,6 +477,8 @@ BlockTemplate {
                     }
 
                     QQC2.Label {
+                        // No completion date (written by another app): no lone "✓".
+                        visible: (doneRow.modelData.done ?? "").length > 0
                         text: "✓ " + TodoHelper.dateLabel(doneRow.modelData.done)
                         font: Kirigami.Theme.smallFont
                         color: Kirigami.Theme.disabledTextColor

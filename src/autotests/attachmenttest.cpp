@@ -209,6 +209,7 @@ private Q_SLOTS:
         QTest::newRow("one") << u"# Trip\n\nFlights booked.\n\n[📎 Itinerary.pdf](Itinerary.pdf)\n\nAfter\n"_s << 1;
         QTest::newRow("encoded, first and last") << u"[📎 My file (2).pdf](My%20file%20%282%29.pdf)\n\nText\n\n[📎 Scan](<scans/a b.png>)\n"_s << 2;
         QTest::newRow("with to-do block") << u"<!-- marknote-todo -->\n- [ ] Pack\n\n[📎 List.txt](List.txt)\n"_s << 1;
+        QTest::newRow("empty attachment block") << u"Text\n\n[📎]()\n\nMore\n"_s << 1;
         QTest::newRow("not attachments") << u"See [📎 A](a.pdf) here.\n\n[📎 Web](https://example.com/a.pdf)\n\n[📎 Note](Note.md)\n"_s << 0;
     }
 
@@ -222,7 +223,7 @@ private Q_SLOTS:
         QCOMPARE(found.size(), count);
         for (TreeItem *item : found) {
             QVERIFY(markdown.contains(item->data()[u"attachment"_s].toString()));
-            QVERIFY(Attachments::parse(item->attachmentMarkdown()));
+            QVERIFY(Attachments::parse(item->attachmentMarkdown()) || Attachments::isEmptyBlock(item->attachmentMarkdown()));
         }
         if (count > 0) {
             QCOMPARE(out.trimmed(), markdown.trimmed());
@@ -256,6 +257,28 @@ private Q_SLOTS:
         QCOMPARE(model.toMarkdown().trimmed(), markdown.trimmed());
         manager.redo();
         QCOMPARE(blocks(model).at(2)->type(), MDOptions::ElementType::Attachment);
+    }
+
+    /// Filling an empty attachment block (a chosen or dropped file) is one undo step.
+    void replacingABlockIsOneUndoStep()
+    {
+        QVERIFY(Attachments::isEmptyBlock(u"[📎]()"_s));
+        QVERIFY(Attachments::isEmptyBlock(u" [📎]( ) "_s));
+        QVERIFY(!Attachments::isEmptyBlock(u"[📎 a](a.pdf)"_s));
+        QVERIFY(!Attachments::parse(u"[📎]()"_s)); // not an attachment of a file
+
+        MDTreeModel model;
+        const QString markdown = u"# Trip\n\n[📎]()\n\nLast\n"_s;
+        roundTrip(markdown, model);
+        CommandManager manager;
+        manager.setModel(&model);
+        TreeItem *empty = blocks(model).value(1);
+        QVERIFY(empty);
+        QCOMPARE(empty->type(), MDOptions::ElementType::Attachment);
+        manager.replaceBlock(empty, u"[📎 a.pdf](a.pdf)\n\n![pic](pic.png)"_s);
+        QCOMPARE(model.toMarkdown().trimmed(), u"# Trip\n\n[📎 a.pdf](a.pdf)\n\n![pic](pic.png)\n\nLast"_s);
+        manager.undo();
+        QCOMPARE(model.toMarkdown().trimmed(), markdown.trimmed());
     }
 
     void backspaceAfterCardSelectsThenRemovesIt()

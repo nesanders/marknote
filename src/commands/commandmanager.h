@@ -80,6 +80,8 @@ public:
     Q_INVOKABLE bool isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
 
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
+    /// Replace @p block with @p markdown (parsed into blocks), as one undo step.
+    Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown);
     Q_INVOKABLE QString blocksToMarkdown(const QList<TreeItem *> &blocks) const;
     Q_INVOKABLE bool saveFile(const QUrl &fileUrl);
 

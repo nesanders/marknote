@@ -188,6 +188,21 @@ TreeItem *CommandManager::insertionTarget() const
     return root && root->childCount() > 0 ? root->child(root->childCount() - 1) : nullptr;
 }
 
+void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
+{
+    if (!block || !block->parent() || !m_model || markdown.isEmpty()) {
+        return;
+    }
+    if (auto stack = currentUndoStack()) {
+        stack->beginMacro(u"Replace block"_s);
+    }
+    insertBlockBelow(block, markdown);
+    removeBlocks({block});
+    if (auto stack = currentUndoStack()) {
+        stack->endMacro();
+    }
+}
+
 void CommandManager::focusEndOfDocument()
 {
     if (!m_model || !m_model->rootItem() || m_model->rootItem()->childCount() == 0) {

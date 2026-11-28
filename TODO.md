@@ -8,27 +8,33 @@ Small polish items, to do in one go. (A Marknote to-do block: open this file in
 the app to tick items off.)
 
 <!-- marknote-todo -->
-- [ ] Web: nested checklist items are too cramped. Sub-items sit too close
-  together and too close to their parent compared with desktop (desktop: more
-  indent and more vertical room per row). Match desktop's indent and row
-  spacing for indented task items, in both the rendered view and the editor.
-- [ ] Attachments by drag and drop (web and desktop): dropping files onto the
+
+<details>
+<summary>Done (8)</summary>
+
+- [x] Web: saving a note without front matter drops blank lines at its start. ✅ 2026-11-28
+- [x] Web: a note link opened while offline at first start is not retried ✅ 2026-11-28
+  when the connection comes back.
+- [x] Desktop to-do block: "Done (%1)" should be a plural-aware i18n string; ✅ 2026-11-28
+  a done item without a completion date shows a lone "✓".
+- [x] Desktop: "/" › File… in an empty paragraph takes two undo steps (insert ✅ 2026-11-28
+  the card, remove the empty paragraph); make it one.
+- [x] Web: attachment cards are shown at any depth (in a quote or list item); ✅ 2026-11-28
+  the desktop only shows top-level ones. Pick one rule for both.
+- [x] Moving a note to another folder leaves its attachments (and images) ✅ 2026-11-28
+  behind, so its relative links break. Offer to move the linked files with it
+  (web and desktop).
+- [x] Attachments by drag and drop (web and desktop): dropping files onto the ✅ 2026-11-28
   note adds an attachment block at the drop/cursor position (one per file;
   images keep going in as images). Also allow inserting an *empty* attachment
   block ("Drop a file here, or click to choose") that a dropped file fills in.
   Same encrypted-notebook question as File…; see docs/attachments.md.
-- [ ] Moving a note to another folder leaves its attachments (and images)
-  behind, so its relative links break. Offer to move the linked files with it
-  (web and desktop).
-- [ ] Web: attachment cards are shown at any depth (in a quote or list item);
-  the desktop only shows top-level ones. Pick one rule for both.
-- [ ] Desktop: "/" › File… in an empty paragraph takes two undo steps (insert
-  the card, remove the empty paragraph); make it one.
-- [ ] Desktop to-do block: "Done (%1)" should be a plural-aware i18n string;
-  a done item without a completion date shows a lone "✓".
-- [ ] Web: a note link opened while offline at first start is not retried
-  when the connection comes back.
-- [ ] Web: saving a note without front matter drops blank lines at its start.
+- [x] Web: nested checklist items are too cramped. Sub-items sit too close ✅ 2026-11-28
+  together and too close to their parent compared with desktop (desktop: more
+  indent and more vertical room per row). Match desktop's indent and row
+  spacing for indented task items, in both the rendered view and the editor.
+
+</details>
 
 ## Done
 

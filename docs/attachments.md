@@ -18,10 +18,18 @@ note's folder, URL-encoded (`My%20file.pdf`; also `#`, `?`, `:` and `%`). The
 file must be in the note's folder or below it: absolute paths (also encoded
 ones) and `..` steps are not attachments. Links anywhere else stay links.
 
+Only top-level paragraphs are cards (in a quote or a list item it stays a
+link), the same in both apps.
+
 ## Adding one
 
 - Web: `/` › *File…*, or the toolbar's **+** › *File…*.
 - Desktop: `/` › *File…*, *Insert › File…*.
+- **Drag and drop**: files dropped on a note are added where they are dropped,
+  one block each (images go in as images, other files as attachments).
+- **An empty attachment block**, `[📎]()` (`/` › *Attachment*, the **+** menu,
+  *Insert › Attachment Block*), shows a drop zone: drop a file on it, or click it
+  to choose one, and it becomes that attachment.
 
 The file keeps its name. If that name is taken in the folder, a number is added
 before the extension: `Report (2).pdf`, `Report (3).pdf`, …
@@ -37,6 +45,12 @@ Icon by file type, the name, the size when known, and:
   available when the notebook syncs to Google Drive).
 
 A file that is not on Drive (yet) shows as such, without the Drive links.
+
+## Moving notes
+
+A note moved to another folder takes its attachments (files next to it that no
+other note in that folder links) along, so its links keep working; links to
+files that stay behind are rewritten to point at them.
 
 ## Encrypted notebooks
 

@@ -28,6 +28,13 @@ bool isTarget(const QString &href);
 /// The attachment a paragraph's markdown is, if it is one.
 std::optional<Attachment> parse(const QString &markdown);
 
+/// An empty attachment block, "[📎]()": a drop zone a chosen or dropped file fills in.
+inline constexpr QStringView emptyBlock = u"[📎]()";
+bool isEmptyBlock(const QString &markdown);
+
+/// Whether @p fileName is an image the editor shows inline.
+bool isImageName(const QString &fileName);
+
 /// @p fileName URL-encoded for a link target.
 QString encodePath(const QString &fileName);
 
@@ -60,6 +67,20 @@ public:
     /// Copies @p file next to @p note; returns the attachment markdown or "" (see statusMessage).
     Q_INVOKABLE QString attach(const QUrl &note, const QUrl &file);
 
+    /// For files dropped on a note: like attach(), but images become image
+    /// links ("![name](file)") rather than attachment cards.
+    Q_INVOKABLE QString attachDropped(const QUrl &note, const QUrl &file);
+
+    /// The markdown of an empty attachment block.
+    Q_INVOKABLE QString emptyBlock() const;
+
+    /// From an empty attachment block: ask the page to choose a file for @p block.
+    Q_INVOKABLE void requestFile(QObject *block);
+    /// Files dropped on the note: below @p block, or replacing it (an empty attachment block).
+    Q_INVOKABLE void dropFiles(QObject *block, const QList<QUrl> &urls, bool replace);
+
 Q_SIGNALS:
     void statusMessage(const QString &message);
+    void fileRequested(QObject *block);
+    void filesDropped(QObject *block, const QList<QUrl> &urls, bool replace);
 };
