@@ -100,6 +100,7 @@ ecm_add_qml_module(marknote_static
         qml/BlockText.qml
         qml/BlockTableCell.qml
         qml/BlockTodo.qml
+        qml/BlockDatabase.qml
         qml/BlockAttachment.qml
         qml/TodoDueDialog.qml
     SOURCES
@@ -147,6 +148,7 @@ ecm_add_qml_module(marknote_static
         commands/edittext.h commands/edittext.cpp
         commands/edittodo.h commands/edittodo.cpp
         todoblock.h todoblock.cpp
+        databaseblock.h databaseblock.cpp
         attachments.h attachments.cpp
         commands/editcelltext.h commands/editcelltext.cpp
         commands/editcode.h commands/editcode.cpp

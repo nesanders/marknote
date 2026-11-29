@@ -50,6 +50,19 @@ BlockTemplate {
         onTriggered: if (root.pendingEdit) root.commit(root.base())
     }
 
+    /// Moves the open item on @p line of this block into @p target (another
+    /// BlockTodo) at position @p to, both blocks in one undo step.
+    function giveTo(target: Item, line: int, to: int): void {
+        const out = TodoHelper.transferItem(root.base(), line, target.base(), to);
+        if (out.length !== 2) {
+            return;
+        }
+        pendingTimer.stop();
+        root.pendingEdit = null;
+        target.pendingEdit = null;
+        CommandManager.editTodos(root.block, out[0], target.block, out[1]);
+    }
+
     /// Puts the cursor at the end of open item @p index (after rows were rebuilt).
     function focusItem(index: int): void {
         Qt.callLater(() => {
@@ -182,6 +195,7 @@ BlockTemplate {
 
                     property int dragFrom: -1 // row being dragged
                     property int slot: -1 // gap it would land in: 0 = above the first row
+                    property bool foreign: false // the row being dragged here is from another block
 
                     function slotAt(y: real): int {
                         let n = 0;
@@ -200,6 +214,49 @@ BlockTemplate {
                         slot = -1;
                         if (from >= 0 && to >= 0 && to !== from) {
                             root.commit(TodoHelper.moveItem(root.base(), line, to));
+                        }
+                    }
+
+                    // Rows dragged from another to-do block land here too.
+                    DropArea {
+                        parent: openList.parent
+                        anchors.fill: parent
+                        anchors.bottomMargin: -Kirigami.Units.gridUnit // the gap before "Add item"
+                        keys: ["application/x-marknote-todo-item"]
+                        // (Moves inside this block are tracked by the grip itself.)
+                        onPositionChanged: (drag) => {
+                            if (drag.source.todoBlock !== root) {
+                                openList.slot = openList.slotAt(drag.y);
+                                openList.foreign = true;
+                            }
+                        }
+                        onEntered: (drag) => {
+                            if (drag.source.todoBlock !== root) {
+                                openList.slot = openList.slotAt(drag.y);
+                                openList.foreign = true;
+                            }
+                        }
+                        onExited: {
+                            if (openList.foreign) {
+                                openList.slot = -1;
+                                openList.foreign = false;
+                            }
+                        }
+                        onDropped: (drop) => {
+                            const src = drop.source.todoBlock;
+                            const slot = openList.slot;
+                            openList.foreign = false;
+                            if (src === root) {
+                                // A move inside this block: the grip finishes it on release.
+                                drop.accepted = false;
+                                return;
+                            } else {
+                                openList.slot = -1;
+                                // After the drag has ended in the source block (its rows change).
+                                const line = drop.source.line;
+                                Qt.callLater(() => src.giveTo(root, line, slot));
+                            }
+                            drop.accept(Qt.MoveAction);
                         }
                     }
 
@@ -249,29 +306,64 @@ BlockTemplate {
                                         anchors.centerIn: parent
                                     }
 
+                                    // What is dragged: an invisible point under the cursor, found
+                                    // by the drop areas of this and other to-do blocks.
+                                    Item {
+                                        id: dragPoint
+                                        width: 1
+                                        height: 1
+                                        // At the grip's corner; the hot spot is where it was pressed.
+                                        Drag.hotSpot.x: gripArea.pressX
+                                        Drag.hotSpot.y: gripArea.pressY
+                                        readonly property Item todoBlock: root
+                                        readonly property int line: openRow.modelData.line
+                                        Drag.active: gripArea.drag.active
+                                        Drag.keys: ["application/x-marknote-todo-item"]
+                                    }
+
                                     MouseArea {
                                         id: gripArea
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         preventStealing: true
                                         cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-                                        onPressed: {
+                                        property real pressX: 0
+                                        property real pressY: 0
+                                        drag.target: dragPoint
+                                        drag.threshold: 2
+                                        drag.smoothed: false // follow the cursor exactly (the drop point is the cursor)
+                                        onPressed: (mouse) => {
+                                            pressX = mouse.x;
+                                            pressY = mouse.y;
                                             openList.dragFrom = openRow.index;
                                             openList.slot = openRow.index;
                                         }
                                         onPositionChanged: (mouse) => {
                                             if (pressed) {
-                                                openList.slot = openList.slotAt(mapToItem(openList, mouse.x, mouse.y).y);
+                                                const p = mapToItem(openList, mouse.x, mouse.y);
+                                                const inside = p.x >= -Kirigami.Units.gridUnit && p.x <= openList.width && p.y >= 0 && p.y <= openList.height + Kirigami.Units.gridUnit;
+                                                openList.slot = inside ? openList.slotAt(p.y) : -1;
                                             }
                                         }
-                                        onReleased: openList.finishDrag(openRow.modelData.line)
+                                        onReleased: {
+                                            // Another block's drop area takes the item; else it moves in this block.
+                                            const taken = dragPoint.Drag.active && dragPoint.Drag.drop() !== Qt.IgnoreAction;
+                                            if (!taken) {
+                                                openList.finishDrag(openRow.modelData.line);
+                                            }
+                                            openList.dragFrom = -1;
+                                            openList.slot = -1;
+                                            dragPoint.x = 0;
+                                            dragPoint.y = 0;
+                                        }
                                         onCanceled: {
+                                            dragPoint.Drag.cancel();
                                             openList.dragFrom = -1;
                                             openList.slot = -1;
                                         }
 
                                         QQC2.ToolTip.visible: containsMouse && !pressed
-                                        QQC2.ToolTip.text: i18nc("@info:tooltip", "Drag to reorder")
+                                        QQC2.ToolTip.text: i18nc("@info:tooltip", "Drag to reorder, or onto another to-do list")
                                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                                     }
                                 }
@@ -364,7 +456,7 @@ BlockTemplate {
 
                 // Where the dragged row would land.
                 Rectangle {
-                    visible: openList.dragFrom >= 0 && openList.slot >= 0 && openList.slot !== openList.dragFrom && openList.slot !== openList.dragFrom + 1
+                    visible: openList.slot >= 0 && (openList.foreign || (openList.dragFrom >= 0 && openList.slot !== openList.dragFrom && openList.slot !== openList.dragFrom + 1))
                     x: Kirigami.Units.gridUnit
                     width: parent.width - x
                     height: 2

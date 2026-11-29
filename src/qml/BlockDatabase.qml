@@ -1,0 +1,925 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls as QQC2
+
+import org.kde.kirigami as Kirigami
+import org.kde.marknote
+
+/// A database block (docs/database.md): a table with typed columns and a saved
+/// view (nested filters, sorts, group-bys). Every change rewrites the block's
+/// markdown through DatabaseHelper and is applied as one undoable edit.
+BlockTemplate {
+    id: root
+
+    isFinalBlock: true
+
+    topMargin: Kirigami.Units.mediumSpacing
+    bottomMargin: Kirigami.Units.mediumSpacing
+
+    readonly property string dbMd: root.block.data.database ?? ""
+    readonly property var db: DatabaseHelper.parse(dbMd)
+    readonly property var columns: db.columns ?? []
+    readonly property var rows: db.rows ?? []
+    readonly property var view: db.view ?? ({ filter: { and: [] }, sort: [], group: [] })
+    readonly property var result: DatabaseHelper.query(dbMd)
+
+    readonly property int fontSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
+    readonly property real rowHeight: Math.max(Math.round(fontSize * 2.6), Kirigami.Units.gridUnit * 1.6)
+
+    /// Group headers the user folded, by path ("Status=Doing/Urgent=[x]").
+    property var collapsed: ({})
+
+    function commit(markdown: string): void {
+        if (markdown !== root.dbMd) {
+            CommandManager.editDatabase(root.block, markdown);
+        }
+    }
+
+    /// Opens @p popup below @p anchor, shifted by @p dx.
+    function openPopup(popup: var, anchor: Item, dx: real): void {
+        popup.parent = anchor;
+        popup.x = Math.min(0, anchor.width - popup.implicitWidth);
+        popup.y = anchor.height;
+        popup.open();
+    }
+
+    function column(name: string): var {
+        return root.columns.find(c => c.name === name) ?? null;
+    }
+
+    function columnWidth(type: string): real {
+        const u = Kirigami.Units.gridUnit * root.fontSize / Math.max(1, Kirigami.Theme.defaultFont.pointSize);
+        switch (type) {
+        case "number": return u * 5;
+        case "select": return u * 7;
+        case "date": return u * 7;
+        case "checkbox": return u * 5.5;
+        default: return u * 11;
+        }
+    }
+    readonly property real tableWidth: {
+        let w = 0;
+        for (const c of root.columns) {
+            w += root.columnWidth(c.type);
+        }
+        return w;
+    }
+
+    function displayValue(col: var, value: string): string {
+        if (!col) {
+            return value;
+        }
+        if (col.type === "checkbox") {
+            return DatabaseHelper.isChecked(value) ? i18nc("@item database checkbox value", "Checked") : i18nc("@item database checkbox value", "Unchecked");
+        }
+        if (value === "") {
+            return i18nc("@item database group with no value", "No %1", col.name);
+        }
+        if (col.type === "date") {
+            return TodoHelper.dateLabel(value);
+        }
+        return value;
+    }
+
+    /// The view as rows to show: group headers, table rows, "new row" lines.
+    readonly property var lines: {
+        const out = [];
+        const walk = (node, depth, path, prefill) => {
+            if (node.groups) {
+                for (const g of node.groups) {
+                    const key = path + "/" + g.col + "=" + g.value;
+                    out.push({ kind: "group", depth: depth, key: key, col: g.col, value: g.value, count: g.count });
+                    if (!root.collapsed[key]) {
+                        const next = Object.assign({}, prefill);
+                        next[g.col] = g.value;
+                        walk(g, depth + 1, key, next);
+                    }
+                }
+                return;
+            }
+            for (const r of node.rows ?? []) {
+                out.push({ kind: "row", depth: depth, row: r });
+            }
+            if (depth > 0) {
+                out.push({ kind: "add", depth: depth, prefill: prefill });
+            }
+        };
+        walk(root.result, 0, "", {});
+        return out;
+    }
+
+    // --- The view --------------------------------------------------------
+
+    function copyView(): var {
+        const v = JSON.parse(JSON.stringify(root.view));
+        if (!v.filter || !(v.filter.and || v.filter.or)) {
+            v.filter = { and: [] };
+        }
+        v.sort = v.sort ?? [];
+        v.group = v.group ?? [];
+        return v;
+    }
+    function saveView(v: var): void {
+        root.commit(DatabaseHelper.setView(root.dbMd, v));
+    }
+
+    function itemsOf(node: var): var {
+        return node.and ?? node.or;
+    }
+    function nodeAt(tree: var, path: var): var {
+        let node = tree;
+        for (const i of path) {
+            node = root.itemsOf(node)[i];
+        }
+        return node;
+    }
+    function newCondition(): var {
+        const c = root.columns[0];
+        return { col: c.name, op: DatabaseHelper.operators(c.type)[0].value, value: c.type === "checkbox" ? "true" : "" };
+    }
+    function editFilter(fn: var): void {
+        const v = root.copyView();
+        fn(v.filter);
+        root.saveView(v);
+    }
+
+    /// The filter tree as rows: {kind: "group"|"cond"|"add", depth, path, ...}.
+    readonly property var filterLines: {
+        const out = [];
+        const f = root.view.filter && (root.view.filter.and || root.view.filter.or) ? root.view.filter : { and: [] };
+        const walk = (node, depth, path) => {
+            const conj = node.and ? "and" : "or";
+            out.push({ kind: "group", depth: depth, path: path, conj: conj });
+            const items = root.itemsOf(node);
+            items.forEach((c, i) => {
+                const p = path.concat([i]);
+                if (c.and || c.or) {
+                    walk(c, depth + 1, p);
+                } else {
+                    out.push({ kind: "cond", depth: depth + 1, path: p, cond: c, conj: conj, first: i === 0 });
+                }
+            });
+            out.push({ kind: "add", depth: depth + 1, path: path, conj: conj });
+        };
+        walk(f, 0, []);
+        return out;
+    }
+
+    readonly property int filterCount: DatabaseHelper.conditionCount(root.view.filter)
+
+    TodoDueDialog {
+        id: dateDialog
+        property var onDate: null
+        onPicked: (date) => {
+            if (dateDialog.onDate) {
+                dateDialog.onDate(date);
+            }
+        }
+    }
+
+    // --- Column menu -----------------------------------------------------
+
+    QQC2.Menu {
+        id: columnMenu
+        property string col: ""
+        readonly property var info: root.column(col)
+        readonly property int index: root.columns.findIndex(c => c.name === columnMenu.col)
+
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Rename…")
+            icon.name: "edit-rename"
+            onTriggered: renameDialog.openFor(columnMenu.col)
+        }
+        QQC2.Menu {
+            title: i18nc("@title:menu database column", "Type")
+            Repeater {
+                model: DatabaseHelper.types()
+                delegate: QQC2.MenuItem {
+                    required property string modelData
+                    text: DatabaseHelper.typeLabel(modelData)
+                    icon.name: DatabaseHelper.typeIcon(modelData)
+                    checkable: true
+                    checked: columnMenu.info && columnMenu.info.type === modelData
+                    onTriggered: root.commit(DatabaseHelper.setColumnType(root.dbMd, columnMenu.col, modelData))
+                }
+            }
+        }
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Edit Choices…")
+            icon.name: "view-list-details"
+            visible: columnMenu.info !== null && columnMenu.info.type === "select"
+            height: visible ? implicitHeight : 0
+            onTriggered: choicesDialog.openFor(columnMenu.col)
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Move Left")
+            icon.name: "go-previous"
+            enabled: columnMenu.index > 0
+            onTriggered: root.commit(DatabaseHelper.moveColumn(root.dbMd, columnMenu.col, columnMenu.index - 1))
+        }
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Move Right")
+            icon.name: "go-next"
+            enabled: columnMenu.index >= 0 && columnMenu.index < root.columns.length - 1
+            onTriggered: root.commit(DatabaseHelper.moveColumn(root.dbMd, columnMenu.col, columnMenu.index + 1))
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Delete Column")
+            icon.name: "edit-delete"
+            enabled: root.columns.length > 1
+            onTriggered: root.commit(DatabaseHelper.deleteColumn(root.dbMd, columnMenu.col))
+        }
+    }
+
+    QQC2.Menu {
+        id: rowMenu
+        property int row: -1
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database row", "Delete Row")
+            icon.name: "edit-delete"
+            onTriggered: root.commit(DatabaseHelper.deleteRow(root.dbMd, rowMenu.row))
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: renameDialog
+        property string col: ""
+        function openFor(col: string): void {
+            renameDialog.col = col;
+            renameField.text = col;
+            renameDialog.open();
+            renameField.forceActiveFocus();
+            renameField.selectAll();
+        }
+        title: i18nc("@title:dialog", "Rename Column")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: root.commit(DatabaseHelper.renameColumn(root.dbMd, renameDialog.col, renameField.text))
+        QQC2.TextField {
+            id: renameField
+            onAccepted: renameDialog.accept()
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: choicesDialog
+        property string col: ""
+        function openFor(col: string): void {
+            choicesDialog.col = col;
+            choicesField.text = (root.column(col)?.options ?? []).join("\n");
+            choicesDialog.open();
+            choicesField.forceActiveFocus();
+        }
+        title: i18nc("@title:dialog", "Choices")
+        subtitle: i18nc("@info", "One choice per line, in the order they sort and group.")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: root.commit(DatabaseHelper.setOptions(root.dbMd, choicesDialog.col, choicesField.text.split("\n")))
+        QQC2.TextArea {
+            id: choicesField
+            implicitHeight: Kirigami.Units.gridUnit * 8
+        }
+    }
+
+    // --- View popups -----------------------------------------------------
+
+    component ColumnBox: QQC2.ComboBox {
+        id: columnBox
+        property string current: ""
+        signal picked(string name)
+        model: root.columns.map(c => c.name)
+        currentIndex: root.columns.findIndex(c => c.name === columnBox.current)
+        onActivated: (index) => columnBox.picked(root.columns[index].name)
+        implicitWidth: Kirigami.Units.gridUnit * 8
+    }
+
+    QQC2.Popup {
+        id: filterPopup
+        padding: Kirigami.Units.largeSpacing
+        margins: Kirigami.Units.smallSpacing // stays inside the window
+        implicitWidth: Math.min(Kirigami.Units.gridUnit * 36, Math.max(implicitContentWidth + leftPadding + rightPadding, Kirigami.Units.gridUnit * 20))
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                text: i18nc("@title database filter", "Show rows where")
+                font.bold: true
+            }
+
+            Repeater {
+                model: root.filterLines
+                delegate: RowLayout {
+                    id: fl
+                    required property var modelData
+                    readonly property var col: fl.modelData.kind === "cond" ? root.column(fl.modelData.cond.col) : null
+                    Layout.fillWidth: true
+                    Layout.leftMargin: fl.modelData.depth * Kirigami.Units.gridUnit
+                    spacing: Kirigami.Units.smallSpacing
+
+                    // A group: all or any of its conditions.
+                    QQC2.ComboBox {
+                        visible: fl.modelData.kind === "group"
+                        model: [i18nc("@item database filter group", "All of these"), i18nc("@item database filter group", "Any of these")]
+                        currentIndex: fl.modelData.conj === "or" ? 1 : 0
+                        onActivated: (index) => root.editFilter(tree => {
+                            const node = root.nodeAt(tree, fl.modelData.path);
+                            const items = root.itemsOf(node);
+                            delete node.and;
+                            delete node.or;
+                            node[index === 1 ? "or" : "and"] = items;
+                        })
+                    }
+                    QQC2.ToolButton {
+                        visible: fl.modelData.kind === "group" && fl.modelData.path.length > 0
+                        icon.name: "edit-delete-remove"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Remove Group")
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.text: text
+                        onClicked: root.editFilter(tree => {
+                            const p = fl.modelData.path;
+                            root.itemsOf(root.nodeAt(tree, p.slice(0, -1))).splice(p[p.length - 1], 1);
+                        })
+                    }
+
+                    // A condition.
+                    QQC2.Label {
+                        visible: fl.modelData.kind === "cond"
+                        text: fl.modelData.first ? i18nc("@label database filter", "Where") : (fl.modelData.conj === "or" ? i18nc("@label database filter", "or") : i18nc("@label database filter", "and"))
+                        color: Kirigami.Theme.disabledTextColor
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                    }
+                    ColumnBox {
+                        visible: fl.modelData.kind === "cond"
+                        current: fl.modelData.cond?.col ?? ""
+                        onPicked: (name) => root.editFilter(tree => {
+                            const c = root.nodeAt(tree, fl.modelData.path);
+                            const type = root.column(name).type;
+                            c.col = name;
+                            c.op = DatabaseHelper.operators(type)[0].value;
+                            c.value = type === "checkbox" ? "true" : "";
+                        })
+                    }
+                    QQC2.ComboBox {
+                        id: opBox
+                        visible: fl.modelData.kind === "cond" && fl.col !== null
+                        readonly property var ops: fl.col ? DatabaseHelper.operators(fl.col.type) : []
+                        model: opBox.ops.map(o => o.label)
+                        currentIndex: opBox.ops.findIndex(o => o.value === fl.modelData.cond?.op)
+                        implicitWidth: Kirigami.Units.gridUnit * 7
+                        onActivated: (index) => root.editFilter(tree => {
+                            root.nodeAt(tree, fl.modelData.path).op = opBox.ops[index].value;
+                        })
+                    }
+                    Loader {
+                        id: valueLoader
+                        visible: fl.modelData.kind === "cond" && fl.col !== null && DatabaseHelper.takesValue(fl.modelData.cond?.op ?? "")
+                        Layout.fillWidth: true
+                        readonly property string type: fl.col ? fl.col.type : ""
+                        readonly property string value: fl.modelData.cond?.value ?? ""
+                        function setValue(v: string): void {
+                            root.editFilter(tree => {
+                                root.nodeAt(tree, fl.modelData.path).value = v;
+                            });
+                        }
+                        sourceComponent: !valueLoader.visible ? null
+                            : type === "select" ? selectValue
+                            : type === "checkbox" ? checkValue
+                            : type === "date" ? dateValue
+                            : textValue
+
+                        Component {
+                            id: textValue
+                            QQC2.TextField {
+                                text: valueLoader.value
+                                placeholderText: valueLoader.type === "number" ? i18nc("@info:placeholder", "Number") : i18nc("@info:placeholder", "Value")
+                                inputMethodHints: valueLoader.type === "number" ? Qt.ImhFormattedNumbersOnly : Qt.ImhNone
+                                onEditingFinished: if (text !== valueLoader.value) valueLoader.setValue(text)
+                            }
+                        }
+                        Component {
+                            id: selectValue
+                            QQC2.ComboBox {
+                                readonly property var choices: fl.col.options
+                                model: choices
+                                currentIndex: choices.indexOf(valueLoader.value)
+                                displayText: currentIndex < 0 ? i18nc("@item:inlistbox", "Choose…") : currentText
+                                onActivated: (index) => valueLoader.setValue(choices[index])
+                            }
+                        }
+                        Component {
+                            id: checkValue
+                            QQC2.ComboBox {
+                                model: [i18nc("@item database checkbox value", "Checked"), i18nc("@item database checkbox value", "Unchecked")]
+                                currentIndex: DatabaseHelper.isChecked(valueLoader.value) ? 0 : 1
+                                onActivated: (index) => valueLoader.setValue(index === 0 ? "true" : "false")
+                            }
+                        }
+                        Component {
+                            id: dateValue
+                            QQC2.Button {
+                                text: valueLoader.value ? TodoHelper.dateLabel(valueLoader.value) : i18nc("@action:button", "Pick a date")
+                                icon.name: "view-calendar"
+                                onClicked: {
+                                    dateDialog.onDate = (d) => valueLoader.setValue(d);
+                                    dateDialog.openAt(this, valueLoader.value);
+                                }
+                            }
+                        }
+                    }
+                    Item {
+                        visible: fl.modelData.kind === "cond" && !valueLoader.visible
+                        Layout.fillWidth: true
+                    }
+                    QQC2.ToolButton {
+                        visible: fl.modelData.kind === "cond"
+                        icon.name: "edit-delete-remove"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Remove Condition")
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.text: text
+                        onClicked: root.editFilter(tree => {
+                            const p = fl.modelData.path;
+                            root.itemsOf(root.nodeAt(tree, p.slice(0, -1))).splice(p[p.length - 1], 1);
+                        })
+                    }
+
+                    // Adding to a group.
+                    QQC2.ToolButton {
+                        visible: fl.modelData.kind === "add"
+                        text: i18nc("@action:button database filter", "Add Condition")
+                        icon.name: "list-add"
+                        onClicked: root.editFilter(tree => root.itemsOf(root.nodeAt(tree, fl.modelData.path)).push(root.newCondition()))
+                    }
+                    QQC2.ToolButton {
+                        visible: fl.modelData.kind === "add"
+                        text: i18nc("@action:button database filter", "Add Group")
+                        icon.name: "list-add"
+                        onClicked: root.editFilter(tree => {
+                            const group = {};
+                            group[fl.modelData.conj === "and" ? "or" : "and"] = [root.newCondition()];
+                            root.itemsOf(root.nodeAt(tree, fl.modelData.path)).push(group);
+                        })
+                    }
+                    Item {
+                        visible: fl.modelData.kind !== "cond"
+                        Layout.fillWidth: true
+                    }
+                }
+            }
+        }
+    }
+
+    QQC2.Popup {
+        id: sortPopup
+        padding: Kirigami.Units.largeSpacing
+        margins: Kirigami.Units.smallSpacing // stays inside the window
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                text: root.view.sort.length ? i18nc("@title database sort", "Sort by") : i18nc("@info database sort", "Rows are shown in the order of the table.")
+                font.bold: root.view.sort.length > 0
+            }
+            Repeater {
+                model: root.view.sort
+                delegate: RowLayout {
+                    id: sl
+                    required property var modelData
+                    required property int index
+                    spacing: Kirigami.Units.smallSpacing
+                    QQC2.Label {
+                        text: sl.index === 0 ? "" : i18nc("@label database sort", "then")
+                        color: Kirigami.Theme.disabledTextColor
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                    }
+                    ColumnBox {
+                        current: sl.modelData.col
+                        onPicked: (name) => { const v = root.copyView(); v.sort[sl.index].col = name; root.saveView(v); }
+                    }
+                    QQC2.ComboBox {
+                        model: [i18nc("@item sort direction", "Ascending"), i18nc("@item sort direction", "Descending")]
+                        currentIndex: sl.modelData.dir === "desc" ? 1 : 0
+                        onActivated: (index) => { const v = root.copyView(); v.sort[sl.index].dir = index === 1 ? "desc" : "asc"; root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "go-up"
+                        enabled: sl.index > 0
+                        onClicked: { const v = root.copyView(); v.sort.splice(sl.index - 1, 0, v.sort.splice(sl.index, 1)[0]); root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "go-down"
+                        enabled: sl.index < root.view.sort.length - 1
+                        onClicked: { const v = root.copyView(); v.sort.splice(sl.index + 1, 0, v.sort.splice(sl.index, 1)[0]); root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "edit-delete-remove"
+                        onClicked: { const v = root.copyView(); v.sort.splice(sl.index, 1); root.saveView(v); }
+                    }
+                }
+            }
+            QQC2.ToolButton {
+                text: i18nc("@action:button", "Add Sort")
+                icon.name: "list-add"
+                onClicked: {
+                    const v = root.copyView();
+                    const used = v.sort.map(s => s.col);
+                    const free = root.columns.find(c => !used.includes(c.name)) ?? root.columns[0];
+                    v.sort.push({ col: free.name, dir: "asc" });
+                    root.saveView(v);
+                }
+            }
+        }
+    }
+
+    QQC2.Popup {
+        id: groupPopup
+        padding: Kirigami.Units.largeSpacing
+        margins: Kirigami.Units.smallSpacing // stays inside the window
+
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                text: root.view.group.length ? i18nc("@title database group", "Group by") : i18nc("@info database group", "Rows are not grouped.")
+                font.bold: root.view.group.length > 0
+            }
+            Repeater {
+                model: root.view.group
+                delegate: RowLayout {
+                    id: gl
+                    required property string modelData
+                    required property int index
+                    spacing: Kirigami.Units.smallSpacing
+                    QQC2.Label {
+                        text: gl.index === 0 ? "" : i18nc("@label database group", "then")
+                        color: Kirigami.Theme.disabledTextColor
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                    }
+                    ColumnBox {
+                        current: gl.modelData
+                        onPicked: (name) => { const v = root.copyView(); v.group[gl.index] = name; root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "go-up"
+                        enabled: gl.index > 0
+                        onClicked: { const v = root.copyView(); v.group.splice(gl.index - 1, 0, v.group.splice(gl.index, 1)[0]); root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "go-down"
+                        enabled: gl.index < root.view.group.length - 1
+                        onClicked: { const v = root.copyView(); v.group.splice(gl.index + 1, 0, v.group.splice(gl.index, 1)[0]); root.saveView(v); }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "edit-delete-remove"
+                        onClicked: { const v = root.copyView(); v.group.splice(gl.index, 1); root.saveView(v); }
+                    }
+                }
+            }
+            QQC2.ToolButton {
+                text: i18nc("@action:button", "Add Grouping")
+                icon.name: "list-add"
+                enabled: root.view.group.length < root.columns.length
+                onClicked: {
+                    const v = root.copyView();
+                    const free = root.columns.find(c => !v.group.includes(c.name) && c.type === "select")
+                        ?? root.columns.find(c => !v.group.includes(c.name));
+                    v.group.push(free.name);
+                    root.saveView(v);
+                }
+            }
+        }
+    }
+
+    // --- Cells -----------------------------------------------------------
+
+    component Cell: Item {
+        id: cell
+        required property int row
+        required property var col
+        readonly property string value: root.rows[cell.row] ? (root.rows[cell.row][root.columns.findIndex(c => c.name === cell.col.name)] ?? "") : ""
+        function set(v: var): void {
+            root.commit(DatabaseHelper.setCell(root.dbMd, cell.row, cell.col.name, v));
+        }
+
+        implicitWidth: root.columnWidth(cell.col.type)
+        implicitHeight: root.rowHeight
+
+        Rectangle {
+            anchors.fill: parent
+            color: "transparent"
+            border.width: 1
+            border.color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+        }
+
+        Loader {
+            anchors.fill: parent
+            anchors.margins: 1
+            sourceComponent: cell.col.type === "checkbox" ? checkCell
+                : cell.col.type === "select" ? selectCell
+                : cell.col.type === "date" ? dateCell
+                : textCell
+        }
+
+        Component {
+            id: textCell
+            QQC2.TextField {
+                text: cell.value
+                font.pointSize: root.fontSize
+                horizontalAlignment: cell.col.type === "number" ? Text.AlignRight : Text.AlignLeft
+                verticalAlignment: TextInput.AlignVCenter
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: Kirigami.Units.smallSpacing
+                rightPadding: Kirigami.Units.smallSpacing
+                inputMethodHints: cell.col.type === "number" ? Qt.ImhFormattedNumbersOnly : Qt.ImhNone
+                background: Rectangle {
+                    color: parent.activeFocus ? Kirigami.Theme.backgroundColor : "transparent"
+                    border.width: parent.activeFocus ? 1 : 0
+                    border.color: Kirigami.Theme.highlightColor
+                }
+                onEditingFinished: if (text !== cell.value) cell.set(text)
+            }
+        }
+        Component {
+            id: checkCell
+            Item {
+                QQC2.CheckBox {
+                    anchors.centerIn: parent
+                    checked: DatabaseHelper.isChecked(cell.value)
+                    onToggled: cell.set(checked)
+                }
+            }
+        }
+        Component {
+            id: selectCell
+            QQC2.ComboBox {
+                id: selectBox
+                flat: true
+                font.pointSize: root.fontSize
+                readonly property var choices: {
+                    const o = [""].concat(cell.col.options);
+                    if (cell.value !== "" && !o.includes(cell.value)) {
+                        o.push(cell.value);
+                    }
+                    return o;
+                }
+                model: choices.map(c => c === "" ? "—" : c)
+                currentIndex: choices.indexOf(cell.value)
+                onActivated: (index) => cell.set(choices[index])
+            }
+        }
+        Component {
+            id: dateCell
+            QQC2.ToolButton {
+                id: dateButton
+                flat: true
+                font.pointSize: root.fontSize
+                text: cell.value ? TodoHelper.dateLabel(cell.value) : ""
+                icon.name: cell.value ? "" : "view-calendar"
+                opacity: cell.value || hovered ? 1 : 0.4
+                onClicked: {
+                    dateDialog.onDate = (d) => cell.set(d);
+                    dateDialog.openAt(dateButton, cell.value);
+                }
+            }
+        }
+    }
+
+    component ViewButton: QQC2.ToolButton {
+        property int count: 0
+        font: Kirigami.Theme.smallFont
+        display: QQC2.AbstractButton.TextBesideIcon
+        checked: count > 0
+    }
+
+    blockComponent: Item {
+        implicitHeight: content.implicitHeight
+
+        ColumnLayout {
+            id: content
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+
+            // Header: what this is, and the view's filter, sort and grouping.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.Icon {
+                    source: "view-table-of-contents-ltr"
+                    implicitWidth: Kirigami.Units.iconSizes.small
+                    implicitHeight: Kirigami.Units.iconSizes.small
+                    opacity: 0.6
+                }
+                QQC2.Label {
+                    text: i18nc("@title database block", "Database")
+                    font: Kirigami.Theme.smallFont
+                    color: Kirigami.Theme.disabledTextColor
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                ViewButton {
+                    id: filterButton
+                    count: root.filterCount
+                    text: count ? i18nc("@action:button %1 is a count", "Filter (%1)", count) : i18nc("@action:button", "Filter")
+                    icon.name: "view-filter"
+                    onClicked: root.openPopup(filterPopup, filterButton, filterButton.width - filterPopup.width)
+                }
+                ViewButton {
+                    id: sortButton
+                    count: root.view.sort.length
+                    text: count ? i18nc("@action:button %1 is a count", "Sort (%1)", count) : i18nc("@action:button", "Sort")
+                    icon.name: "view-sort"
+                    onClicked: root.openPopup(sortPopup, sortButton, 0)
+                }
+                ViewButton {
+                    id: groupButton
+                    count: root.view.group.length
+                    text: count ? i18nc("@action:button %1 is a count", "Group (%1)", count) : i18nc("@action:button", "Group")
+                    icon.name: "view-group"
+                    onClicked: root.openPopup(groupPopup, groupButton, 0)
+                }
+            }
+
+            Flickable {
+                id: tableFlick
+                Layout.fillWidth: true
+                implicitHeight: table.implicitHeight + (hbar.visible ? hbar.height : 0)
+                contentWidth: table.implicitWidth
+                contentHeight: table.implicitHeight
+                flickableDirection: Flickable.HorizontalFlick
+                interactive: contentWidth > width
+                boundsBehavior: Flickable.StopAtBounds
+                clip: true
+                QQC2.ScrollBar.horizontal: QQC2.ScrollBar {
+                    id: hbar
+                    policy: tableFlick.contentWidth > tableFlick.width ? QQC2.ScrollBar.AlwaysOn : QQC2.ScrollBar.AlwaysOff
+                }
+
+                Column {
+                    id: table
+                    readonly property real gutter: Kirigami.Units.gridUnit * 1.5
+
+                    // Column headers.
+                    Row {
+                        Item {
+                            width: table.gutter
+                            height: 1
+                        }
+                        Repeater {
+                            model: root.columns
+                            delegate: Rectangle {
+                                id: head
+                                required property var modelData
+                                width: root.columnWidth(head.modelData.type)
+                                height: root.rowHeight
+                                color: headHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                                border.width: 1
+                                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+
+                                HoverHandler {
+                                    id: headHover
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+                                TapHandler {
+                                    onTapped: {
+                                        columnMenu.col = head.modelData.name;
+                                        columnMenu.popup(head, 0, head.height);
+                                    }
+                                }
+                                QQC2.ToolTip.visible: headHover.hovered
+                                QQC2.ToolTip.text: i18nc("@info:tooltip %1 is a column type", "%1 column — click for options", DatabaseHelper.typeLabel(head.modelData.type))
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: Kirigami.Units.smallSpacing
+                                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Kirigami.Icon {
+                                        source: DatabaseHelper.typeIcon(head.modelData.type)
+                                        implicitWidth: Kirigami.Units.iconSizes.small
+                                        implicitHeight: Kirigami.Units.iconSizes.small
+                                        opacity: 0.6
+                                    }
+                                    QQC2.Label {
+                                        text: head.modelData.name
+                                        font.pointSize: root.fontSize
+                                        font.bold: true
+                                        elide: Text.ElideRight
+                                        horizontalAlignment: head.modelData.type === "number" ? Text.AlignRight : Text.AlignLeft
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                        QQC2.ToolButton {
+                            height: root.rowHeight
+                            icon.name: "list-add"
+                            display: QQC2.AbstractButton.IconOnly
+                            text: i18nc("@action:button", "Add Column")
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.text: text
+                            onClicked: root.commit(DatabaseHelper.addColumn(root.dbMd, i18nc("@item default column name", "Column"), "text"))
+                        }
+                    }
+
+                    // Group headers, rows and "new row" lines, as the view says.
+                    Repeater {
+                        model: root.lines
+                        delegate: Loader {
+                            id: line
+                            required property var modelData
+                            sourceComponent: line.modelData.kind === "group" ? groupLine : line.modelData.kind === "row" ? rowLine : addLine
+
+                            Component {
+                                id: groupLine
+                                QQC2.ToolButton {
+                                    readonly property var col: root.column(line.modelData.col)
+                                    readonly property bool folded: !!root.collapsed[line.modelData.key]
+                                    x: line.modelData.depth * Kirigami.Units.gridUnit
+                                    height: root.rowHeight
+                                    flat: true
+                                    icon.name: folded ? "go-next" : "go-down"
+                                    font.pointSize: root.fontSize
+                                    text: i18nc("@title database group: %1 column, %2 value, %3 row count", "%1: %2 (%3)", line.modelData.col, root.displayValue(col, line.modelData.value), line.modelData.count)
+                                    onClicked: {
+                                        const c = Object.assign({}, root.collapsed);
+                                        c[line.modelData.key] = !folded;
+                                        root.collapsed = c;
+                                    }
+                                }
+                            }
+                            Component {
+                                id: rowLine
+                                Row {
+                                    id: rowItem
+                                    HoverHandler {
+                                        id: rowHover
+                                    }
+                                    Item {
+                                        width: table.gutter
+                                        height: root.rowHeight
+                                        QQC2.ToolButton {
+                                            anchors.centerIn: parent
+                                            width: Math.min(parent.width, root.rowHeight)
+                                            height: width
+                                            icon.name: "overflow-menu"
+                                            display: QQC2.AbstractButton.IconOnly
+                                            text: i18nc("@action:button", "Row Actions")
+                                            opacity: rowHover.hovered || hovered ? 0.8 : 0
+                                            onClicked: {
+                                                rowMenu.row = line.modelData.row;
+                                                rowMenu.popup(this, 0, height);
+                                            }
+                                        }
+                                    }
+                                    Repeater {
+                                        model: root.columns
+                                        delegate: Cell {
+                                            required property var modelData
+                                            row: line.modelData.row
+                                            col: modelData
+                                        }
+                                    }
+                                }
+                            }
+                            Component {
+                                id: addLine
+                                QQC2.ToolButton {
+                                    x: table.gutter + Math.max(0, line.modelData.depth - 1) * Kirigami.Units.gridUnit
+                                    height: root.rowHeight * 0.9
+                                    flat: true
+                                    icon.name: "list-add"
+                                    font: Kirigami.Theme.smallFont
+                                    opacity: hovered ? 1 : 0.6
+                                    text: i18nc("@action:button", "New Row")
+                                    onClicked: root.commit(DatabaseHelper.addRow(root.dbMd, line.modelData.prefill))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            QQC2.ToolButton {
+                visible: root.view.group.length === 0 || root.rows.length === 0
+                text: i18nc("@action:button", "New Row")
+                icon.name: "list-add"
+                font: Kirigami.Theme.smallFont
+                opacity: hovered ? 1 : 0.6
+                Layout.leftMargin: table.gutter
+                onClicked: root.commit(DatabaseHelper.addRow(root.dbMd, {}))
+            }
+        }
+    }
+}

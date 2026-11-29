@@ -57,8 +57,13 @@ nothing is saved).
   link, `[📎 Report.pdf](Report.pdf)` ([docs/attachments.md](../docs/attachments.md)).
   In encrypted notebooks you are asked first: attachments are not encrypted.
 - **To-do blocks** (`/todo`, or the + menu): ticked items move to a collapsible Done
-  section with the date; due dates with a picker; ordered by hand or by due date
-  (see [docs/todo.md](../docs/todo.md)).
+  section with the date; due dates with a picker; ordered by hand or by due date; drag rows by their grip to reorder them or
+  move them to another to-do block (see [docs/todo.md](../docs/todo.md)).
+- **Database blocks** (`/database`, or the + menu): a table with typed columns
+  (text, number, select, date, checkbox) and a saved view with nested filters
+  (and/or groups), multi-level sorts and nested group-bys. Stored as a plain
+  Markdown table plus a comment with the types and view
+  (see [docs/database.md](../docs/database.md)).
 - **Show in Google Drive** on notes, folders and notebooks opens them on drive.google.com,
   to share them with Google's own Share dialog.
 - New note / folder, rename, move, delete (to the Drive trash), set icon, edit tags,

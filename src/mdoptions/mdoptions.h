@@ -38,6 +38,8 @@ enum ElementType {
     Todo = 21,
     /// A file attachment paragraph (docs/attachments.md), kept as its raw markdown.
     Attachment = 22,
+    /// A database block (docs/database.md), kept as its raw markdown.
+    Database = 23,
 };
 Q_ENUM_NS(ElementType)
 

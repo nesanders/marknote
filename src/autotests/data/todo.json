@@ -342,6 +342,64 @@
         "text": "pasted\nlines "
       },
       "expected": "<!-- marknote-todo -->\n- [ ] a\n- [ ] pasted lines"
+    },
+    {
+      "name": "move an item to another block, with its notes",
+      "today": "2026-11-29",
+      "input": "<!-- marknote-todo -->\n- [ ] A\n- [ ] B\n  note on B\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1\n- [ ] W2",
+      "op": {
+        "type": "transfer",
+        "line": 2,
+        "toLine": 7,
+        "to": 1
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] A\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1\n- [ ] B\n  note on B\n- [ ] W2"
+    },
+    {
+      "name": "move an item up into an earlier block, at its end",
+      "today": "2026-11-29",
+      "input": "<!-- marknote-todo -->\n- [ ] A\n- [ ] B\n  note on B\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1\n- [ ] W2",
+      "op": {
+        "type": "transfer",
+        "line": 9,
+        "toLine": 0
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] A\n- [ ] B\n  note on B\n- [ ] W2\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1"
+    },
+    {
+      "name": "moving within the same block is a move",
+      "today": "2026-11-29",
+      "input": "<!-- marknote-todo -->\n- [ ] A\n- [ ] B\n  note on B\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1\n- [ ] W2",
+      "op": {
+        "type": "transfer",
+        "line": 1,
+        "toLine": 0,
+        "to": 1
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] B\n  note on B\n- [ ] A\n\n## Work\n\n<!-- marknote-todo -->\n- [ ] W1\n- [ ] W2"
+    },
+    {
+      "name": "a done item does not move between blocks",
+      "today": "2026-11-29",
+      "input": "<!-- marknote-todo -->\n- [ ] A\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] D ✅ 2026-11-20\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] W",
+      "op": {
+        "type": "transfer",
+        "line": 6,
+        "toLine": 10
+      },
+      "expected": null
+    },
+    {
+      "name": "a moved item takes the target list's indent, its sub-items too",
+      "today": "2026-11-29",
+      "input": "<!-- marknote-todo -->\n- [ ] A\n  - [ ] sub of A\n\n<!-- marknote-todo -->\n  - [ ] W",
+      "op": {
+        "type": "transfer",
+        "line": 1,
+        "toLine": 5,
+        "to": 0
+      },
+      "expected": "<!-- marknote-todo -->\n\n<!-- marknote-todo -->\n  - [ ] A\n    - [ ] sub of A\n  - [ ] W"
     }
   ]
 }

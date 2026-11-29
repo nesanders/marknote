@@ -417,6 +417,27 @@ QStringList serialize(const Block &block)
 
 namespace
 {
+/// Gives @p item the indent @p indent, shifting its notes and sub-items along.
+void reindent(Item &item, const QString &indent)
+{
+    if (item.indent == indent) {
+        return;
+    }
+    for (QString &l : item.extra) {
+        if (!l.trimmed().isEmpty() && l.startsWith(item.indent)) {
+            l = indent + l.mid(item.indent.size());
+        }
+    }
+    item.indent = indent;
+}
+
+/// Puts @p item into @p block's open list at @p at (out of range: the end).
+void insertInto(Block &block, Item item, int at)
+{
+    reindent(item, block.open.isEmpty() ? QString() : block.open.first().indent);
+    block.open.insert(at < 0 || at > block.open.size() ? block.open.size() : at, item);
+}
+
 std::optional<QString> applyLf(const QString &body, const Op &op, const QString &today)
 {
     auto where = locate(body, op.line);
@@ -492,6 +513,27 @@ std::optional<QString> applyLf(const QString &body, const Op &op, const QString 
         }
         list->removeAt(index);
         return replaceBlock(body, block, today);
+    case Op::Transfer: {
+        if (list != &block.open) {
+            return std::nullopt;
+        }
+        auto target = locate(body, op.toLine);
+        if (!target) {
+            return std::nullopt;
+        }
+        Block &to = target->block;
+        if (to.start == block.start) {
+            Op move = op;
+            move.type = Op::Move;
+            move.to = std::clamp<int>(op.to < 0 ? block.open.size() - 1 : op.to, 0, block.open.size() - 1);
+            return applyLf(body, move, today);
+        }
+        insertInto(to, block.open.takeAt(index), op.to);
+        // The later block first, so the earlier one's line numbers stay right.
+        const bool sourceFirst = block.start < to.start;
+        const QString later = replaceBlock(body, sourceFirst ? to : block, today);
+        return replaceBlock(later, sourceFirst ? block : to, today);
+    }
     case Op::Move: {
         if (list != &block.open || op.to < 0 || op.to >= block.open.size()) {
             return std::nullopt;
@@ -512,6 +554,22 @@ std::optional<QString> apply(const QString &body, const Op &op, const QString &t
     bool crlf = false;
     const auto out = applyLf(toLf(body, &crlf), op, today);
     return out ? std::optional<QString>(fromLf(*out, crlf)) : std::nullopt;
+}
+
+std::optional<std::pair<QString, QString>> transfer(const QString &source, int line, const QString &target, int to, const QString &today)
+{
+    bool crlf = false;
+    const QString src = toLf(source, &crlf);
+    bool crlfTarget = false;
+    const QString dst = toLf(target, &crlfTarget);
+    auto from = locate(src, line);
+    const auto blocks = findBlocks(dst);
+    if (!from || from->list != u"open"_s || from->block.open.at(from->index).line != line || blocks.isEmpty()) {
+        return std::nullopt;
+    }
+    Block into = blocks.first();
+    insertInto(into, from->block.open.takeAt(from->index), to);
+    return std::pair{fromLf(replaceBlock(src, from->block, today), crlf), fromLf(replaceBlock(dst, into, today), crlfTarget)};
 }
 
 QString toggleLine(const QString &body, int line, bool checked, const QString &today)
@@ -717,6 +775,12 @@ QString TodoHelper::moveItem(const QString &markdown, int line, int to) const
     op.line = line;
     op.to = to;
     return orSame(TodoBlock::apply(markdown, op), markdown);
+}
+
+QStringList TodoHelper::transferItem(const QString &source, int line, const QString &target, int to) const
+{
+    const auto out = TodoBlock::transfer(source, line, target, to);
+    return out ? QStringList{out->first, out->second} : QStringList();
 }
 
 QString TodoHelper::today() const

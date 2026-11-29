@@ -55,6 +55,11 @@ DelegateChooser {
     }
 
     DelegateChoice {
+        roleValue: MDOptions.ElementType.Database
+        BlockDatabase { }
+    }
+
+    DelegateChoice {
         roleValue: MDOptions.ElementType.Attachment
         BlockAttachment { }
     }

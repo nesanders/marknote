@@ -8,6 +8,7 @@ import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
 import { parseAttachment, isEmptyAttachment } from './attachments.js';
+import * as Database from './database.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
 
@@ -177,6 +178,7 @@ function todoItem(item, today) {
     const extra = item.extra.length ? md.render(item.extra.map((l) => l.replace(/^ {1,4}|^\t/, '')).join('\n'), { lineOffset: item.line + 1, references: noteRefs }) : '';
     const done = item.done ? `<span class="done-date" title="Completed ${item.done}">✓ ${esc(dueInfo(item.done, today).label)}</span>` : '';
     return `<li class="task-item todo-item${item.checked ? ' checked' : ''}"><div class="todo-row">`
+        + (item.checked ? '' : `<span class="todo-grip" data-drag-line="${item.line}" title="Drag to reorder, or onto another to-do list" aria-hidden="true">⠿</span>`)
         + `<input type="checkbox" class="task" data-line="${item.line}"${item.checked ? ' checked' : ''}> `
         + `<span class="todo-text">${md.renderInline(item.text, { references: noteRefs })}</span>${dueChip(item, item.line, today)}${done}</div>${extra}</li>`;
 }
@@ -196,13 +198,23 @@ function renderTodo(block, today) {
     return html + '</div>\n';
 }
 
+/**
+ * A database block: a placeholder the note view mounts the interactive table
+ * into (ui/DatabaseView.jsx), holding the rows as a plain table until then.
+ */
+function renderDatabase(db) {
+    const head = db.columns.map((c) => `<th>${esc(c.name)}</th>`).join('');
+    const body = db.rows.map((r) => `<tr>${r.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('');
+    return `<div class="db-block" data-db-line="${db.start}"><table class="db-static"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>\n`;
+}
+
 /** Renders the body, with to-do blocks drawn by renderTodo and the rest by markdown-it. */
 // Link reference definitions of the note being rendered ("[x]: https://…"),
 // shared by all its parts: to-do blocks split the note into several renders.
 let noteRefs;
 
 function renderWithTodos(body, today = localToday()) {
-    const blocks = findBlocks(body);
+    const blocks = [...findBlocks(body), ...Database.findBlocks(body).map((b) => ({ ...b, database: true }))].sort((a, b) => a.start - b.start);
     if (!blocks.length) return md.render(body);
     const env = {};
     md.parse(body, env);
@@ -220,7 +232,7 @@ function renderParts(body, blocks, today) {
     let at = 0;
     for (const b of blocks) {
         if (b.start > at) html += md.render(lines.slice(at, b.start).join('\n'), { lineOffset: at, references: noteRefs });
-        html += renderTodo(b, today);
+        html += b.database ? renderDatabase(b) : renderTodo(b, today);
         at = b.end;
     }
     if (at < lines.length) html += md.render(lines.slice(at).join('\n'), { lineOffset: at, references: noteRefs });

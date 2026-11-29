@@ -7,7 +7,7 @@ EditTodoCommand::EditTodoCommand(TreeItem *block, const QString &newMarkdown, MD
     : QUndoCommand(parent)
     , m_model(model)
     , m_block(block)
-    , m_oldMarkdown(block->todoMarkdown())
+    , m_oldMarkdown(block->blockMarkdown())
     , m_newMarkdown(newMarkdown)
 {
 }

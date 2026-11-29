@@ -62,10 +62,14 @@ public:
     /// item holding the block's text, so it is written back verbatim.
     static void groupTodoBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown);
 
+    /// Replace the items that make up each database block (marker comment and
+    /// table, docs/database.md) with one raw item holding the block's text.
+    static void groupDatabases(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+
     /// Replace each top-level paragraph of @p doc that is a file attachment
     /// (docs/attachments.md) with one raw item holding its exact text.
     static void groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown);
-    /// Both groupings, as done when a note is opened or markdown is pasted.
+    /// All groupings, as done when a note is opened or markdown is pasted.
     static void groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown);
 
     /// The markdown of an attachment block, or a null string for other blocks.
@@ -73,6 +77,11 @@ public:
 
     /// The markdown of a to-do block, or a null string for other blocks.
     QString todoMarkdown() const;
+    /// The markdown of a database block, or a null string for other blocks.
+    QString databaseMarkdown() const;
+    /// The markdown of a to-do or database block (kept as raw text), else a null string.
+    QString blockMarkdown() const;
+    /// Replace a to-do or database block's markdown.
     void setTodoMarkdown(const QString &markdown);
 
     bool isParsed() const;

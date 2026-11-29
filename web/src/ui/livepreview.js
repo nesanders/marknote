@@ -13,6 +13,7 @@ import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import { renderMarkdown } from '../markdown.js';
 import { renderMath, renderMermaid } from '../extras.js';
 import { toggleInEditor } from './todoedit.js';
+import { inDatabase } from './databaseedit.jsx';
 import { parseAttachment, fillAttachmentCard, isEmptyAttachment, fillEmptyCard } from '../attachments.js';
 
 // ---- widgets ----------------------------------------------------------------
@@ -310,6 +311,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
             }
             case 'Table': {
                 codeRanges.push([from, to]);
+                if (inDatabase(state, from)) return false; // drawn by ./databaseedit.jsx
                 if (!touches(state, from, to)) {
                     add(from, to, Decoration.replace({ widget: new RenderedWidget('table', state.sliceDoc(from, to)), block: true }));
                 }

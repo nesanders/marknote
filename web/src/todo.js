@@ -249,8 +249,17 @@ function replaceBlock(body, block, today) {
  * or null when the line is not in a to-do block (or the operation is invalid).
  * Operations: {type: 'toggle', line, checked?}, {type: 'due', line, date|null},
  * {type: 'sort', line, sort: 'manual'|'due'}, {type: 'add', line, text},
- * {type: 'move', line, to} (an open item to index `to`; the order becomes manual).
+ * {type: 'move', line, to} (an open item to index `to`; the order becomes manual),
+ * {type: 'transfer', line, toLine, to} (an open item into the block holding `toLine`).
  */
+/** Gives `item` the indent `indent`, shifting its notes and sub-items along. */
+function reindent(item, indent) {
+    const old = item.indent;
+    if (old === indent) return;
+    item.extra = item.extra.map((l) => (l.trim() && l.startsWith(old) ? indent + l.slice(old.length) : l));
+    item.indent = indent;
+}
+
 export function apply(body, op, today = localToday()) {
     return withLf(body, (b) => applyLf(b, op, today));
 }
@@ -295,6 +304,23 @@ function applyLf(body, op, today) {
         const [item] = block.open.splice(index, 1);
         block.open.splice(op.to, 0, item);
         return replaceBlock(body, block, today);
+    }
+    case 'transfer': {
+        // An open item to another to-do block (at index `to`, or at its end).
+        if (list !== 'open') return null;
+        const target = locate(body, op.toLine)?.block;
+        if (!target) return null;
+        if (target.start === block.start) {
+            const to = Math.max(0, Math.min(op.to ?? block.open.length - 1, block.open.length - 1));
+            return applyLf(body, { type: 'move', line: op.line, to }, today);
+        }
+        const [item] = block.open.splice(index, 1);
+        reindent(item, target.open[0]?.indent ?? '');
+        const to = op.to === undefined || op.to === null || op.to < 0 || op.to > target.open.length ? target.open.length : op.to;
+        target.open.splice(to, 0, item);
+        // The later block first, so the earlier one's line numbers stay right.
+        const [first, second] = block.start < target.start ? [block, target] : [target, block];
+        return replaceBlock(replaceBlock(body, second, today), first, today);
     }
     case 'add':
         block.open.push({ indent: '', bullet: '-', checked: false, text: (op.text ?? '').replace(/\s*\n\s*/g, ' ').trim(), due: null, done: null, extra: [], line: -1 });

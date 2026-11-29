@@ -167,6 +167,7 @@ Controls.MenuBar {
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Code Block"); icon.name: "code-context"; onTriggered: root.insert("code") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Mermaid Diagram"); icon.name: "view-preview"; onTriggered: root.insert("mermaid") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Table"); icon.name: "insert-table"; onTriggered: root.insert("table") }
+        Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Database"); icon.name: "view-table-of-contents-ltr"; onTriggered: root.insert("database") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Divider"); icon.name: "insert-horizontal-rule"; onTriggered: root.insert("divider") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Attachment Block"); icon.name: "mail-attachment"; onTriggered: root.insert("attachment") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "File…"); icon.name: "mail-attachment"; onTriggered: root.insert("file") }

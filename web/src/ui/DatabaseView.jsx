@@ -1,0 +1,393 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+//
+// The interactive table of a database block (docs/database.md), used in the
+// rendered note and in the live editor. It never edits the note itself: every
+// change is an operation (../database.js) handed to `onOp`, which rewrites the
+// block; the note then re-renders and the view is mounted again, so the place
+// being edited is remembered across that (see `restore`).
+
+import { render } from 'preact';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import * as Database from '../database.js';
+
+export const TYPE_LABELS = { text: 'Text', number: 'Number', select: 'Select', date: 'Date', checkbox: 'Checkbox' };
+const TYPE_GLYPHS = { text: 'Aa', number: '#', select: '▾', date: '📅', checkbox: '☑' };
+const OP_LABELS = {
+    contains: 'contains', not_contains: 'does not contain', is: 'is', is_not: 'is not', empty: 'is empty', not_empty: 'is not empty',
+    eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥',
+    before: 'is before', after: 'is after', on_or_before: 'is on or before', on_or_after: 'is on or after',
+};
+const NO_VALUE = new Set(['empty', 'not_empty']);
+
+// Open panel and collapsed groups of each block (by its line) in this note.
+const uiState = new Map();
+/** Forgets the open panels and collapsed groups (another note was opened). */
+export const resetDatabaseState = () => uiState.clear();
+
+// Where to put the cursor after the note re-renders: {line, key, sel}.
+let pendingFocus = null;
+const remember = (line, el) => {
+    const key = el?.dataset?.key;
+    pendingFocus = key ? { line, key, sel: typeof el.selectionStart === 'number' ? el.selectionStart : null } : null;
+};
+
+function formatDate(v) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    const [y, m, d] = v.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+/** A group's title: "Status: Doing", "Urgent: ✓", "Due: (empty)". */
+function groupLabel(col, value) {
+    if (!col) return value;
+    if (col.type === 'checkbox') return Database.isChecked(value) ? '✓ Checked' : '☐ Unchecked';
+    if (value === '') return `No ${col.name}`;
+    return col.type === 'date' ? formatDate(value) : value;
+}
+
+function Cell({ db, col, k, row, line, onOp }) {
+    const value = db.rows[row][k];
+    const key = `${row}:${k}`;
+    const commit = (v) => v !== value && onOp({ type: 'cell', row, col: col.name, value: v });
+    const blur = (e) => {
+        if (e.target.value === value) return;
+        remember(line, e.relatedTarget);
+        commit(e.target.value);
+    };
+    const enter = (e) => {
+        if (e.key === 'Enter' && !e.isComposing) {
+            e.preventDefault();
+            remember(line, e.target);
+            commit(e.target.value);
+        } else if (e.key === 'Escape') {
+            e.target.value = value;
+            e.target.blur();
+        }
+    };
+    switch (col.type) {
+    case 'checkbox':
+        return <input type="checkbox" class="db-check" data-key={key} checked={Database.isChecked(value)} aria-label={col.name}
+            onChange={(e) => {
+                remember(line, e.target);
+                onOp({ type: 'cell', row, col: col.name, value: e.target.checked });
+            }} />;
+    case 'select': {
+        const opts = col.options.includes(value) || value === '' ? col.options : [...col.options, value];
+        return (
+            <select class={'db-select' + (value ? ' has-value' : '')} data-key={key} value={value} aria-label={col.name}
+                onChange={(e) => {
+                    remember(line, e.target);
+                    commit(e.target.value);
+                }}>
+                <option value="">—</option>
+                {opts.map((o) => <option value={o}>{o}</option>)}
+            </select>
+        );
+    }
+    case 'date':
+        return <input type="date" class="db-input" data-key={key} value={/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : ''} aria-label={col.name}
+            onChange={(e) => {
+                remember(line, e.target);
+                commit(e.target.value);
+            }} />;
+    case 'number':
+        return <input type="text" inputMode="decimal" class="db-input db-number" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
+    default:
+        return <input type="text" class="db-input" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
+    }
+}
+
+/** The menu of a column header: rename, type, choices, move, delete. */
+function ColumnMenu({ db, k, onOp, close }) {
+    const col = db.columns[k];
+    const [name, setName] = useState(col.name);
+    const [choices, setChoices] = useState((col.options ?? []).join('\n'));
+    const rename = () => name.trim() && name.trim() !== col.name && onOp({ type: 'renameColumn', col: col.name, name });
+    return (
+        <div class="db-panel db-colmenu" role="dialog" aria-label={`Column ${col.name}`} onKeyDown={(e) => e.key === 'Escape' && close()}>
+            <label>Name
+                <input type="text" value={name} data-key={`colname:${k}`} onInput={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && (rename(), close())} onBlur={rename} />
+            </label>
+            <label>Type
+                <select value={col.type} onChange={(e) => onOp({ type: 'columnType', col: col.name, colType: e.target.value })}>
+                    {Database.TYPES.map((t) => <option value={t}>{TYPE_LABELS[t]}</option>)}
+                </select>
+            </label>
+            {col.type === 'select' && (
+                <label>Choices (one per line)
+                    <textarea rows={Math.min(8, Math.max(3, col.options.length + 1))} value={choices} onInput={(e) => setChoices(e.target.value)}
+                        onBlur={() => choices !== col.options.join('\n') && onOp({ type: 'options', col: col.name, options: choices.split('\n') })} />
+                </label>
+            )}
+            <div class="db-row-buttons">
+                <button type="button" disabled={k === 0} onClick={() => onOp({ type: 'moveColumn', col: col.name, to: k - 1 })}>← Move</button>
+                <button type="button" disabled={k === db.columns.length - 1} onClick={() => onOp({ type: 'moveColumn', col: col.name, to: k + 1 })}>Move →</button>
+                <button type="button" class="danger" disabled={db.columns.length === 1} onClick={() => {
+                    close();
+                    onOp({ type: 'deleteColumn', col: col.name });
+                }}>Delete</button>
+            </div>
+        </div>
+    );
+}
+
+const emptyCondition = (db) => {
+    const col = db.columns[0];
+    return { col: col.name, op: Database.OPS[col.type][0], value: col.type === 'checkbox' ? 'true' : '' };
+};
+
+/** One condition of the filter. */
+function Condition({ db, cond, set, remove }) {
+    const col = db.columns.find((c) => c.name === cond.col) ?? db.columns[0];
+    const ops = Database.OPS[col.type];
+    const change = (patch) => set({ ...cond, ...patch });
+    let input = null;
+    if (!NO_VALUE.has(cond.op)) {
+        if (col.type === 'checkbox') {
+            input = <select value={cond.value === 'false' ? 'false' : 'true'} onChange={(e) => change({ value: e.target.value })}><option value="true">checked</option><option value="false">unchecked</option></select>;
+        } else if (col.type === 'select') {
+            input = <select value={cond.value} onChange={(e) => change({ value: e.target.value })}><option value="">—</option>{col.options.map((o) => <option value={o}>{o}</option>)}</select>;
+        } else if (col.type === 'date') {
+            input = <input type="date" value={cond.value} onChange={(e) => change({ value: e.target.value })} />;
+        } else {
+            input = <input type="text" inputMode={col.type === 'number' ? 'decimal' : undefined} value={cond.value} placeholder="Value" onChange={(e) => change({ value: e.target.value })} />;
+        }
+    }
+    return (
+        <div class="db-cond">
+            <select value={col.name} aria-label="Column" onChange={(e) => {
+                const c = db.columns.find((x) => x.name === e.target.value);
+                set({ col: c.name, op: Database.OPS[c.type].includes(cond.op) ? cond.op : Database.OPS[c.type][0], value: c.type === 'checkbox' ? 'true' : '' });
+            }}>
+                {db.columns.map((c) => <option value={c.name}>{c.name}</option>)}
+            </select>
+            <select value={cond.op} aria-label="Condition" onChange={(e) => change({ op: e.target.value })}>
+                {ops.map((o) => <option value={o}>{OP_LABELS[o]}</option>)}
+            </select>
+            {input}
+            <button type="button" class="db-x" aria-label="Remove condition" onClick={remove}>×</button>
+        </div>
+    );
+}
+
+/** An and/or group of conditions and groups, to any depth. */
+function FilterGroup({ db, group, set, remove, depth = 0 }) {
+    const key = group.and ? 'and' : 'or';
+    const items = group[key];
+    const setItems = (next) => set({ [key]: next });
+    return (
+        <div class={'db-fgroup' + (depth ? ' nested' : '')}>
+            <div class="db-fgroup-head">
+                <select value={key} aria-label="Match" onChange={(e) => set({ [e.target.value]: items })}>
+                    <option value="and">All of</option>
+                    <option value="or">Any of</option>
+                </select>
+                {remove && <button type="button" class="db-x" aria-label="Remove group" onClick={remove}>×</button>}
+            </div>
+            {items.map((c, i) => {
+                const setOne = (v) => setItems(items.map((x, j) => (j === i ? v : x)));
+                const removeOne = () => setItems(items.filter((_, j) => j !== i));
+                return c.and || c.or
+                    ? <FilterGroup db={db} group={c} set={setOne} remove={removeOne} depth={depth + 1} />
+                    : <Condition db={db} cond={c} set={setOne} remove={removeOne} />;
+            })}
+            <div class="db-row-buttons">
+                <button type="button" onClick={() => setItems([...items, emptyCondition(db)])}>+ Condition</button>
+                {depth < 3 && <button type="button" onClick={() => setItems([...items, { [key === 'and' ? 'or' : 'and']: [emptyCondition(db)] }])}>+ Group</button>}
+            </div>
+        </div>
+    );
+}
+
+/** Sort or group levels: a column (and a direction) per level, in order. */
+function Levels({ db, levels, withDir, set, addLabel }) {
+    const used = new Set(levels.map((l) => l.col));
+    const free = db.columns.filter((c) => !used.has(c.name));
+    return (
+        <div class="db-levels">
+            {levels.map((l, i) => (
+                <div class="db-cond">
+                    <span class="db-level-n">{i + 1}.</span>
+                    <select value={l.col} aria-label="Column" onChange={(e) => set(levels.map((x, j) => (j === i ? { ...x, col: e.target.value } : x)))}>
+                        {db.columns.filter((c) => c.name === l.col || !used.has(c.name)).map((c) => <option value={c.name}>{c.name}</option>)}
+                    </select>
+                    {withDir && (
+                        <select value={l.dir} aria-label="Direction" onChange={(e) => set(levels.map((x, j) => (j === i ? { ...x, dir: e.target.value } : x)))}>
+                            <option value="asc">Ascending</option>
+                            <option value="desc">Descending</option>
+                        </select>
+                    )}
+                    <button type="button" class="db-x" aria-label="Move up" disabled={i === 0} onClick={() => {
+                        const next = [...levels];
+                        [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                        set(next);
+                    }}>↑</button>
+                    <button type="button" class="db-x" aria-label="Remove" onClick={() => set(levels.filter((_, j) => j !== i))}>×</button>
+                </div>
+            ))}
+            {free.length > 0 && <div class="db-row-buttons"><button type="button" onClick={() => set([...levels, { col: free[0].name, dir: 'asc' }])}>{addLabel}</button></div>}
+        </div>
+    );
+}
+
+function countConditions(f) {
+    if (!f) return 0;
+    return (f.and ?? f.or).reduce((n, c) => n + (c.and || c.or ? countConditions(c) : 1), 0);
+}
+
+/** The interactive database. `markdown` is the block; ops are given to onOp (without `line`). */
+export function DatabaseView({ markdown, line, onOp }) {
+    const db = Database.parse(markdown);
+    // Kept across re-renders of the note (each edit mounts the view again).
+    const ui = uiState.get(line) ?? { panel: null, collapsed: new Set() };
+    const [panel, setPanelState] = useState(ui.panel); // 'filter' | 'sort' | 'group' | {col: k}
+    const [collapsed, setCollapsedState] = useState(ui.collapsed);
+    const setPanel = (p) => {
+        uiState.set(line, { ...ui, panel: p, collapsed });
+        setPanelState(p);
+    };
+    const setCollapsed = (c) => {
+        uiState.set(line, { ...ui, panel, collapsed: c });
+        setCollapsedState(c);
+    };
+    const root = useRef(null);
+
+    // Back to the cell (or field) that was being edited before the note re-rendered.
+    useLayoutEffect(() => {
+        const p = pendingFocus;
+        if (!p || p.line !== line || !root.current) return;
+        const el = root.current.querySelector(`[data-key="${CSS.escape(p.key)}"]`);
+        if (!el) return;
+        pendingFocus = null;
+        el.focus();
+        if (p.sel !== null && typeof el.setSelectionRange === 'function' && el.type === 'text') el.setSelectionRange(p.sel, p.sel);
+    });
+    useEffect(() => {
+        if (!panel) return undefined;
+        const away = (e) => !root.current?.contains(e.target) && setPanel(null);
+        document.addEventListener('pointerdown', away);
+        return () => document.removeEventListener('pointerdown', away);
+    }, [panel]);
+
+    if (!db) return null;
+    const view = db.view;
+    const setView = (patch) => onOp({ type: 'view', view: { ...view, ...patch } });
+    const result = Database.query(db);
+    const nFilter = countConditions(view.filter);
+    const toggle = (p) => setPanel(panel === p ? null : p);
+
+    const rowEl = (r, depth) => (
+        <tr class="db-row">
+            {db.columns.map((c, k) => <td class={'db-cell type-' + c.type} style={k === 0 && depth ? { paddingLeft: `${depth * 1.1 + 0.3}rem` } : undefined}><Cell db={db} col={c} k={k} row={r} line={line} onOp={onOp} /></td>)}
+            <td class="db-actions"><button type="button" class="db-x" aria-label="Delete row" title="Delete row" onClick={() => onOp({ type: 'deleteRow', row: r })}>×</button></td>
+        </tr>
+    );
+    const body = [];
+    const walk = (node, depth, path, values) => {
+        if (node.rows) {
+            node.rows.forEach((r) => body.push(rowEl(r, depth)));
+            return;
+        }
+        for (const g of node.groups) {
+            const key = `${path}/${g.col}=${g.value}`;
+            const col = db.columns.find((c) => c.name === g.col);
+            const closed = collapsed.has(key);
+            const vals = { ...values, [g.col]: col?.type === 'checkbox' ? Database.isChecked(g.value) : g.value };
+            body.push(
+                <tr class={'db-group depth-' + Math.min(depth, 3)}>
+                    <td colSpan={db.columns.length + 1} style={{ paddingLeft: `${depth * 1.1 + 0.3}rem` }}>
+                        <button type="button" class="db-group-toggle" aria-expanded={!closed} onClick={() => {
+                            const next = new Set(collapsed);
+                            if (closed) next.delete(key);
+                            else next.add(key);
+                            setCollapsed(next);
+                        }}>
+                            <span class="db-caret">{closed ? '▸' : '▾'}</span>
+                            <span class="db-group-col">{g.col}</span> {groupLabel(col, g.value)} <span class="db-count">{g.count}</span>
+                        </button>
+                        <button type="button" class="db-x db-group-add" title={`New row in ${groupLabel(col, g.value)}`} aria-label="New row in this group"
+                            onClick={() => onOp({ type: 'addRow', values: vals })}>+</button>
+                    </td>
+                </tr>,
+            );
+            if (!closed) walk(g, depth + 1, key, vals);
+        }
+    };
+    walk(result, 0, '', {});
+    const shown = (function count(n) {
+        return n.rows ? n.rows.length : n.groups.reduce((s, g) => s + count(g), 0);
+    })(result);
+
+    return (
+        <div class="db-view" ref={root} onClick={(e) => e.stopPropagation()}>
+            <div class="db-bar">
+                <button type="button" class={'db-tool' + (nFilter ? ' active' : '')} aria-expanded={panel === 'filter'} onClick={() => toggle('filter')}>Filter{nFilter ? ` (${nFilter})` : ''}</button>
+                <button type="button" class={'db-tool' + (view.sort.length ? ' active' : '')} aria-expanded={panel === 'sort'} onClick={() => toggle('sort')}>Sort{view.sort.length ? ` (${view.sort.length})` : ''}</button>
+                <button type="button" class={'db-tool' + (view.group.length ? ' active' : '')} aria-expanded={panel === 'group'} onClick={() => toggle('group')}>Group{view.group.length ? ` (${view.group.length})` : ''}</button>
+                <span class="db-shown">{shown === db.rows.length ? `${db.rows.length} ${db.rows.length === 1 ? 'row' : 'rows'}` : `${shown} of ${db.rows.length} rows`}</span>
+            </div>
+            {panel === 'filter' && (
+                <div class="db-panel" aria-label="Filter">
+                    <FilterGroup db={db} group={view.filter ?? { and: [] }} set={(f) => setView({ filter: f })} />
+                </div>
+            )}
+            {panel === 'sort' && (
+                <div class="db-panel" aria-label="Sort">
+                    <Levels db={db} levels={view.sort} withDir set={(sort) => setView({ sort })} addLabel="+ Sort" />
+                </div>
+            )}
+            {panel === 'group' && (
+                <div class="db-panel" aria-label="Group">
+                    <Levels db={db} levels={view.group.map((col) => ({ col }))} set={(levels) => setView({ group: levels.map((l) => l.col) })} addLabel="+ Group by" />
+                </div>
+            )}
+            {typeof panel?.col === 'number' && db.columns[panel.col] && <ColumnMenu key={panel.col} db={db} k={panel.col} onOp={onOp} close={() => setPanel(null)} />}
+            <div class="db-scroll">
+                <table class="db-table">
+                    <thead>
+                        <tr>
+                            {db.columns.map((c, k) => (
+                                <th class={'type-' + c.type}>
+                                    <button type="button" class="db-colhead" aria-expanded={panel?.col === k} onClick={() => setPanel(panel?.col === k ? null : { col: k })} title={`${TYPE_LABELS[c.type]} column`}>
+                                        <span class="db-glyph" aria-hidden="true">{TYPE_GLYPHS[c.type]}</span>{c.name}
+                                    </button>
+                                </th>
+                            ))}
+                            <th class="db-actions">
+                                <button type="button" class="db-x" title="Add a column" aria-label="Add a column" onClick={() => onOp({ type: 'addColumn', name: 'Column', colType: 'text' })}>+</button>
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>{body}</tbody>
+                </table>
+            </div>
+            <button type="button" class="db-new" onClick={() => {
+                pendingFocus = { line, key: `${db.rows.length}:0`, sel: null };
+                onOp({ type: 'addRow' });
+            }}>+ New row</button>
+        </div>
+    );
+}
+
+/**
+ * Mounts the interactive view into each `.db-block` placeholder under `root`.
+ * `body()` gives the note's current body and `save(body)` stores a new one.
+ * Returns a function that unmounts them.
+ */
+export function mountDatabases(root, body, save) {
+    const els = [...root.querySelectorAll('.db-block[data-db-line]')];
+    for (const el of els) {
+        const line = Number(el.dataset.dbLine);
+        const db = Database.locate(body(), line);
+        if (!db) continue;
+        const markdown = Database.serialize(db).join('\n');
+        el.textContent = '';
+        render(<DatabaseView markdown={markdown} line={line} onOp={(op) => {
+            const next = Database.apply(body(), { ...op, line });
+            if (next !== null) save(next);
+        }} />, el);
+    }
+    return () => els.forEach((el) => render(null, el));
+}
