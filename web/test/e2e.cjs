@@ -528,6 +528,101 @@ async function demoTodoDrag(browser, errors) {
     await ctx.close();
 }
 
+async function demoDatabase(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Reading list');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n/database');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.keyboard.press('Enter');
+    // In the editor the block is the interactive table.
+    await page.waitForSelector('.cm-db .db-view');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered .db-view');
+    const source = async () => {
+        await page.getByRole('button', { name: 'Edit note' }).click();
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const text = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.getByRole('button', { name: 'Done editing' }).click();
+        await page.waitForSelector('.rendered .db-view');
+        return text;
+    };
+    const rows = page.locator('.rendered .db-row');
+    // Type in a cell; Tab moves on to the next one (after the note re-renders).
+    await rows.first().locator('input.db-input').first().click();
+    await page.keyboard.type('Dune');
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.activeElement?.dataset.key === '0:1');
+    await rows.first().locator('select').selectOption('Doing');
+    for (const title of ['Foundation', 'Hyperion']) {
+        await page.click('.rendered .db-new');
+        await page.waitForFunction((n) => document.querySelectorAll('.rendered .db-row').length === n, title === 'Foundation' ? 2 : 3);
+        await page.keyboard.type(title);
+        await page.keyboard.press('Enter');
+    }
+    await rows.nth(2).locator('select').selectOption('Done');
+    await rows.nth(2).locator('input[type=date]').fill('2026-12-24');
+    // A number column, from the + header.
+    await page.click('.rendered .db-table th.db-actions button');
+    await page.click('.rendered .db-colhead:has-text("Column")');
+    await page.locator('.db-colmenu select').selectOption('number');
+    await page.locator('.db-colmenu input').fill('Pages');
+    await page.locator('.db-colmenu input').press('Enter');
+    await page.waitForSelector('.rendered .db-colhead:has-text("Pages")');
+    await rows.nth(0).locator('input.db-number').fill('412');
+    await rows.nth(0).locator('input.db-number').press('Enter');
+    await rows.nth(1).locator('input.db-number').fill('255');
+    await rows.nth(1).locator('input.db-number').press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.rendered input.db-number')].map((i) => i.value).join() === '412,255,');
+    assert.match(await source(), /\| Name \| Status \| Date \| Pages \|\n\| --- \| --- \| --- \| ---: \|\n\| Dune \| Doing \|  \| 412 \|\n\| Foundation \|  \|  \| 255 \|\n\| Hyperion \| Done \| 2026-12-24 \|  \|/);
+
+    // Group by status, sort by pages (descending): empty values last.
+    await page.click('.rendered .db-tool:has-text("Group")');
+    await page.click('.db-panel button:has-text("+ Group by")');
+    await page.locator('.db-panel .db-cond select').first().selectOption('Status');
+    await page.waitForSelector('.rendered .db-group');
+    assert.deepEqual(await page.locator('.rendered .db-group-toggle').allTextContents(), ['▾Status Doing 1', '▾Status Done 1', '▾Status No Status 1']);
+    await page.click('.rendered .db-tool:has-text("Group")');
+    await page.click('.rendered .db-tool:has-text("Group")'); // closed and opened again: still grouped
+    await page.click('.rendered .db-tool:has-text("Sort")');
+    await page.click('.db-panel button:has-text("+ Sort")');
+    // Nested filter: Pages > 300, or (Status is Done).
+    await page.click('.rendered .db-tool:has-text("Filter")');
+    await page.click('.db-panel button:has-text("+ Condition")');
+    const cond = page.locator('.db-panel .db-cond').first();
+    await cond.locator('select').first().selectOption('Pages');
+    await cond.locator('select').nth(1).selectOption('gt');
+    await cond.locator('input').fill('300');
+    await cond.locator('input').press('Enter');
+    await page.waitForSelector('.db-shown:has-text("1 of 3 rows")');
+    await page.locator('.db-panel .db-fgroup-head select').first().selectOption('or');
+    await page.click('.db-panel > .db-fgroup > .db-row-buttons button:has-text("+ Group")');
+    const inner = page.locator('.db-panel .db-fgroup.nested .db-cond').first();
+    await inner.locator('select').first().selectOption('Status');
+    await inner.locator('select').nth(2).selectOption('Done');
+    await page.waitForSelector('.db-shown:has-text("2 of 3 rows")');
+    await shot(page, 'database');
+    assert.deepEqual(await page.locator('.rendered .db-row td.type-text input').evaluateAll((els) => els.map((e) => e.value)), ['Dune', 'Hyperion']);
+    const text = await source();
+    assert.match(text, /"view":\{"filter":\{"or":\[\{"col":"Pages","op":"gt","value":"300"\},\{"and":\[\{"col":"Status","op":"is","value":"Done"\}\]\}\]\},"group":\["Status"\],"sort":\[\{"col":"Name","dir":"asc"\}\]\}/);
+    // Renaming a column follows into the view.
+    await page.click('.rendered .db-colhead:has-text("Status")');
+    await page.locator('.db-colmenu input').fill('State');
+    await page.locator('.db-colmenu input').press('Enter');
+    await page.waitForSelector('.rendered .db-group-toggle:has-text("State")');
+    assert.match(await source(), /"group":\["State"\]/);
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -945,7 +1040,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

@@ -1,0 +1,732 @@
+{
+  "about": "Shared database block cases (docs/database.md), run by web/test/database.test.js and src/autotests/databasetest.cpp. \"cases\": input, op, expected body (null: the op does not apply; op \"rewrite\" rewrites the block as is). \"queries\": the view run on the input's first block; expected row numbers in file order.",
+  "cases": [
+    {
+      "name": "a canonical block reads back unchanged",
+      "input": "# Work\n\n<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |\n\nAfter.",
+      "op": {
+        "type": "rewrite",
+        "line": 2
+      },
+      "expected": "# Work\n\n<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |\n\nAfter."
+    },
+    {
+      "name": "loose tables are written canonically",
+      "input": "<!-- marknote-db {\"view\":{},\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"}}} -->\n|A|B|C|\n|-|:-:|--|\n|1|x\n| 2 | [X] | extra | dropped |\nNext paragraph",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"},\"C\":{\"type\":\"text\"}},\"view\":{}} -->\n| A | B | C |\n| ---: | --- | --- |\n| 1 | [ ] |  |\n| 2 | [x] | extra |\n\nNext paragraph"
+    },
+    {
+      "name": "unknown types are text and unknown keys are kept",
+      "input": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"rating\"}},\"title\":\"Mine\",\"view\":{\"zoom\":2}} -->\n| A |\n| --- |\n| x |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"}},\"title\":\"Mine\",\"view\":{\"zoom\":2}} -->\n| A |\n| --- |\n| x |"
+    },
+    {
+      "name": "a comment that is not valid JSON is not a database",
+      "input": "<!-- marknote-db {nope} -->\n| A |\n| --- |\n| x |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "a marker without a table is not a database",
+      "input": "<!-- marknote-db {\"columns\":{}} -->\n\n| A |\n| --- |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "markers in code fences are ignored",
+      "input": "```\n<!-- marknote-db {\"columns\":{}} -->\n| A |\n| --- |\n```",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": null
+    },
+    {
+      "name": "windows line ends",
+      "input": "<!-- marknote-db {\"columns\":{}} -->\r\n| A | B |\r\n| --- | --- |\r\n| 1 | 2 |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"},\"B\":{\"type\":\"text\"}},\"view\":{}} -->\r\n| A | B |\r\n| --- | --- |\r\n| 1 | 2 |"
+    },
+    {
+      "name": "angle brackets in names are escaped in the comment",
+      "input": "<!-- marknote-db {\"columns\":{\"a\\u003eb\":{\"type\":\"select\",\"options\":[\"<x>\"]}},\"view\":{}} -->\n| a>b |\n| --- |\n| <x> |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"a\\u003eb\":{\"options\":[\"\\u003cx\\u003e\"],\"type\":\"select\"}},\"view\":{}} -->\n| a>b |\n| --- |\n| <x> |"
+    },
+    {
+      "name": "set a text cell (pipes are escaped)",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "cell",
+        "line": 0,
+        "row": 0,
+        "col": "Task",
+        "value": "Write | the spec\nnow"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write \\| the spec now | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "tick a checkbox cell",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "cell",
+        "line": 0,
+        "row": 1,
+        "col": "Urgent",
+        "value": true
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [x] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "a missing column does nothing",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "cell",
+        "line": 0,
+        "row": 1,
+        "col": "Nope",
+        "value": "x"
+      },
+      "expected": null
+    },
+    {
+      "name": "add a row with values",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "addRow",
+        "line": 0,
+        "values": {
+          "Task": "New",
+          "Points": "2"
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |\n| New |  |  | 2 | [ ] |"
+    },
+    {
+      "name": "delete a row",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "deleteRow",
+        "line": 4,
+        "row": 1
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "move a row up",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "moveRow",
+        "line": 0,
+        "row": 3,
+        "to": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "add a column (a taken name gets a number)",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "addColumn",
+        "line": 0,
+        "name": "Task",
+        "colType": "checkbox"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Task 2\":{\"type\":\"checkbox\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent | Task 2 |\n| --- | --- | --- | ---: | --- | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] | [ ] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] | [ ] |\n| Review | Done |  | 1 | [ ] | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] | [ ] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] | [ ] |"
+    },
+    {
+      "name": "delete a column and its view entries",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Status\",\"op\":\"is\",\"value\":\"Done\"},{\"col\":\"Points\",\"op\":\"gt\",\"value\":\"1\"}]},\"group\":[\"Status\"],\"sort\":[{\"col\":\"Status\",\"dir\":\"asc\"}]}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "deleteColumn",
+        "line": 0,
+        "col": "Status"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Points\",\"op\":\"gt\",\"value\":\"1\"}]}}} -->\n| Task | Due | Points | Urgent |\n| --- | --- | ---: | --- |\n| Write spec | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | 2026-11-20 | 5 | [ ] |\n| Review |  | 1 | [ ] |\n| Plan sprint | 2026-12-01 |  | [x] |\n| Ship it | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "rename a column and its view entries",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"or\":[{\"col\":\"Status\",\"op\":\"is\",\"value\":\"Done\"},{\"and\":[{\"col\":\"Status\",\"op\":\"empty\",\"value\":\"\"}]}]},\"group\":[\"Status\"],\"sort\":[{\"col\":\"Status\",\"dir\":\"desc\"}]}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "renameColumn",
+        "line": 0,
+        "col": "Status",
+        "name": "State"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"State\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"or\":[{\"col\":\"State\",\"op\":\"is\",\"value\":\"Done\"},{\"and\":[{\"col\":\"State\",\"op\":\"empty\",\"value\":\"\"}]}]},\"group\":[\"State\"],\"sort\":[{\"col\":\"State\",\"dir\":\"desc\"}]}} -->\n| Task | State | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "renaming to a taken name does nothing",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "renameColumn",
+        "line": 0,
+        "col": "Status",
+        "name": "Task"
+      },
+      "expected": null
+    },
+    {
+      "name": "move a column",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "moveColumn",
+        "line": 0,
+        "col": "Urgent",
+        "to": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Urgent | Task | Status | Due | Points |\n| --- | --- | --- | --- | ---: |\n| [x] | Write spec | Doing | 2026-12-01 | 3 |\n| [ ] | Fix \\| pipe bug | To do | 2026-11-20 | 5 |\n| [ ] | Review | Done |  | 1 |\n| [x] | Plan sprint | To do | 2026-12-01 |  |\n| [ ] | Ship it | Blocked | 2026-12-10 | 8 |"
+    },
+    {
+      "name": "text to number keeps numbers",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "Due",
+        "colType": "number"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"number\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | ---: | ---: | --- |\n| Write spec | Doing |  | 3 | [x] |\n| Fix \\| pipe bug | To do |  | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do |  |  | [x] |\n| Ship it | Blocked |  | 8 | [ ] |"
+    },
+    {
+      "name": "text to select collects the values",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "Task",
+        "colType": "select"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"options\":[\"Write spec\",\"Fix | pipe bug\",\"Review\",\"Plan sprint\",\"Ship it\"],\"type\":\"select\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "checkbox to text",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "Urgent",
+        "colType": "text"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"text\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | Yes |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 |  |\n| Review | Done |  | 1 |  |\n| Plan sprint | To do | 2026-12-01 |  | Yes |\n| Ship it | Blocked | 2026-12-10 | 8 |  |"
+    },
+    {
+      "name": "select to checkbox",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "Status",
+        "colType": "checkbox"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"type\":\"checkbox\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | [ ] | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | [ ] | 2026-11-20 | 5 | [ ] |\n| Review | [x] |  | 1 | [ ] |\n| Plan sprint | [ ] | 2026-12-01 |  | [x] |\n| Ship it | [ ] | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "a type change drops filter conditions that no longer fit",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Points\",\"op\":\"gt\",\"value\":\"1\"},{\"col\":\"Points\",\"op\":\"empty\",\"value\":\"\"}]}}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "Points",
+        "colType": "date"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"date\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Points\",\"op\":\"empty\",\"value\":\"\"}]}}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | --- | --- |\n| Write spec | Doing | 2026-12-01 |  | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 |  | [ ] |\n| Review | Done |  |  | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 |  | [ ] |"
+    },
+    {
+      "name": "select choices",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "options",
+        "line": 0,
+        "col": "Status",
+        "options": [
+          "Done",
+          " Doing ",
+          "Done",
+          "",
+          "Later"
+        ]
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"Done\",\"Doing\",\"Later\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "set the view (unknown columns are dropped)",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "op": {
+        "type": "view",
+        "line": 0,
+        "view": {
+          "filter": {
+            "and": [
+              {
+                "col": "Points",
+                "op": "gte",
+                "value": 3
+              },
+              {
+                "or": [
+                  {
+                    "col": "Nope",
+                    "op": "is",
+                    "value": "x"
+                  }
+                ]
+              }
+            ]
+          },
+          "sort": [
+            {
+              "col": "Due",
+              "dir": "desc"
+            },
+            {
+              "col": "Gone"
+            }
+          ],
+          "group": [
+            "Status",
+            "Urgent"
+          ]
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Points\",\"op\":\"gte\",\"value\":\"3\"},{\"or\":[]}]},\"group\":[\"Status\",\"Urgent\"],\"sort\":[{\"col\":\"Due\",\"dir\":\"desc\"}]}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    }
+  ],
+  "queries": [
+    {
+      "name": "no view: all rows in file order",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {},
+      "expected": {
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "filter: contains, case-insensitive",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "and": [
+            {
+              "col": "Task",
+              "op": "contains",
+              "value": "PIPE"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          1
+        ]
+      }
+    },
+    {
+      "name": "filter: nested and/or",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "or": [
+            {
+              "col": "Urgent",
+              "op": "is",
+              "value": "true"
+            },
+            {
+              "and": [
+                {
+                  "col": "Points",
+                  "op": "gte",
+                  "value": "5"
+                },
+                {
+                  "col": "Status",
+                  "op": "is_not",
+                  "value": "Blocked"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          0,
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "filter: dates and empties",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "and": [
+            {
+              "col": "Due",
+              "op": "on_or_after",
+              "value": "2026-12-01"
+            },
+            {
+              "col": "Points",
+              "op": "not_empty",
+              "value": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "filter: empty date",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "and": [
+            {
+              "col": "Due",
+              "op": "empty",
+              "value": ""
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          2
+        ]
+      }
+    },
+    {
+      "name": "filter: unfinished conditions do not filter",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "and": [
+            {
+              "col": "Points",
+              "op": "gt",
+              "value": ""
+            },
+            {
+              "col": "Due",
+              "op": "before",
+              "value": "2026-1"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "filter: number not equal includes empty",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "filter": {
+          "and": [
+            {
+              "col": "Points",
+              "op": "ne",
+              "value": "3"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "rows": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "name": "sort: by due date then points descending, empty last",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "sort": [
+          {
+            "col": "Due",
+            "dir": "asc"
+          },
+          {
+            "col": "Points",
+            "dir": "desc"
+          }
+        ]
+      },
+      "expected": {
+        "rows": [
+          1,
+          0,
+          3,
+          4,
+          2
+        ]
+      }
+    },
+    {
+      "name": "sort: descending keeps empty last",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "sort": [
+          {
+            "col": "Points",
+            "dir": "desc"
+          }
+        ]
+      },
+      "expected": {
+        "rows": [
+          4,
+          1,
+          0,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "sort: select by choice order, unknown after",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "sort": [
+          {
+            "col": "Status",
+            "dir": "asc"
+          }
+        ]
+      },
+      "expected": {
+        "rows": [
+          1,
+          3,
+          0,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "name": "sort: text",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "sort": [
+          {
+            "col": "Task",
+            "dir": "asc"
+          }
+        ]
+      },
+      "expected": {
+        "rows": [
+          1,
+          3,
+          2,
+          4,
+          0
+        ]
+      }
+    },
+    {
+      "name": "group: by select",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "group": [
+          "Status"
+        ]
+      },
+      "expected": {
+        "groups": [
+          {
+            "col": "Status",
+            "value": "To do",
+            "count": 2,
+            "rows": [
+              1,
+              3
+            ]
+          },
+          {
+            "col": "Status",
+            "value": "Doing",
+            "count": 1,
+            "rows": [
+              0
+            ]
+          },
+          {
+            "col": "Status",
+            "value": "Done",
+            "count": 1,
+            "rows": [
+              2
+            ]
+          },
+          {
+            "col": "Status",
+            "value": "Blocked",
+            "count": 1,
+            "rows": [
+              4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "group: nested, with sorting inside",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "group": [
+          "Urgent",
+          "Due"
+        ],
+        "sort": [
+          {
+            "col": "Points",
+            "dir": "asc"
+          }
+        ]
+      },
+      "expected": {
+        "groups": [
+          {
+            "col": "Urgent",
+            "value": "[ ]",
+            "count": 3,
+            "groups": [
+              {
+                "col": "Due",
+                "value": "2026-11-20",
+                "count": 1,
+                "rows": [
+                  1
+                ]
+              },
+              {
+                "col": "Due",
+                "value": "2026-12-10",
+                "count": 1,
+                "rows": [
+                  4
+                ]
+              },
+              {
+                "col": "Due",
+                "value": "",
+                "count": 1,
+                "rows": [
+                  2
+                ]
+              }
+            ]
+          },
+          {
+            "col": "Urgent",
+            "value": "[x]",
+            "count": 2,
+            "groups": [
+              {
+                "col": "Due",
+                "value": "2026-12-01",
+                "count": 2,
+                "rows": [
+                  0,
+                  3
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "group: filtered out groups do not show",
+      "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
+      "view": {
+        "group": [
+          "Status"
+        ],
+        "filter": {
+          "and": [
+            {
+              "col": "Urgent",
+              "op": "is",
+              "value": "false"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "groups": [
+          {
+            "col": "Status",
+            "value": "To do",
+            "count": 1,
+            "rows": [
+              1
+            ]
+          },
+          {
+            "col": "Status",
+            "value": "Done",
+            "count": 1,
+            "rows": [
+              2
+            ]
+          },
+          {
+            "col": "Status",
+            "value": "Blocked",
+            "count": 1,
+            "rows": [
+              4
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -7,30 +7,35 @@
 import * as Todo from '../todo.js';
 import { dispatchBody } from './todoedit.js';
 import { isEmptyAttachment } from '../attachments.js';
+import * as Database from '../database.js';
 
-/** [label, section, markdown hint, text to insert ("|" marks the cursor)] */
+/** Marks the cursor in the texts below. */
+const CURSOR = '‸';
+
+/** [label, section, markdown hint, text to insert (CURSOR marks the cursor)] */
 const BLOCKS = [
-    ['Text', 'Text', '', '|'],
-    ['Heading 1', 'Text', '#', '# |'],
-    ['Heading 2', 'Text', '##', '## |'],
-    ['Heading 3', 'Text', '###', '### |'],
-    ['Quote', 'Text', '>', '> |'],
-    ['Bulleted list', 'Lists', '-', '- |'],
-    ['Numbered list', 'Lists', '1.', '1. |'],
-    ['Checklist', 'Lists', '- [ ]', '- [ ] |'],
-    ['To-do list', 'Lists', 'with Done', '<!-- marknote-todo -->\n- [ ] |'],
-    ['Code block', 'Blocks', '```', '```\n|\n```'],
-    ['Table', 'Blocks', '|', '| Column | Column |\n| --- | --- |\n| | |'],
-    ['Divider', 'Blocks', '---', '---\n|'],
-    ['Math', 'Blocks', '$$', '$$\n|\n$$'],
-    ['Diagram (Mermaid)', 'Blocks', '```mermaid', '```mermaid\ngraph TD\n    A[Start] --> B[Next]|\n```'],
+    ['Text', 'Text', '', '‸'],
+    ['Heading 1', 'Text', '#', '# ‸'],
+    ['Heading 2', 'Text', '##', '## ‸'],
+    ['Heading 3', 'Text', '###', '### ‸'],
+    ['Quote', 'Text', '>', '> ‸'],
+    ['Bulleted list', 'Lists', '-', '- ‸'],
+    ['Numbered list', 'Lists', '1.', '1. ‸'],
+    ['Checklist', 'Lists', '- [ ]', '- [ ] ‸'],
+    ['To-do list', 'Lists', 'with Done', '<!-- marknote-todo -->\n- [ ] ‸'],
+    ['Code block', 'Blocks', '```', '```\n‸\n```'],
+    ['Table', 'Blocks', '|', '| Column | Column |\n| --- | --- |\n| | |\n\n‸'],
+    ['Database', 'Blocks', 'typed table', `${Database.newBlock()}\n\n‸`],
+    ['Divider', 'Blocks', '---', '---\n‸'],
+    ['Math', 'Blocks', '$$', '$$\n‸\n$$'],
+    ['Diagram (Mermaid)', 'Blocks', '```mermaid', '```mermaid\ngraph TD\n    A[Start] --> B[Next]‸\n```'],
     ['Image…', 'Blocks', '![]()', null],
-    ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n|'],
+    ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n‸'],
     ['File…', 'Blocks', '📎', null],
 ];
 
 const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks'].map((name, rank) => [name, { name, rank }]));
-const KEYWORDS = { Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
+const KEYWORDS = { Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
 export function slashSource(onImage, onFile) {
     return (context) => {
@@ -70,8 +75,8 @@ export function slashSource(onImage, onFile) {
                     const line = view.state.doc.lineAt(applyFrom);
                     const above = line.number > 1 && view.state.doc.line(line.number - 1).text.trim();
                     const pre = NEEDS_BLANK_BEFORE.has(label) && above && applyFrom === line.from ? '\n' : '';
-                    const at = pre.length + insert.indexOf('|');
-                    const text = pre + insert.replace('|', '');
+                    const at = pre.length + insert.indexOf(CURSOR);
+                    const text = pre + insert.replace(CURSOR, '');
                     view.dispatch({ changes: { from: applyFrom, to: applyTo, insert: text }, selection: { anchor: applyFrom + at } });
                 },
             })),
@@ -88,7 +93,7 @@ const ANY_PREFIX = /^([ \t]*)(#{1,6} |[-*+] \[[ xX]\] |\d+[.)] \[[ xX]\] |[-*+] 
 const LIST_TYPES = new Set(['Bulleted list', 'Numbered list', 'Checklist', 'To-do list']);
 
 /** Blocks that must not follow a paragraph line directly (they would join or change it). */
-const NEEDS_BLANK_BEFORE = new Set(['Table', 'Divider', 'File…', 'Attachment']);
+const NEEDS_BLANK_BEFORE = new Set(['Table', 'Database', 'Divider', 'File…', 'Attachment']);
 
 /** The last line (1-based) of the block around `n`: its to-do block, else its run of non-blank lines. */
 function blockEnd(state, n) {
@@ -154,8 +159,8 @@ export function applyBlockType(view, label, onImage, onFile) {
     const insert = BLOCKS.find(([l]) => l === label)?.[3];
     if (insert === null) return (label === 'File…' ? onFile : onImage)?.();
     if (insert === undefined) return undefined;
-    const at = insert.indexOf('|');
-    const text = insert.replace('|', '');
+    const at = insert.indexOf(CURSOR);
+    const text = insert.replace(CURSOR, '');
     const pos = insertAt(state, last.number, text, NEEDS_BLANK_BEFORE.has(label));
     view.dispatch({ changes: pos.changes, selection: { anchor: pos.start + at } });
     return view.focus();

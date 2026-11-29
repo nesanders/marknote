@@ -7,6 +7,7 @@ import { renderMarkdown } from '../markdown.js';
 import * as Todo from '../todo.js';
 import { openDuePicker, closeDuePicker } from './duepicker.js';
 import { startTodoDrag } from './tododrag.js';
+import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
 import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
@@ -238,7 +239,13 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     }, [html, editing]);
     useEffect(() => {
         openDone.current = new Set();
+        resetDatabaseState();
     }, [item.id]);
+    // Database blocks: their interactive tables go into the rendered placeholders.
+    useLayoutEffect(() => {
+        if (editing || !articleRef.current) return undefined;
+        return mountDatabases(articleRef.current, () => bodyRef.current, saveBody);
+    }, [html, split.body, editing]); // (a view change leaves the HTML as it was)
     const onToggleDetails = (e) => {
         if (!e.target.matches?.('details.todo-done')) return;
         const i = blockIndex(e.target);
