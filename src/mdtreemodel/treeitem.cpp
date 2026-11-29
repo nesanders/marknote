@@ -4,6 +4,7 @@
 #include "treeitem.h"
 #include "mddatagenerator.h"
 #include "todoblock.h"
+#include "databaseblock.h"
 #include "attachments.h"
 #include <QFileInfo>
 #include <md4qt/html.h>
@@ -15,6 +16,55 @@ using namespace Qt::StringLiterals;
 static constexpr int s_todoBlockOpt = 1 << 24;
 // Marks the raw items groupAttachments made.
 static constexpr int s_attachmentOpt = 1 << 25;
+// Marks the raw items groupDatabases made.
+static constexpr int s_databaseOpt = 1 << 26;
+
+namespace
+{
+/// Replaces the top-level items of @p doc that make up each line range
+/// [start, end) of @p markdown with one raw item holding the range's text.
+void groupRanges(const QSharedPointer<MD::Document> &doc, const QString &markdown, const QList<std::pair<int, int>> &ranges, int opt)
+{
+    const QStringList lines = markdown.split(u'\n');
+    qsizetype i = 0;
+    for (const auto &[start, end] : ranges) {
+        const auto &items = doc->items();
+        while (i < items.size() && (items.at(i)->type() == MD::ItemType::Anchor || items.at(i)->startLine() < start)) {
+            ++i;
+        }
+        if (i >= items.size() || items.at(i)->startLine() != start || items.at(i)->type() != MD::ItemType::RawHtml) {
+            continue;
+        }
+        qsizetype j = i;
+        while (j < items.size() && items.at(j)->type() != MD::ItemType::Anchor && items.at(j)->startLine() < end) {
+            ++j;
+        }
+        // Something that starts inside the block runs on past its end (text
+        // right after </details>, a lazy continuation line): leave it alone.
+        // Lists end after the blank line that follows them.
+        bool runsOn = false;
+        for (qsizetype k = end; k <= items.at(j - 1)->endLine() && k < lines.size(); ++k) {
+            runsOn = runsOn || !lines.at(k).trimmed().isEmpty();
+        }
+        if (runsOn) {
+            continue;
+        }
+
+        auto raw = QSharedPointer<MD::RawHtml>::create();
+        raw->setText(lines.mid(start, end - start).join(u'\n'));
+        raw->setOpts(opt);
+        raw->setStartColumn(0);
+        raw->setStartLine(start);
+        raw->setEndLine(end - 1);
+        raw->setEndColumn(qMax<qsizetype>(0, lines.at(end - 1).size() - 1));
+        for (qsizetype k = j - 1; k >= i; --k) {
+            doc->removeItemAt(k);
+        }
+        doc->insertItem(i, raw);
+        ++i;
+    }
+}
+}
 
 TreeItem::TreeItem(QSharedPointer<MD::Document> doc, TreeItem *parent, QObject *parentObject)
     : QObject(parent ? parent : parentObject)
@@ -200,49 +250,23 @@ void TreeItem::groupTodoBlocks(const QSharedPointer<MD::Document> &doc, const QS
     if (!doc || !markdown.contains(u"marknote-todo"_s)) {
         return;
     }
-    const auto blocks = TodoBlock::findBlocks(markdown);
-    if (blocks.isEmpty()) {
+    QList<std::pair<int, int>> ranges;
+    for (const auto &block : TodoBlock::findBlocks(markdown)) {
+        ranges.append({block.start, block.end});
+    }
+    groupRanges(doc, markdown, ranges, s_todoBlockOpt);
+}
+
+void TreeItem::groupDatabases(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+{
+    if (!doc || !markdown.contains(u"marknote-db"_s)) {
         return;
     }
-    const QStringList lines = markdown.split(u'\n');
-
-    qsizetype i = 0;
-    for (const auto &block : blocks) {
-        const auto &items = doc->items();
-        while (i < items.size() && (items.at(i)->type() == MD::ItemType::Anchor || items.at(i)->startLine() < block.start)) {
-            ++i;
-        }
-        if (i >= items.size() || items.at(i)->startLine() != block.start || items.at(i)->type() != MD::ItemType::RawHtml) {
-            continue;
-        }
-        qsizetype j = i;
-        while (j < items.size() && items.at(j)->type() != MD::ItemType::Anchor && items.at(j)->startLine() < block.end) {
-            ++j;
-        }
-        // Something that starts inside the block runs on past its end (text
-        // right after </details>, a lazy continuation line): leave it alone.
-        // Lists end after the blank line that follows them.
-        bool runsOn = false;
-        for (qsizetype k = block.end; k <= items.at(j - 1)->endLine() && k < lines.size(); ++k) {
-            runsOn = runsOn || !lines.at(k).trimmed().isEmpty();
-        }
-        if (runsOn) {
-            continue;
-        }
-
-        auto raw = QSharedPointer<MD::RawHtml>::create();
-        raw->setText(lines.mid(block.start, block.end - block.start).join(u'\n'));
-        raw->setOpts(s_todoBlockOpt);
-        raw->setStartColumn(0);
-        raw->setStartLine(block.start);
-        raw->setEndLine(block.end - 1);
-        raw->setEndColumn(qMax<qsizetype>(0, lines.at(block.end - 1).size() - 1));
-        for (qsizetype k = j - 1; k >= i; --k) {
-            doc->removeItemAt(k);
-        }
-        doc->insertItem(i, raw);
-        ++i;
+    QList<std::pair<int, int>> ranges;
+    for (const auto &db : DatabaseBlock::findBlocks(markdown)) {
+        ranges.append({db.start, db.end});
     }
+    groupRanges(doc, markdown, ranges, s_databaseOpt);
 }
 
 void TreeItem::groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown)
@@ -280,6 +304,7 @@ void TreeItem::groupAttachments(const QSharedPointer<MD::Document> &doc, const Q
 void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
     groupTodoBlocks(doc, markdown);
+    groupDatabases(doc, markdown);
     groupAttachments(doc, markdown);
 }
 
@@ -299,6 +324,21 @@ QString TreeItem::todoMarkdown() const
         return QString();
     }
     return raw->text();
+}
+
+QString TreeItem::databaseMarkdown() const
+{
+    const auto raw = m_item.dynamicCast<MD::RawHtml>();
+    if (!raw || !(raw->opts() & s_databaseOpt)) {
+        return QString();
+    }
+    return raw->text();
+}
+
+QString TreeItem::blockMarkdown() const
+{
+    const QString todo = todoMarkdown();
+    return todo.isNull() ? databaseMarkdown() : todo;
 }
 
 void TreeItem::setTodoMarkdown(const QString &markdown)
@@ -376,6 +416,11 @@ QVariantMap TreeItem::data() const
         if (!todo.isNull()) {
             map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Todo);
             map[u"todo"_s] = todo;
+        }
+        const QString database = databaseMarkdown();
+        if (!database.isNull()) {
+            map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Database);
+            map[u"database"_s] = database;
         }
         const QString attachment = attachmentMarkdown();
         if (!attachment.isNull()) {

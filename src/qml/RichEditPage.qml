@@ -831,6 +831,9 @@ EditPage {
         case "todo":
             CommandManager.parseBlock(newBlock, TodoHelper.newBlock());
             break;
+        case "database":
+            CommandManager.parseBlock(newBlock, DatabaseHelper.newBlock());
+            break;
         }
     }
 

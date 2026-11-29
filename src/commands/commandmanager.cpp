@@ -279,7 +279,8 @@ void CommandManager::mergeWithPreviousBlock(TreeItem *block, const QString &text
     // block): the first Backspace selects the card, the next one removes it.
     if (block->row() > 0 && m_model) {
         TreeItem *above = block->parent()->child(block->row() - 1);
-        if (above && (above->type() == MDOptions::ElementType::Attachment || above->type() == MDOptions::ElementType::Todo)) {
+        if (above && (above->type() == MDOptions::ElementType::Attachment || above->type() == MDOptions::ElementType::Todo
+                      || above->type() == MDOptions::ElementType::Database)) {
             if (m_model->isBlockSelected(above)) {
                 removeBlocks({above});
                 m_model->requestFocus(block, 0);
@@ -323,6 +324,14 @@ void CommandManager::toggleCheckbox(TreeItem *block)
 void CommandManager::editTodo(TreeItem *block, const QString &markdown)
 {
     if (!block || !m_model || block->todoMarkdown().isNull() || block->todoMarkdown() == markdown) {
+        return;
+    }
+    pushCommand(new EditTodoCommand(block, markdown, m_model));
+}
+
+void CommandManager::editDatabase(TreeItem *block, const QString &markdown)
+{
+    if (!block || !m_model || block->databaseMarkdown().isNull() || block->databaseMarkdown() == markdown) {
         return;
     }
     pushCommand(new EditTodoCommand(block, markdown, m_model));

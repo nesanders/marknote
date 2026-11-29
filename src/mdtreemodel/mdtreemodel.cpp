@@ -235,7 +235,7 @@ void MDTreeModel::setTableCellMD(TreeItem *block, int row, int col, const QStrin
 
 void MDTreeModel::setTodoMD(TreeItem *block, const QString &markdown)
 {
-    if (!block || block->todoMarkdown().isNull()) {
+    if (!block || block->blockMarkdown().isNull()) {
         return;
     }
     block->setTodoMarkdown(markdown);
