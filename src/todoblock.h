@@ -62,6 +62,8 @@ struct Op {
         Remove,
         // Shared: move an open item to another place in the open list.
         Move,
+        // Shared: move an open item into the block holding `toLine` (at `to`; -1: the end).
+        Transfer,
     };
     Type type = Toggle;
     int line = 0;
@@ -69,7 +71,8 @@ struct Op {
     QString date; ///< Due: YYYY-MM-DD, or a null string to clear it
     QString sort; ///< Sort: "manual" or "due"
     QString text; ///< Add / Text
-    int to = 0; ///< Move: the item's index in the open list afterwards
+    int to = 0; ///< Move / Transfer: the item's index in the open list afterwards (Transfer: -1 for the end)
+    int toLine = 0; ///< Transfer: any line of the target block
 };
 
 /// The exact marker line written for a new block.
@@ -86,6 +89,10 @@ QString addDays(const QString &date, int days);
 QList<Block> findBlocks(const QString &body);
 /// The block containing @p line, and where in it.
 std::optional<Location> locate(const QString &body, int line);
+
+/// Moves the open item on @p line of @p source (a note or one block) into the
+/// first block of @p target at @p to (-1: the end). Returns {source, target}.
+std::optional<std::pair<QString, QString>> transfer(const QString &source, int line, const QString &target, int to, const QString &today = localToday());
 
 QString itemLine(const Item &item);
 QStringList serialize(const Block &block);
@@ -129,6 +136,9 @@ public:
     Q_INVOKABLE QString removeItem(const QString &markdown, int line) const;
     /// Moves the open item on `line` to position `to` (switches the block to manual order).
     Q_INVOKABLE QString moveItem(const QString &markdown, int line, int to) const;
+    /// Moves the open item on `line` of the block `source` into the block `target`
+    /// at position `to` (-1: the end). Returns {source, target}, or an empty list.
+    Q_INVOKABLE QStringList transferItem(const QString &source, int line, const QString &target, int to) const;
 
     Q_INVOKABLE QString today() const;
     Q_INVOKABLE QString addDays(const QString &date, int days) const;

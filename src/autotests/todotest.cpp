@@ -53,6 +53,10 @@ class TodoTest : public QObject
         } else if (type == u"move"_s) {
             o.type = TodoBlock::Op::Move;
             o.to = op[u"to"_s].toInt();
+        } else if (type == u"transfer"_s) {
+            o.type = TodoBlock::Op::Transfer;
+            o.toLine = op[u"toLine"_s].toInt();
+            o.to = op.contains(u"to"_s) ? op[u"to"_s].toInt() : -1;
         } else {
             return u"<unknown op>"_s;
         }
@@ -102,7 +106,8 @@ private Q_SLOTS:
     void shared()
     {
         QFETCH(QJsonObject, testCase);
-        QCOMPARE(run(testCase), testCase[u"expected"_s].toString());
+        const QJsonValue expected = testCase[u"expected"_s];
+        QCOMPARE(run(testCase), expected.isNull() ? u"<null>"_s : expected.toString());
     }
 
     void findsBlocksWithTheirLineRanges()
@@ -164,6 +169,21 @@ private Q_SLOTS:
         QCOMPARE(TodoBlock::dateLabel(u"2026-11-24"_s, u"2026-11-25"_s), u"Yesterday"_s);
         QCOMPARE(TodoBlock::addDays(u"2026-12-31"_s, 1), u"2027-01-01"_s);
         QCOMPARE(TodoBlock::addDays(u"2026-03-01"_s, -1), u"2026-02-28"_s);
+    }
+
+    void transferBetweenBlocks()
+    {
+        const QString a = u"<!-- marknote-todo -->\r\n- [ ] A\r\n  note\r\n- [ ] B"_s;
+        const QString b = u"<!-- marknote-todo sort=due -->\n  - [ ] W 📅 2026-12-01"_s;
+        const auto out = TodoBlock::transfer(a, 1, b, 0, u"2026-11-29"_s);
+        QVERIFY(out);
+        QCOMPARE(out->first, u"<!-- marknote-todo -->\r\n- [ ] B"_s);
+        // Due order: the undated item goes last; it takes the target's indent.
+        QCOMPARE(out->second, u"<!-- marknote-todo sort=due -->\n  - [ ] W 📅 2026-12-01\n  - [ ] A\n    note"_s);
+        QVERIFY(!TodoBlock::transfer(a, 2, b, 0)); // a note line, not an item
+        QVERIFY(!TodoBlock::transfer(a, 1, u"plain"_s, 0)); // no block there
+        TodoHelper helper;
+        QCOMPARE(helper.transferItem(a, 3, b, -1).size(), 2);
     }
 
     void editTextAndRemove()

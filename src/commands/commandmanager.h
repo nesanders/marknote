@@ -61,6 +61,8 @@ public:
     Q_INVOKABLE void toggleCheckbox(TreeItem *block);
     /// Replace a to-do block's markdown (docs/todo.md), undoably.
     Q_INVOKABLE void editTodo(TreeItem *block, const QString &markdown);
+    /// Replace two to-do blocks' markdown (an item dragged from one to the other), as one undo step.
+    Q_INVOKABLE void editTodos(TreeItem *first, const QString &firstMarkdown, TreeItem *second, const QString &secondMarkdown);
     /// The top-level checklist @p block is in, if it can become a to-do block.
     Q_INVOKABLE TreeItem *checklistForTodo(TreeItem *block) const;
     /// Turn the checklist @p block is in into a to-do block.

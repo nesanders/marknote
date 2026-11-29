@@ -328,6 +328,21 @@ void CommandManager::editTodo(TreeItem *block, const QString &markdown)
     pushCommand(new EditTodoCommand(block, markdown, m_model));
 }
 
+void CommandManager::editTodos(TreeItem *first, const QString &firstMarkdown, TreeItem *second, const QString &secondMarkdown)
+{
+    if (!first || !second || first == second) {
+        return;
+    }
+    if (auto stack = currentUndoStack()) {
+        stack->beginMacro(u"Move to-do item"_s);
+    }
+    editTodo(first, firstMarkdown);
+    editTodo(second, secondMarkdown);
+    if (auto stack = currentUndoStack()) {
+        stack->endMacro();
+    }
+}
+
 TreeItem *CommandManager::checklistForTodo(TreeItem *block) const
 {
     // A to-do block lives at the top level of the note, like its marker.
