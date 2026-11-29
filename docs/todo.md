@@ -66,6 +66,10 @@ They are written at the end of the item's first line, due first, then done.
   loses `✅`.
 - **Set/clear due date**: on any item.
 - **Move**: drag an open item to another place; the block switches to `manual` order.
+- **Move to another block**: drag an open item (with its notes and sub-items)
+  onto another to-do block in the same note. It takes that list's indent and
+  lands where it was dropped (a block sorted by due date keeps its order). Both
+  blocks change in one undo step on the desktop.
 - **Sort**: `manual` (default; the order in the file is the order you see) or
   `due` (`sort=due` in the marker): open items are kept sorted by due date,
   earliest first, undated last, ties in their existing order. The file is
@@ -74,5 +78,5 @@ They are written at the end of the item's first line, due first, then done.
   Done, unchecked items in Done move to the open list, the count is updated, and
   an empty Done section is removed.
 
-`test/fixtures/todo.json` holds shared cases (input, operation, expected
+`src/autotests/data/todo.json` holds shared cases (input, operation, expected
 output) run by both the web and desktop tests.

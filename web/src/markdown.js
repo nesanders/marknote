@@ -177,6 +177,7 @@ function todoItem(item, today) {
     const extra = item.extra.length ? md.render(item.extra.map((l) => l.replace(/^ {1,4}|^\t/, '')).join('\n'), { lineOffset: item.line + 1, references: noteRefs }) : '';
     const done = item.done ? `<span class="done-date" title="Completed ${item.done}">✓ ${esc(dueInfo(item.done, today).label)}</span>` : '';
     return `<li class="task-item todo-item${item.checked ? ' checked' : ''}"><div class="todo-row">`
+        + (item.checked ? '' : `<span class="todo-grip" data-drag-line="${item.line}" title="Drag to reorder, or onto another to-do list" aria-hidden="true">⠿</span>`)
         + `<input type="checkbox" class="task" data-line="${item.line}"${item.checked ? ' checked' : ''}> `
         + `<span class="todo-text">${md.renderInline(item.text, { references: noteRefs })}</span>${dueChip(item, item.line, today)}${done}</div>${extra}</li>`;
 }

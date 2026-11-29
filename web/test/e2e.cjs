@@ -477,6 +477,57 @@ async function demoTodo(browser, errors) {
     await ctx.close();
 }
 
+async function demoTodoDrag(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Trip to Lisbon")');
+    // A second to-do block at the end, from the "/" menu.
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-content');
+    await page.evaluate(() => {
+        const s = document.querySelector('.cm-scroller');
+        s.scrollTop = s.scrollHeight;
+    });
+    const box = await page.locator('.cm-scroller').boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 40);
+    await page.keyboard.type('/to-do');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Buy euros');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.todo-block').length === 2);
+    const items = (n) => page.locator('.todo-block').nth(n).locator(':scope > .todo-list > li .todo-text').allTextContents();
+    assert.deepEqual(await items(1), ['Buy euros']);
+
+    const drag = async (from, to, below) => {
+        const g = await from.boundingBox();
+        const t = await to.boundingBox();
+        await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(t.x + 40, t.y + t.height * (below ? 0.8 : 0.2), { steps: 10 });
+        await page.waitForSelector('.todo-drop-line:not([hidden])');
+        await shot(page, 'todo-drag');
+        await page.mouse.up();
+    };
+    const row = (n, text) => page.locator('.todo-block').nth(n).locator(`:scope > .todo-list > li:has-text("${text}")`);
+    // Hover shows the grip; drag "Pack charger" into the second list, below "Buy euros".
+    await row(0, 'Pack charger').hover();
+    await drag(row(0, 'Pack charger').locator('.todo-grip'), row(1, 'Buy euros').locator('.todo-row'), true);
+    await page.waitForFunction(() => document.querySelectorAll('.todo-block')[1]?.querySelectorAll(':scope > .todo-list > li').length === 2);
+    assert.deepEqual(await items(1), ['Buy euros', 'Pack charger']);
+    assert.deepEqual(await items(0), ['Book flights', 'Renew passport', 'Find a place near Alfama']);
+    // Within a list: "Find a place" to the top.
+    await row(0, 'Find a place').hover();
+    await drag(row(0, 'Find a place').locator('.todo-grip'), row(0, 'Book flights').locator('.todo-row'), false);
+    await page.waitForFunction(() => document.querySelector('.todo-block .todo-text')?.textContent.startsWith('Find a place'));
+    assert.deepEqual(await items(0), ['Find a place near Alfama', 'Book flights', 'Renew passport']);
+    assert.equal(await page.locator('.todo-sort').first().textContent(), 'Manual order');
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -894,7 +945,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
