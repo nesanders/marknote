@@ -323,10 +323,10 @@ export function DatabaseView({ markdown, line, onOp }) {
     return (
         <div class="db-view" ref={root} onClick={(e) => e.stopPropagation()}>
             <div class="db-bar">
+                <span class="block-label">Database <span class="db-shown">· {shown === db.rows.length ? `${db.rows.length} ${db.rows.length === 1 ? 'row' : 'rows'}` : `${shown} of ${db.rows.length} rows`}</span></span>
                 <button type="button" class={'db-tool' + (nFilter ? ' active' : '')} aria-expanded={panel === 'filter'} onClick={() => toggle('filter')}>Filter{nFilter ? ` (${nFilter})` : ''}</button>
                 <button type="button" class={'db-tool' + (view.sort.length ? ' active' : '')} aria-expanded={panel === 'sort'} onClick={() => toggle('sort')}>Sort{view.sort.length ? ` (${view.sort.length})` : ''}</button>
                 <button type="button" class={'db-tool' + (view.group.length ? ' active' : '')} aria-expanded={panel === 'group'} onClick={() => toggle('group')}>Group{view.group.length ? ` (${view.group.length})` : ''}</button>
-                <span class="db-shown">{shown === db.rows.length ? `${db.rows.length} ${db.rows.length === 1 ? 'row' : 'rows'}` : `${shown} of ${db.rows.length} rows`}</span>
             </div>
             {panel === 'filter' && (
                 <div class="db-panel" aria-label="Filter">
