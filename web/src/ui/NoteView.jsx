@@ -268,6 +268,15 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             });
             return;
         }
+        const copy = e.target.closest('.code-copy');
+        if (copy) {
+            const code = copy.closest('pre')?.querySelector('code')?.textContent ?? '';
+            navigator.clipboard?.writeText(code).then(() => {
+                copy.textContent = 'Copied';
+                setTimeout(() => (copy.textContent = 'Copy'), 1500);
+            }, () => toast('Could not copy', 'error'));
+            return;
+        }
         const empty = e.target.closest('.attachment-empty');
         if (empty) {
             chooseFile({ line: Number(empty.dataset.line) });

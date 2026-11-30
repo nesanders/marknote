@@ -160,7 +160,8 @@ md.renderer.rules.fence = (tokens, idx) => {
         return `<div class="mermaid-block" data-src="${encodeURIComponent(t.content)}"><pre class="code"><code>${md.utils.escapeHtml(t.content)}</code></pre></div>\n`;
     }
     const label = lang ? `<span class="code-lang">${md.utils.escapeHtml(lang)}</span>` : '';
-    return `<pre class="code">${label}<code>${md.utils.escapeHtml(t.content)}</code></pre>\n`;
+    const copy = '<button type="button" class="code-copy" title="Copy the code">Copy</button>';
+    return `<pre class="code">${label}${copy}<code>${md.utils.escapeHtml(t.content)}</code></pre>\n`;
 };
 
 const esc = (t) => md.utils.escapeHtml(t);
@@ -187,7 +188,7 @@ function todoItem(item, today) {
 function renderTodo(block, today) {
     const sort = block.options.sort === 'due';
     let html = `<div class="todo-block" data-todo-line="${block.start}">`
-        + `<div class="todo-head"><button type="button" class="todo-sort" data-todo-sort="${sort ? 'manual' : 'due'}" data-line="${block.start}" `
+        + `<div class="todo-head"><span class="block-label">To-do</span><button type="button" class="todo-sort" data-todo-sort="${sort ? 'manual' : 'due'}" data-line="${block.start}" `
         + `title="Change the order">${sort ? 'By due date' : 'Manual order'}</button></div>`
         + `<ul class="todo-list">${block.open.map((it) => todoItem(it, today)).join('')}</ul>`
         + `<input type="text" class="todo-new" data-todo-add="${block.start}" placeholder="Add item" aria-label="Add item" enterkeyhint="done">`;

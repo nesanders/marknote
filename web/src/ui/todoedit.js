@@ -62,7 +62,11 @@ class HeadWidget extends WidgetType {
     }
     toDOM(view) {
         const el = document.createElement('div');
-        el.className = 'cm-todo-head';
+        el.className = 'cm-todo-head todo-head';
+        const label = document.createElement('span');
+        label.className = 'block-label';
+        label.textContent = 'To-do';
+        el.appendChild(label);
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'todo-sort';

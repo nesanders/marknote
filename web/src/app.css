@@ -12,6 +12,7 @@
     --muted: #6e7277;
     --border: #d4d6d8;
     --accent: #3daee9;
+    --default-accent: #3daee9; /* notebooks without a colour of their own */
     --accent-strong: #2d7fb8;
     --selection: rgba(61, 174, 233, 0.22);
     --hover: rgba(61, 174, 233, 0.10);
@@ -283,11 +284,18 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .rendered li.task-item > ul, .rendered li.task-item > ol { padding-left: 3.15em; margin: 0.3em 0 0; }
 .rendered li.task-item > p { margin: 0; }
 .rendered input.task { width: 1.1em; height: 1.1em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); }
-.rendered blockquote { border-left: 3px solid var(--accent); margin-left: auto; padding: 0.1em 0 0.1em 1em; color: var(--muted); }
-.rendered pre.code { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.75em 0.9em; overflow-x: auto; position: relative; }
+.rendered blockquote { position: relative; margin-left: 0; padding: 0.1em 0 0.1em 1.1em; color: var(--text); }
+.rendered blockquote::before { content: ""; position: absolute; left: 0; top: 0.15em; bottom: 0.15em; width: 5px; border-radius: 3px; background: var(--accent); }
+.rendered pre.code { background: color-mix(in srgb, var(--text) 7%, var(--view-bg)); border: none; border-radius: var(--radius); padding: 0.75em 0.9em; overflow-x: auto; position: relative; }
+.rendered li::marker { color: var(--accent); }
+.rendered ol > li::marker { font-weight: 700; color: var(--text); }
+.rendered ul ul { list-style: disc; }
+.rendered pre.code:has(.code-copy) .code-lang { right: 5em; top: 0.6em; }
+.code-copy { position: absolute; top: 0.35em; right: 0.4em; min-height: 0; padding: 0.2em 0.45em; font-size: 0.75em; font-family: var(--sans); border: 1px solid var(--border); border-radius: 4px; background: var(--view-bg); color: var(--text); cursor: pointer; opacity: 0.75; }
+.code-copy:hover, .code-copy:focus { opacity: 1; background: var(--hover); }
 .rendered pre.code code { font-size: 0.88em; }
-.code-lang { position: absolute; top: 0.2em; right: 0.5em; font-size: 0.72em; color: var(--muted); font-family: var(--sans); }
-.rendered :not(pre) > code { background: var(--chip); border-radius: 4px; padding: 0.05em 0.35em; }
+.code-lang { position: absolute; top: 0.45em; right: 0.6em; font-size: 0.72em; color: var(--muted); font-family: var(--sans); }
+.rendered :not(pre) > code { background: color-mix(in srgb, var(--text) 9%, transparent); border-radius: 3px; padding: 0.05em 0.3em; }
 .rendered table { border-collapse: collapse; display: block; overflow-x: auto; }
 .rendered th, .rendered td { border: 1px solid var(--border); padding: 0.35em 0.7em; }
 .rendered th { background: var(--panel); }
@@ -483,8 +491,12 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 }
 
 /* ---- To-do blocks (docs/todo.md) ---- */
-.todo-block { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.35rem 0.75rem 0.5rem 1rem; margin: 0.8rem 0; background: var(--panel); }
-.todo-head { display: flex; justify-content: flex-end; margin-bottom: -0.2rem; }
+.todo-block { margin: 0.8rem 0; }
+.todo-head, .db-bar { display: flex; align-items: center; gap: 0.25rem; }
+.block-label { font-size: 0.75rem; color: var(--muted); margin-right: auto; display: inline-flex; align-items: center; gap: 0.3em; }
+.block-label::before { opacity: 0.7; }
+.todo-head .block-label::before { content: "✓"; }
+.db-bar .block-label::before { content: "▦"; }
 .todo-sort { font-size: 0.75rem; color: var(--muted); background: none; border: none; padding: 0.15rem 0.3rem; min-height: 0; cursor: pointer; border-radius: var(--radius); }
 .todo-sort::before { content: "⇅ "; }
 .todo-sort:hover { background: var(--hover); color: var(--text); }
@@ -537,7 +549,7 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .due-picker-date input { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.2rem 0.3rem; }
 
 /* Editor: the to-do header and the Done fold. */
-.cm-todo-head { display: flex; justify-content: flex-end; border-top: 1px solid var(--border); padding-top: 0.15rem; }
+.cm-todo-head { display: flex; align-items: center; font-family: var(--sans); }
 .cm-todo-head .todo-sort { font-family: var(--sans); }
 .cm-todo-done { font-family: var(--sans); border-top: 1px dashed var(--border); margin-top: 0.2rem; padding: 0.2rem 0 0.1rem; }
 .cm-todo-end { border-bottom: 1px solid var(--border); height: 0.25rem; }
@@ -587,13 +599,13 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 
 /* Database blocks (docs/database.md) */
 .db-block { margin: 0.8rem 0; }
-.db-view { border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); padding: 0.35rem 0.5rem 0.4rem; font-size: 0.95em; position: relative; }
-.db-bar { display: flex; gap: 0.25rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.3rem; }
+.db-view { font-size: 0.95em; position: relative; }
+.db-bar { flex-wrap: wrap; margin-bottom: 0.3rem; }
 .db-tool { font-size: 0.8rem; color: var(--muted); background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.15rem 0.5rem; min-height: 0; cursor: pointer; }
 .db-tool:hover { background: var(--hover); color: var(--text); }
 .db-tool.active { color: var(--accent-strong); border-color: var(--accent); background: var(--hover); }
 .db-tool[aria-expanded="true"] { background: var(--hover); color: var(--text); }
-.db-shown { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
+.db-shown { font-weight: 400; }
 .db-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--view-bg); padding: 0.45rem 0.5rem; margin-bottom: 0.4rem; display: grid; gap: 0.35rem; }
 .db-panel select, .db-panel input, .db-panel textarea { font: inherit; font-size: 0.85rem; padding: 0.15rem 0.3rem; min-height: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--view-bg); color: var(--text); }
 .db-cond { display: flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; }

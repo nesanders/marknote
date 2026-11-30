@@ -11,8 +11,9 @@ BlockTemplate {
     id: root
 
     isFinalBlock: true
-    topMargin: Kirigami.Units.mediumSpacing
-    bottomMargin: Kirigami.Units.largeSpacing
+    // More room above a heading than below it, so it reads with what follows.
+    topMargin: (root.block.data.level ?? 3) <= 2 ? Kirigami.Units.gridUnit : Kirigami.Units.largeSpacing * 1.5
+    bottomMargin: Kirigami.Units.smallSpacing
 
     readonly property var blockData: root.block.data
 

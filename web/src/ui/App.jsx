@@ -13,6 +13,17 @@ import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
 import { Tree } from './Tree.jsx';
 
+/** Like the desktop app, the open notebook's colour is the accent (selection, bullets, quotes). */
+function accentStyle(color) {
+    if (!color || !/^#[0-9a-f]{3,8}$|^[a-z]+$/i.test(color)) return undefined;
+    return {
+        '--accent': color,
+        '--accent-strong': `color-mix(in srgb, ${color} 80%, black)`,
+        '--selection': `color-mix(in srgb, ${color} 24%, transparent)`,
+        '--hover': `color-mix(in srgb, ${color} 10%, transparent)`,
+    };
+}
+
 const DEMO = new URLSearchParams(location.search).has('demo');
 const README = 'https://github.com/nesanders/marknote/blob/master/web/README.md';
 
@@ -696,7 +707,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                         openNotebook(nb);
                         go('tree');
                     }}>
-                        <span class="nb-icon" style={{ '--nb-color': nb.dir?.['X-MarkNote-Color'] || 'var(--accent)' }}>
+                        <span class="nb-icon" style={{ '--nb-color': nb.dir?.['X-MarkNote-Color'] || 'var(--default-accent)' }}>
                             {nb.dir?.['X-Marknote-Emoji'] ? <span class="emoji">{nb.dir['X-Marknote-Emoji']}</span> : <Icon name="notebook" />}
                         </span>
                         <span class="nb-name">{nb.name}</span>
@@ -795,7 +806,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
 
     return (
-        <div class={'app ' + (wide ? 'wide' : 'narrow screen-' + screen)}>
+        <div class={'app ' + (wide ? 'wide' : 'narrow screen-' + screen)} style={accentStyle(notebook?.dir?.['X-MarkNote-Color'])}>
             {(authNeeded || status) && (
                 <div class={'banner' + (authNeeded ? ' warn' : '')} role="status">
                     {authNeeded ? (
