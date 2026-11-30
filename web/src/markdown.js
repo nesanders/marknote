@@ -9,6 +9,7 @@ import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
 import { parseAttachment, isEmptyAttachment } from './attachments.js';
 import * as Database from './database.js';
+import * as Review from './review.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
 
@@ -214,7 +215,14 @@ function renderDatabase(db) {
 // shared by all its parts: to-do blocks split the note into several renders.
 let noteRefs;
 
-function renderWithTodos(body, today = localToday()) {
+function renderWithTodos(text, today = localToday()) {
+    // Comments and suggested edits (docs/review.md): the data line is not
+    // shown, and the markers left in the HTML become <ins>/<del>/<mark>.
+    const { body, data } = Review.split(text);
+    return Review.renderHtml(renderBody(body, today), data);
+}
+
+function renderBody(body, today) {
     const blocks = [...findBlocks(body), ...Database.findBlocks(body).map((b) => ({ ...b, database: true }))].sort((a, b) => a.start - b.start);
     if (!blocks.length) return md.render(body);
     const env = {};
@@ -257,7 +265,7 @@ export function renderMarkdown(body) {
         });
         hooked = true;
     }
-    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
+    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-rv', 'data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
 }
 
 /** Toggle the checkbox of the list item starting at a body line. */
