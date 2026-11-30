@@ -1,0 +1,439 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gdocsproject.h"
+#include "reviewblock.h"
+
+#include <QHash>
+#include <QRegularExpression>
+
+using namespace Qt::Literals::StringLiterals;
+
+namespace GDocs
+{
+namespace
+{
+struct BlockLine {
+    int start = 0;
+    int end = 0;
+    QString prefix;
+};
+
+struct Block {
+    QString kind;
+    int level = 0;
+    QString list;
+    QString newPrefix;
+    QList<BlockLine> lines;
+};
+
+QChar at(const QString &s, int i)
+{
+    return i >= 0 && i < s.size() ? s.at(i) : QChar();
+}
+
+bool isSpace(QChar c)
+{
+    return !c.isNull() && c.isSpace();
+}
+
+bool word(QChar c)
+{
+    return !c.isNull() && c.isLetterOrNumber();
+}
+
+bool punct(QChar c)
+{
+    const ushort u = c.unicode();
+    return (u >= '!' && u <= '/') || (u >= ':' && u <= '@') || (u >= '[' && u <= '`') || (u >= '{' && u <= '~');
+}
+
+int indentWidth(const QString &s)
+{
+    int n = 0;
+    for (const QChar c : s) {
+        n += c == u'\t' ? 4 : 1;
+    }
+    return n;
+}
+
+QList<Block> blocksOf(const QString &body)
+{
+    static const QRegularExpression dataRe(u"^<!-- marknote-review \\{.*\\} -->$"_s);
+    static const QRegularExpression commentLine(u"^\\s*<!--.*-->\\s*$"_s);
+    static const QRegularExpression fenceRe(u"^ {0,3}(`{3,}|~{3,})(.*)$"_s);
+    static const QRegularExpression headingRe(u"^( {0,3})(#{1,6})([ \\t]+|$)"_s);
+    static const QRegularExpression listRe(u"^([ \\t]*)([-*+]|\\d{1,9}[.)])([ \\t]+|$)(\\[[ xX]\\][ \\t]+)?"_s);
+    static const QRegularExpression quoteRe(u"^ {0,3}> ?"_s);
+    static const QRegularExpression hrRe(u"^ {0,3}([-*_])([ \\t]*\\1){2,}[ \\t]*$"_s);
+    static const QRegularExpression tableRe(u"^ {0,3}\\|"_s);
+    static const QRegularExpression closingRe(u" +#+ *$"_s);
+    static const QRegularExpression leadRe(u"^[ \\t]*"_s);
+
+    const QList<Review::Line> ls = Review::lines(body);
+    QList<Block> blocks;
+    int cur = -1; // index of the open block later lines may continue
+    bool inFence = false;
+    QChar fenceCh;
+    int fenceLen = 0;
+    for (const Review::Line &l : ls) {
+        const QString &t = l.text;
+        const auto f = fenceRe.match(t);
+        if (inFence) {
+            if (f.hasMatch() && f.captured(1).at(0) == fenceCh && f.captured(1).size() >= fenceLen && f.captured(2).trimmed().isEmpty()) {
+                inFence = false;
+                continue;
+            }
+            blocks << Block{u"code"_s, 0, {}, {}, {{l.start, l.end, {}}}};
+            continue;
+        }
+        if (f.hasMatch() && !(f.captured(1).at(0) == u'`' && f.captured(2).contains(u'`'))) {
+            inFence = true;
+            fenceCh = f.captured(1).at(0);
+            fenceLen = f.captured(1).size();
+            cur = -1;
+            continue;
+        }
+        if (t.trimmed().isEmpty()) {
+            cur = -1;
+            continue;
+        }
+        if (dataRe.match(t).hasMatch() || commentLine.match(t).hasMatch() || hrRe.match(t).hasMatch()) {
+            cur = -1;
+            continue;
+        }
+        if (tableRe.match(t).hasMatch()) {
+            cur = -1;
+            blocks << Block{u"raw"_s, 0, {}, {}, {{l.start, l.end, {}}}};
+            continue;
+        }
+        auto m = headingRe.match(t);
+        if (m.hasMatch()) {
+            cur = -1;
+            int end = l.end;
+            const auto c = closingRe.match(t);
+            if (c.hasMatch() && c.capturedStart() >= m.capturedLength()) {
+                end = l.start + c.capturedStart();
+            }
+            blocks << Block{u"heading"_s, int(m.captured(2).size()), {}, {}, {{l.start + int(m.capturedLength()), end, m.captured(0)}}};
+            continue;
+        }
+        m = listRe.match(t);
+        if (m.hasMatch() && (!m.captured(3).isEmpty() || m.capturedLength() == t.size())) {
+            const int level = indentWidth(m.captured(1)) / 2;
+            const bool check = m.capturedLength(4) > 0;
+            const QString list = check ? u"check"_s : (m.captured(2).at(0).isDigit() ? u"number"_s : u"bullet"_s);
+            const QString newPrefix = m.captured(1) + m.captured(2) + u' ' + (check ? u"[ ] "_s : QString());
+            blocks << Block{u"list"_s, level, list, newPrefix, {{l.start + int(m.capturedLength()), l.end, m.captured(0)}}};
+            cur = blocks.size() - 1;
+            continue;
+        }
+        m = quoteRe.match(t);
+        if (m.hasMatch()) {
+            if (cur >= 0 && blocks[cur].kind == u"quote"_s) {
+                blocks[cur].lines << BlockLine{l.start + int(m.capturedLength()), l.end, m.captured(0)};
+            } else {
+                blocks << Block{u"quote"_s, 0, {}, u">\n> "_s, {{l.start + int(m.capturedLength()), l.end, m.captured(0)}}};
+                cur = blocks.size() - 1;
+            }
+            continue;
+        }
+        const QString lead = leadRe.match(t).captured(0);
+        if (cur >= 0 && (blocks[cur].kind == u"normal"_s || blocks[cur].kind == u"list"_s)) {
+            blocks[cur].lines << BlockLine{l.start + int(lead.size()), l.end, lead};
+            continue;
+        }
+        blocks << Block{u"normal"_s, 0, {}, u"\n"_s, {{l.start + int(lead.size()), l.end, lead}}};
+        cur = blocks.size() - 1;
+    }
+    return blocks;
+}
+
+struct Projector {
+    const QString &s;
+    Projection &out;
+    QHash<int, Review::Mark> marks;
+
+    void emit(QChar ch, int a, int b, const Sugg &sugg)
+    {
+        out.text += ch;
+        out.md0 << a;
+        out.md1 << b;
+        out.sugg << sugg;
+    }
+
+    void spanFrom(int start, const Style &st)
+    {
+        if (st.any() && out.text.size() > start) {
+            out.spans << Span{start, int(out.text.size()), st};
+        }
+    }
+
+    int matching(int open, int end) const
+    {
+        int depth = 0;
+        for (int k = open; k < end; ++k) {
+            if (s.at(k) == u'\\') {
+                ++k;
+                continue;
+            }
+            if (s.at(k) == u'[') {
+                ++depth;
+            } else if (s.at(k) == u']' && --depth == 0) {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    struct Emph {
+        int from, to, end;
+        Style style;
+    };
+
+    std::optional<Emph> emphasis(int i, int end) const
+    {
+        const QChar c = s.at(i);
+        const bool two = at(s, i + 1) == c;
+        if (c == u'~' && !two) {
+            return std::nullopt;
+        }
+        if (c == u'_' && word(at(s, i - 1))) {
+            return std::nullopt;
+        }
+        const QString d = two ? QString(2, c) : QString(c);
+        const int from = i + int(d.size());
+        if (from >= end || isSpace(at(s, from)) || (two && at(s, from) == c && c != u'~')) {
+            if (!two || at(s, from) != c) {
+                return std::nullopt;
+            }
+        }
+        int j = from + 1;
+        for (;;) {
+            j = s.indexOf(d, j);
+            if (j < 0 || j + d.size() > end) {
+                return std::nullopt;
+            }
+            const bool okClose = !isSpace(at(s, j - 1)) && (two || at(s, j + 1) != c) && !(c == u'_' && word(at(s, j + int(d.size()))));
+            if (okClose && j > from) {
+                break;
+            }
+            j += 1;
+        }
+        Style st;
+        if (c == u'~') {
+            st.strike = true;
+        } else if (two) {
+            st.bold = true;
+        } else {
+            st.italic = true;
+        }
+        return Emph{from, j, j + int(d.size()), st};
+    }
+
+    static Style merge(const Style &a, const Style &b)
+    {
+        Style r = a;
+        r.bold = r.bold || b.bold;
+        r.italic = r.italic || b.italic;
+        r.strike = r.strike || b.strike;
+        r.code = r.code || b.code;
+        if (!b.link.isEmpty()) {
+            r.link = b.link;
+        }
+        return r;
+    }
+
+    void inline_(int i, int end, const Style &style, bool raw, const Sugg &sugg)
+    {
+        static const QRegularExpression autoRe(u"^<(https?://[^\\s<>]+|mailto:[^\\s<>]+)>"_s);
+        while (i < end) {
+            const auto mit = marks.constFind(i);
+            if (mit != marks.cend() && mit->end <= end) {
+                const Review::Mark m = *mit;
+                const int start = out.text.size();
+                if (m.type == u"comment"_s) {
+                    inline_(m.from, m.to, style, raw, sugg);
+                    if (!m.id.isNull()) {
+                        out.anchors << Anchor{m.id, start, int(out.text.size())};
+                    }
+                } else {
+                    inline_(m.from, m.to, style, raw, Sugg{m.type, m.id.isNull() ? m.ref : m.id});
+                }
+                out.wrappers << Wrapper{start, int(out.text.size()), {{m.start, m.from}, {m.to, m.end}}};
+                i = m.end;
+                continue;
+            }
+            const QChar c = s.at(i);
+            if (raw) {
+                emit(c, i, i + 1, sugg);
+                ++i;
+                continue;
+            }
+            if (c == u'\\' && i + 1 < end && punct(s.at(i + 1))) {
+                emit(s.at(i + 1), i, i + 2, sugg);
+                i += 2;
+                continue;
+            }
+            if (c == u'`') {
+                int n = 0;
+                while (at(s, i + n) == u'`') {
+                    ++n;
+                }
+                const QString tick(n, u'`');
+                int j = s.indexOf(tick, i + n);
+                while (j >= 0 && at(s, j + n) == u'`') {
+                    j = s.indexOf(tick, j + n + 1);
+                }
+                if (j >= 0 && j + n <= end && j > i + n) {
+                    const int start = out.text.size();
+                    int a = i + n;
+                    int b = j;
+                    if (s.at(a) == u' ' && s.at(b - 1) == u' ' && b - a > 2) {
+                        ++a;
+                        --b;
+                    }
+                    for (int k = a; k < b; ++k) {
+                        emit(s.at(k), k, k + 1, sugg);
+                    }
+                    Style st = style;
+                    st.code = true;
+                    spanFrom(start, st);
+                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, a}, {b, j + n}}};
+                    i = j + n;
+                    continue;
+                }
+                for (int k = 0; k < n; ++k) {
+                    emit(u'`', i + k, i + k + 1, sugg);
+                }
+                i += n;
+                continue;
+            }
+            if ((c == u'!' && at(s, i + 1) == u'[') || c == u'[') {
+                const int open = c == u'!' ? i + 1 : i;
+                const int close = matching(open, end);
+                if (close > 0 && at(s, close + 1) == u'(') {
+                    const int paren = s.indexOf(u')', close + 2);
+                    if (paren > 0 && paren < end) {
+                        QString url = s.mid(close + 2, paren - close - 2).trimmed();
+                        url = url.split(QRegularExpression(u"\\s+"_s)).value(0);
+                        if (url.startsWith(u'<')) {
+                            url.remove(0, 1);
+                        }
+                        if (url.endsWith(u'>')) {
+                            url.chop(1);
+                        }
+                        const int start = out.text.size();
+                        Style st = style;
+                        if (c != u'!') {
+                            st.link = url;
+                        }
+                        inline_(open + 1, close, st, raw, sugg);
+                        if (c != u'!') {
+                            Style ls;
+                            ls.link = url;
+                            spanFrom(start, ls);
+                        }
+                        out.wrappers << Wrapper{start, int(out.text.size()), {{i, open + 1}, {close, paren + 1}}};
+                        i = paren + 1;
+                        continue;
+                    }
+                }
+            }
+            if (c == u'<') {
+                const auto a = autoRe.match(s.mid(i, end - i));
+                if (a.hasMatch()) {
+                    const QString url = a.captured(1);
+                    const int start = out.text.size();
+                    for (int k = 0; k < url.size(); ++k) {
+                        emit(url.at(k), i + 1 + k, i + 2 + k, sugg);
+                    }
+                    Style ls;
+                    ls.link = url;
+                    spanFrom(start, ls);
+                    const int len = a.capturedLength();
+                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, i + 1}, {i + len - 1, i + len}}};
+                    i += len;
+                    continue;
+                }
+            }
+            if (c == u'*' || c == u'_' || c == u'~') {
+                if (const auto d = emphasis(i, end)) {
+                    const int start = out.text.size();
+                    inline_(d->from, d->to, merge(style, d->style), raw, sugg);
+                    spanFrom(start, d->style);
+                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, d->from}, {d->to, d->end}}};
+                    i = d->end;
+                    continue;
+                }
+            }
+            emit(c, i, i + 1, sugg);
+            ++i;
+        }
+    }
+};
+}
+
+Projection project(const QString &body)
+{
+    Projection out;
+    Projector pr{body, out, {}};
+    for (const Review::Mark &m : Review::parseMarks(body)) {
+        if (m.parent.isEmpty()) {
+            pr.marks.insert(m.start, m);
+        }
+    }
+    const QList<Block> blocks = blocksOf(body);
+    for (int bi = 0; bi < blocks.size(); ++bi) {
+        const Block &b = blocks.at(bi);
+        const int start = out.text.size();
+        for (int li = 0; li < b.lines.size(); ++li) {
+            const BlockLine &l = b.lines.at(li);
+            if (li > 0) {
+                pr.emit(LineBreak, b.lines.at(li - 1).end, l.start, {});
+            }
+            if (b.kind == u"code"_s) {
+                for (int i = l.start; i < l.end; ++i) {
+                    pr.emit(body.at(i), i, i + 1, {});
+                }
+            } else {
+                pr.inline_(l.start, l.end, {}, b.kind == u"raw"_s, {});
+            }
+        }
+        const BlockLine &last = b.lines.last();
+        int md1 = last.end;
+        if (bi + 1 < blocks.size()) {
+            const BlockLine &first = blocks.at(bi + 1).lines.first();
+            QString gap = body.mid(last.end, first.start - last.end);
+            gap.remove(QRegularExpression(u"\\r?\\n"_s));
+            if (gap == first.prefix) {
+                md1 = first.start;
+            }
+        }
+        pr.emit(u'\n', last.end, md1, {});
+        out.paras << Para{start, int(out.text.size()), b.kind, b.level, b.list, b.newPrefix, b.kind == u"code"_s || b.kind == u"raw"_s};
+    }
+    if (blocks.isEmpty()) {
+        QString t = body;
+        static const QRegularExpression trailing(u"\\s+$"_s);
+        t.remove(trailing);
+        const int end = t.size();
+        pr.emit(u'\n', end, end, {});
+        out.paras << Para{0, 1, u"normal"_s, 0, {}, {}, false};
+    }
+    return out;
+}
+
+Committed committed(const Projection &p)
+{
+    Committed c;
+    for (int i = 0; i < p.text.size(); ++i) {
+        if (p.sugg.at(i).type == u"insert"_s) {
+            continue;
+        }
+        c.text += p.text.at(i);
+        c.at << i;
+    }
+    return c;
+}
+}

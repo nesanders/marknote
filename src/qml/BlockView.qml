@@ -19,6 +19,8 @@ Item {
     property var globalBlockContextMenu: contextMenuObj
 
     required property bool tocPinned
+    /// The note's GoogleDocLink (docs/gdocs.md), for the review panel.
+    property var docLink: null
     readonly property alias reviewPanel: reviewPanel
 
 
@@ -387,6 +389,7 @@ Item {
             id: reviewPanel
             visible: Config.showReview && root.width > Kirigami.Units.gridUnit * 30
             treeModel: root.richDocumentHandler ? root.richDocumentHandler.treeModel : null
+            docLink: root.docLink
             Layout.fillHeight: true
             Layout.preferredWidth: Kirigami.Units.gridUnit * 17
             onShowRow: (row) => {

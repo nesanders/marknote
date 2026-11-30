@@ -36,7 +36,19 @@ EditPage {
         anchors.fill: parent
         richDocumentHandler: richdochandler
         tocPinned: tocDrawer.pinned
+        docLink: googleDocLink
     }
+
+    // The note's Google Docs link (docs/gdocs.md): live sync while it is open.
+    GoogleDocLink {
+        id: googleDocLink
+        model: richdochandler.treeModel
+        commandManager: CommandManager
+        notePath: root.noteFullPath
+        title: root.noteName
+        active: !root.noteLocked && root.noteFullPath.toString().length > 0
+    }
+    readonly property alias googleDocLink: googleDocLink
 
     document: RichDocumentHandler {
         id: richdochandler

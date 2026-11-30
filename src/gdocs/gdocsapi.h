@@ -1,0 +1,62 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+class QNetworkAccessManager;
+
+namespace GDocs
+{
+struct ApiError {
+    QString message;
+    int status = 0; ///< HTTP status (0: none)
+    bool network = false; ///< Google not reached (offline, timeout)
+    bool auth = false; ///< not signed in / sign-in expired
+};
+
+/// The Google Docs API calls the sync uses. Blocking: run it on a worker thread.
+class Api
+{
+public:
+    virtual ~Api() = default;
+    virtual std::optional<QJsonObject> create(const QString &title, ApiError *error) = 0;
+    virtual std::optional<QJsonObject> get(const QString &docId, ApiError *error) = 0;
+    virtual std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) = 0;
+};
+
+/// The Docs API over HTTPS (https://docs.googleapis.com/v1), with the same
+/// sign-in as Drive sync: drive.file covers Docs that Marknote created. The
+/// Docs API must be enabled in the OAuth client's Cloud project (docs/gdocs.md).
+/// Blocking (a local event loop per request): use from one worker thread.
+class NetworkApi : public Api
+{
+public:
+    using TokenProvider = std::function<QString(bool forceRefresh, QString *error)>;
+    static constexpr auto DefaultBase = "https://docs.googleapis.com/v1";
+
+    explicit NetworkApi(TokenProvider tokens, const QString &base = QString::fromLatin1(DefaultBase));
+    ~NetworkApi() override;
+
+    std::optional<QJsonObject> create(const QString &title, ApiError *error) override;
+    std::optional<QJsonObject> get(const QString &docId, ApiError *error) override;
+    std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) override;
+
+private:
+    std::optional<QJsonObject> send(const QByteArray &verb, const QString &path, const QList<QPair<QString, QString>> &query, const QJsonObject *body, ApiError *error);
+
+    TokenProvider m_tokens;
+    QString m_base;
+    std::unique_ptr<QNetworkAccessManager> m_nam;
+};
+
+/// The friendly text for a Docs API error message (e.g. the API not enabled).
+QString friendlyError(int status, const QString &message);
+}

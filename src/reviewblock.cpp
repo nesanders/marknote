@@ -269,24 +269,14 @@ struct Result {
     QJsonObject data;
 };
 
-std::optional<Result> comment(const QString &body, const QJsonObject &data, const QJsonObject &op)
+using Wrapped = std::optional<std::pair<QString, QString>>;
+
+Wrapped wrapAnchorImpl(const QString &body, int from, int to, const QString &id)
 {
-    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
-        return std::nullopt;
-    }
-    int from = op.value(u"from"_s).toInt();
-    int to = op.value(u"to"_s).toInt();
-    const QString id = op.value(u"id"_s).toString();
-    if (!(to > from) || !validId(id) || op.value(u"text"_s).toString().isEmpty()) {
-        return std::nullopt;
-    }
-    if (!rangeLine(body, from, to)) {
+    if (!(to > from) || !validId(id) || !rangeLine(body, from, to)) {
         return std::nullopt;
     }
     const QList<Mark> marks = parseMarks(body);
-    if (idTaken(id, marks, data)) {
-        return std::nullopt;
-    }
     for (bool changed = true; changed;) {
         changed = false;
         for (const Mark &m : marks) {
@@ -304,12 +294,30 @@ std::optional<Result> comment(const QString &body, const QJsonObject &data, cons
         }
     }
     const QString inner = body.mid(from, to - from);
-    const QString out = body.left(from) + u"{=="_s + inner + u"==}{#"_s + id + u'}' + body.mid(to);
+    return std::pair{body.left(from) + u"{=="_s + inner + u"==}{#"_s + id + u'}' + body.mid(to), inner};
+}
+
+std::optional<Result> comment(const QString &body, const QJsonObject &data, const QJsonObject &op)
+{
+    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
+        return std::nullopt;
+    }
+    const QString id = op.value(u"id"_s).toString();
+    if (!validId(id) || op.value(u"text"_s).toString().isEmpty()) {
+        return std::nullopt;
+    }
+    if (idTaken(id, parseMarks(body), data)) {
+        return std::nullopt;
+    }
+    const auto w = wrapAnchorImpl(body, op.value(u"from"_s).toInt(), op.value(u"to"_s).toInt(), id);
+    if (!w) {
+        return std::nullopt;
+    }
     QJsonObject comments = data.value(u"comments"_s).toObject();
-    comments.insert(id, QJsonObject{{u"posts"_s, QJsonArray{post(op)}}, {u"quote"_s, plain(inner)}, {u"status"_s, u"open"_s}});
+    comments.insert(id, QJsonObject{{u"posts"_s, QJsonArray{post(op)}}, {u"quote"_s, plain(w->second)}, {u"status"_s, u"open"_s}});
     QJsonObject d = data;
     d.insert(u"comments"_s, comments);
-    return Result{out, d};
+    return Result{w->first, d};
 }
 
 std::optional<QJsonObject> thread(const QJsonObject &data, const QString &id, const std::function<QJsonObject(QJsonObject)> &fn)
@@ -325,7 +333,22 @@ std::optional<QJsonObject> thread(const QJsonObject &data, const QString &id, co
     return d;
 }
 
-std::optional<Result> deleteComment(const QString &body, const QJsonObject &data, const QString &ref)
+/// Appends to a linked note's outbox (docs/gdocs.md); other notes are left alone.
+QJsonObject queue(const QJsonObject &data, const QJsonObject &entry, bool quiet)
+{
+    if (quiet || !data.value(u"google"_s).isObject()) {
+        return data;
+    }
+    QJsonObject g = data.value(u"google"_s).toObject();
+    QJsonArray outbox = g.value(u"outbox"_s).toArray();
+    outbox.append(entry);
+    g.insert(u"outbox"_s, outbox);
+    QJsonObject d = data;
+    d.insert(u"google"_s, g);
+    return d;
+}
+
+std::optional<Result> deleteComment(const QString &body, const QJsonObject &data, const QString &ref, bool quiet)
 {
     QList<Mark> marks;
     for (const Mark &m : parseMarks(body)) {
@@ -341,21 +364,18 @@ std::optional<Result> deleteComment(const QString &body, const QJsonObject &data
     for (auto it = marks.crbegin(); it != marks.crend(); ++it) {
         out = out.left(it->start) + it->text + out.mid(it->end);
     }
+    const QJsonValue linked = comments.value(ref).toObject().value(u"google"_s);
     comments.remove(ref);
     QJsonObject d = data;
     d.insert(u"comments"_s, comments);
+    if (!linked.isUndefined() && !linked.isNull() && !(linked.isString() && linked.toString().isEmpty())) {
+        d = queue(d, QJsonObject{{u"google"_s, linked}, {u"type"_s, u"deleteComment"_s}}, quiet);
+    }
     return Result{out, d};
 }
 
-std::optional<Result> suggest(const QString &body, const QJsonObject &data, const QJsonObject &op)
+std::optional<QString> wrapSuggestionImpl(const QString &body, int from, int to, const QString &insert, const QString &id)
 {
-    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
-        return std::nullopt;
-    }
-    const int from = op.value(u"from"_s).toInt();
-    const int to = op.value(u"to"_s).toInt();
-    const QString insert = op.value(u"insert"_s).toString();
-    const QString id = op.value(u"id"_s).toString();
     if (!validId(id)) {
         return std::nullopt;
     }
@@ -372,11 +392,7 @@ std::optional<Result> suggest(const QString &body, const QJsonObject &data, cons
     if (old.contains(u"--}"_s)) {
         return std::nullopt;
     }
-    const QList<Mark> marks = parseMarks(body);
-    if (idTaken(id, marks, data)) {
-        return std::nullopt;
-    }
-    for (const Mark &m : marks) {
+    for (const Mark &m : parseMarks(body)) {
         const bool hits = from == to ? (m.start < from && from < m.end) : overlaps(from, to, m.start, m.end);
         if (!hits) {
             continue;
@@ -387,16 +403,31 @@ std::optional<Result> suggest(const QString &body, const QJsonObject &data, cons
         return std::nullopt;
     }
     const QString tag = u"{#"_s + id + u'}';
-    const QString out = body.left(from) + (old.isEmpty() ? QString() : u"{--"_s + old + u"--}"_s + tag)
+    return body.left(from) + (old.isEmpty() ? QString() : u"{--"_s + old + u"--}"_s + tag)
         + (insert.isEmpty() ? QString() : u"{++"_s + insert + u"++}"_s + tag) + body.mid(to);
+}
+
+std::optional<Result> suggest(const QString &body, const QJsonObject &data, const QJsonObject &op)
+{
+    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
+        return std::nullopt;
+    }
+    const QString id = op.value(u"id"_s).toString();
+    if (!validId(id) || idTaken(id, parseMarks(body), data)) {
+        return std::nullopt;
+    }
+    const auto out = wrapSuggestionImpl(body, op.value(u"from"_s).toInt(), op.value(u"to"_s).toInt(), op.value(u"insert"_s).toString(), id);
+    if (!out) {
+        return std::nullopt;
+    }
     QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
     suggestions.insert(id, QJsonObject{{u"author"_s, op.value(u"author"_s).toString()}, {u"time"_s, op.value(u"time"_s).toString()}});
     QJsonObject d = data;
     d.insert(u"suggestions"_s, suggestions);
-    return Result{out, d};
+    return Result{*out, d};
 }
 
-std::optional<Result> resolve(const QString &body, const QJsonObject &data, bool accept, const std::optional<QString> &ref)
+std::optional<Result> resolve(const QString &body, const QJsonObject &data, bool accept, const std::optional<QString> &ref, bool quiet)
 {
     const QList<Mark> marks = parseMarks(body);
     QList<Mark> targets;
@@ -458,12 +489,20 @@ std::optional<Result> resolve(const QString &body, const QJsonObject &data, bool
         out = out.left(e.start) + e.text + out.mid(e.end);
     }
     QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
-    for (const Mark &m : std::as_const(targets)) {
-        if (!m.id.isNull()) {
-            suggestions.remove(m.id);
-        }
-    }
     QJsonObject d = data;
+    QSet<QString> sent;
+    for (const Mark &m : std::as_const(targets)) {
+        if (m.id.isNull()) {
+            continue;
+        }
+        const QJsonValue g = suggestions.value(m.id).toObject().value(u"google"_s);
+        const bool linked = g.isArray() || g.isObject() || (g.isString() && !g.toString().isEmpty()) || (g.isBool() && g.toBool()) || (g.isDouble() && g.toDouble() != 0);
+        if (linked && !sent.contains(m.id)) {
+            sent.insert(m.id);
+            d = queue(d, QJsonObject{{u"google"_s, g}, {u"type"_s, accept ? u"accept"_s : u"reject"_s}}, quiet);
+        }
+        suggestions.remove(m.id);
+    }
     d.insert(u"suggestions"_s, suggestions);
     return Result{out, d};
 }
@@ -629,6 +668,7 @@ std::optional<QString> apply(const QString &text, const QJsonObject &op)
     const Split s = split(text);
     const QString type = op.value(u"type"_s).toString();
     const QString id = op.value(u"id"_s).toString();
+    const bool quiet = op.value(u"quiet"_s).toBool();
     std::optional<Result> r;
     if (type == u"comment"_s) {
         r = comment(s.body, s.data, op);
@@ -652,13 +692,13 @@ std::optional<QString> apply(const QString &text, const QJsonObject &op)
             r = Result{s.body, *d};
         }
     } else if (type == u"deleteComment"_s) {
-        r = deleteComment(s.body, s.data, id);
+        r = deleteComment(s.body, s.data, id, quiet);
     } else if (type == u"suggest"_s) {
         r = suggest(s.body, s.data, op);
     } else if (type == u"accept"_s || type == u"reject"_s) {
-        r = resolve(s.body, s.data, type == u"accept"_s, id);
+        r = resolve(s.body, s.data, type == u"accept"_s, id, quiet);
     } else if (type == u"acceptAll"_s || type == u"rejectAll"_s) {
-        r = resolve(s.body, s.data, type == u"acceptAll"_s, std::nullopt);
+        r = resolve(s.body, s.data, type == u"acceptAll"_s, std::nullopt, quiet);
     } else {
         return std::nullopt;
     }
@@ -666,6 +706,20 @@ std::optional<QString> apply(const QString &text, const QJsonObject &op)
         return std::nullopt;
     }
     return join(r->body, r->data);
+}
+
+std::optional<Wrap> wrapAnchor(const QString &body, int from, int to, const QString &id)
+{
+    const auto w = wrapAnchorImpl(body, from, to, id);
+    if (!w) {
+        return std::nullopt;
+    }
+    return Wrap{w->first, w->second};
+}
+
+std::optional<QString> wrapSuggestion(const QString &body, int from, int to, const QString &insert, const QString &id)
+{
+    return wrapSuggestionImpl(body, from, to, insert, id);
 }
 
 QJsonObject overview(const QString &text)

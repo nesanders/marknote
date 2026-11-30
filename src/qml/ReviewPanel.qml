@@ -19,6 +19,8 @@ QQC2.Pane {
 
     /// The note's MDTreeModel.
     property var treeModel: null
+    /// The note's GoogleDocLink (docs/gdocs.md), or null.
+    property var docLink: null
 
     /// Scroll the editor to a top-level block.
     signal showRow(int row)
@@ -59,6 +61,11 @@ QQC2.Pane {
             composerText.forceActiveFocus();
             composerText.selectAll();
         });
+    }
+
+    /// Asks before unlinking the note from its Google Doc.
+    function confirmStopSyncing(): void {
+        stopDialog.open();
     }
 
     function notify(message: string): void {
@@ -201,6 +208,123 @@ QQC2.Pane {
 
         Kirigami.Separator {
             Layout.fillWidth: true
+        }
+
+        // The Google Docs link (docs/gdocs.md): publish, or its sync state.
+        ColumnLayout {
+            visible: root.docLink !== null
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.smallSpacing
+            Layout.topMargin: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Button {
+                visible: root.docLink && !root.docLink.linked
+                enabled: root.docLink && !root.docLink.busy && root.docLink.publishBlocked.length === 0
+                icon.name: "document-share"
+                text: root.docLink && root.docLink.busy ? KI18n.i18nc("@action:button", "Publishing…") : KI18n.i18nc("@action:button", "Share as Google Doc")
+                QQC2.ToolTip.text: root.docLink && root.docLink.publishBlocked.length > 0 ? root.docLink.publishBlocked
+                    : KI18n.i18nc("@info:tooltip", "Publish this note as a Google Doc; text, comments and suggested edits sync both ways while it is open")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: root.docLink.publish()
+            }
+            QQC2.Label {
+                visible: root.docLink && !root.docLink.linked && root.docLink.publishBlocked.length > 0
+                Layout.fillWidth: true
+                text: root.docLink ? root.docLink.publishBlocked : ""
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                color: Kirigami.Theme.disabledTextColor
+            }
+
+            RowLayout {
+                visible: root.docLink && root.docLink.linked
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+                QQC2.ToolButton {
+                    icon.name: "text-x-generic"
+                    text: KI18n.i18nc("@action:button a linked Google Doc", "Google Doc")
+                    font.bold: true
+                    QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Open in Google Docs")
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: Qt.openUrlExternally(root.docLink.url)
+                }
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font: Kirigami.Theme.smallFont
+                    color: root.docLink && root.docLink.status === "error" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
+                    text: {
+                        if (!root.docLink) {
+                            return "";
+                        }
+                        switch (root.docLink.status) {
+                        case "syncing": return KI18n.i18nc("@info:status", "Syncing…");
+                        case "synced": return root.docLink.syncedAt ? KI18n.i18nc("@info:status", "Synced %1", ReviewHelper.relativeTime(root.docLink.syncedAt.toISOString())) : KI18n.i18nc("@info:status", "Synced");
+                        case "pending": return KI18n.i18nc("@info:status", "Waiting for the Doc");
+                        case "error": return KI18n.i18nc("@info:status", "Not synced");
+                        case "offline": return KI18n.i18nc("@info:status", "Offline");
+                        default: return KI18n.i18nc("@info:status", "Syncing…");
+                        }
+                    }
+                }
+                QQC2.ToolButton {
+                    icon.name: "view-refresh"
+                    display: QQC2.AbstractButton.IconOnly
+                    enabled: root.docLink && root.docLink.status !== "syncing"
+                    text: KI18n.i18nc("@action:button", "Sync Now")
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: root.docLink.syncNow()
+                }
+                QQC2.ToolButton {
+                    icon.name: "overflow-menu"
+                    display: QQC2.AbstractButton.IconOnly
+                    text: KI18n.i18nc("@action:button", "Google Doc Actions")
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: docMenu.popup(this, 0, height)
+                    QQC2.Menu {
+                        id: docMenu
+                        QQC2.MenuItem {
+                            text: KI18n.i18nc("@action:inmenu", "Open in Google Docs")
+                            icon.name: "internet-services"
+                            onTriggered: Qt.openUrlExternally(root.docLink.url)
+                        }
+                        QQC2.MenuItem {
+                            text: KI18n.i18nc("@action:inmenu", "Stop Syncing…")
+                            icon.name: "edit-delete-remove"
+                            onTriggered: stopDialog.open()
+                        }
+                    }
+                }
+            }
+            QQC2.Label {
+                visible: root.docLink && root.docLink.linked && root.docLink.error.length > 0
+                Layout.fillWidth: true
+                text: root.docLink ? root.docLink.error : ""
+                wrapMode: Text.Wrap
+                font: Kirigami.Theme.smallFont
+                color: Kirigami.Theme.negativeTextColor
+            }
+            Kirigami.Separator {
+                Layout.fillWidth: true
+                Layout.leftMargin: -Kirigami.Units.largeSpacing
+                Layout.rightMargin: -Kirigami.Units.smallSpacing
+            }
+        }
+
+        Kirigami.PromptDialog {
+            id: stopDialog
+            title: KI18n.i18nc("@title:dialog", "Stop Syncing with Google Docs?")
+            subtitle: KI18n.i18nc("@info", "The note and its Google Doc will no longer be kept in sync. The Doc stays as it is.")
+            standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+            onAccepted: root.docLink.unlink()
         }
 
         // The composer: a new comment, or the replacement text of a suggestion.

@@ -20,6 +20,8 @@ public:
 
     /// Whether anything changes.
     bool isNoOp() const;
+    /// Whether the command replaces this block (it would go away).
+    bool replaces(const TreeItem *block) const;
 
 private:
     MDTreeModel *m_model;

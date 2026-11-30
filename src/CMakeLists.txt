@@ -26,6 +26,7 @@ target_include_directories(marknote_static PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/mermaid
     ${CMAKE_CURRENT_SOURCE_DIR}/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/crypto
+    ${CMAKE_CURRENT_SOURCE_DIR}/gdocs
 )
 
 set_source_files_properties(qml/EditorActions.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -152,6 +153,13 @@ ecm_add_qml_module(marknote_static
         todoblock.h todoblock.cpp
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
+        gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
+        gdocs/gdocsproject.h gdocs/gdocsproject.cpp
+        gdocs/gdocsdoc.h gdocs/gdocsdoc.cpp
+        gdocs/gdocsapi.h gdocs/gdocsapi.cpp
+        gdocs/gdocsfake.h gdocs/gdocsfake.cpp
+        gdocs/gdocssync.h gdocs/gdocssync.cpp
+        gdocs/gdocslink.h gdocs/gdocslink.cpp
         attachments.h attachments.cpp
         commands/editcelltext.h commands/editcelltext.cpp
         commands/editcode.h commands/editcode.cpp

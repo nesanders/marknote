@@ -603,6 +603,28 @@ bool CommandManager::applyReview(const QVariantMap &op)
     return true;
 }
 
+CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expected, const QString &markdown, const QString &label)
+{
+    if (!m_model || !m_model->rootItem() || m_model->toMarkdown() != expected) {
+        return ReplaceResult::Stale;
+    }
+    if (markdown == expected) {
+        return ReplaceResult::Applied;
+    }
+    auto *command = new ReplaceBlocksCommand(m_model, markdown);
+    if (command->isNoOp()) {
+        delete command;
+        return ReplaceResult::Applied;
+    }
+    if (TreeItem *focused = m_model->focusedBlock(); focused && command->replaces(focused)) {
+        delete command;
+        return ReplaceResult::Busy;
+    }
+    command->setText(label);
+    pushCommand(command);
+    return ReplaceResult::Applied;
+}
+
 QString CommandManager::blocksToMarkdown(const QList<TreeItem *> &blocks) const
 {
     auto doc = QSharedPointer<MD::Document>::create();

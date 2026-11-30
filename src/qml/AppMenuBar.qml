@@ -198,6 +198,21 @@ Controls.MenuBar {
             visible: action.visible
             height: visible ? implicitHeight : 0
         }
+        Controls.MenuItem {
+            action: root.actions.shareGoogleDoc
+            visible: action.visible
+            height: visible ? implicitHeight : 0
+        }
+        Controls.MenuItem {
+            action: root.actions.openGoogleDoc
+            visible: action.visible
+            height: visible ? implicitHeight : 0
+        }
+        Controls.MenuItem {
+            action: root.actions.stopGoogleDoc
+            visible: action.visible
+            height: visible ? implicitHeight : 0
+        }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.deleteNote }
     }

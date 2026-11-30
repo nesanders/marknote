@@ -1,0 +1,483 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "../gdocs/gdocsdiff.h"
+#include "../gdocs/gdocsfake.h"
+#include "../gdocs/gdocsproject.h"
+#include "../gdocs/gdocssync.h"
+#include "../reviewblock.h"
+
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QtTest/QtTest>
+
+using namespace Qt::Literals::StringLiterals;
+using namespace GDocs;
+
+/// The Google Docs link (docs/gdocs.md): ports of web/test/gdocs-diff.test.js
+/// and gdocs-sync.test.js, against the in-memory fake Docs API.
+class GDocsTest : public QObject
+{
+    Q_OBJECT
+
+    const QString Note = u"# Launch plan\n\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n  - vegan option\n\nSee [the brief](https://example.com/brief).\n"_s;
+    int clock = 0;
+    SyncOptions opts()
+    {
+        SyncOptions o;
+        o.now = [this] {
+            return u"2026-11-30T12:%1:00Z"_s.arg(clock++ % 60, 2, 10, QChar(u'0'));
+        };
+        return o;
+    }
+
+    struct Setup {
+        std::unique_ptr<FakeApi> api;
+        QString docId;
+        QString text;
+        SyncResult r;
+    };
+    Setup setup(const QString &note)
+    {
+        Setup s{std::make_unique<FakeApi>(), {}, {}, {}};
+        s.r = publish(note, u"Launch plan"_s, *s.api, opts());
+        s.text = s.r.text;
+        s.docId = linkOf(s.text).value(u"docId"_s).toString();
+        return s;
+    }
+    static QString bodyOf(const QString &t)
+    {
+        return Review::split(t).body;
+    }
+    static QString committedOf(const QString &t)
+    {
+        return committed(project(bodyOf(t))).text;
+    }
+    static QJsonObject req(const QString &k, const QJsonObject &v)
+    {
+        return QJsonObject{{k, v}};
+    }
+    static QJsonObject rng(int a, int b)
+    {
+        return QJsonObject{{u"startIndex"_s, a}, {u"endIndex"_s, b}};
+    }
+    static QJsonObject ins(int at, const QString &t)
+    {
+        return req(u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, at}}}, {u"text"_s, t}});
+    }
+    static QJsonObject del(int a, int b)
+    {
+        return req(u"deleteContentRange"_s, QJsonObject{{u"range"_s, rng(a, b)}});
+    }
+    static QJsonObject json(FakeApi &api, const QString &docId)
+    {
+        ApiError e;
+        return *api.get(docId, &e);
+    }
+    static QList<QJsonObject> paragraphs(const QJsonObject &j)
+    {
+        QList<QJsonObject> out;
+        for (const QJsonValue &v : j.value(u"tabs"_s).toArray().at(0).toObject().value(u"documentTab"_s).toObject().value(u"body"_s).toObject().value(u"content"_s).toArray()) {
+            if (v.toObject().contains(u"paragraph"_s)) {
+                out << v.toObject().value(u"paragraph"_s).toObject();
+            }
+        }
+        return out;
+    }
+    static QJsonObject run(const QJsonObject &para, const QString &content)
+    {
+        for (const QJsonValue &e : para.value(u"elements"_s).toArray()) {
+            if (e.toObject().value(u"textRun"_s).toObject().value(u"content"_s).toString() == content) {
+                return e.toObject().value(u"textRun"_s).toObject();
+            }
+        }
+        return {};
+    }
+    static QString apply(const QString &t, const QJsonObject &op)
+    {
+        const auto r = Review::apply(t, op);
+        return r ? *r : QString();
+    }
+    /// Like JavaScript's replace: the first occurrence only (not the copy in the link's base).
+    static QString first(QString t, const QString &a, const QString &b)
+    {
+        const int i = t.indexOf(a);
+        return i < 0 ? t : t.replace(i, a.size(), b);
+    }
+    static QJsonArray overviewOf(const QString &t, const QString &k)
+    {
+        return Review::overview(t).value(k).toArray();
+    }
+
+private Q_SLOTS:
+    void diffRoundTrips()
+    {
+        const QList<QPair<QString, QString>> pairs{{u""_s, u""_s},
+                                                   {u""_s, u"abc"_s},
+                                                   {u"abc"_s, u""_s},
+                                                   {u"the cat sat"_s, u"the bat sat down"_s},
+                                                   {u"abcdef"_s, u"azcdxf"_s},
+                                                   {u"hello world"_s, u"world hello"_s},
+                                                   {u"aaa"_s, u"aaaa"_s},
+                                                   {u"línea\nñ"_s, u"linea\nñü"_s}};
+        for (const auto &[a, b] : pairs) {
+            for (const bool words : {false, true}) {
+                const QList<Hunk> h = diff(a, b, words);
+                QCOMPARE(patch(a, h), b);
+                for (int i = 1; i < h.size(); ++i) {
+                    QVERIFY(h.at(i - 1).to < h.at(i).from);
+                }
+            }
+        }
+        QCOMPARE(diff(u"the cat sat"_s, u"the bat sat"_s), (QList<Hunk>{{4, 5, u"b"_s}}));
+        QCOMPARE(diff(u"the cat sat"_s, u"the bat sat"_s, true), (QList<Hunk>{{4, 7, u"bat"_s}}));
+        quint32 seed = 7;
+        const auto rnd = [&](int n) {
+            seed = (seed * 1103515245u + 12345u) % 2147483648u;
+            return int(seed % quint32(n));
+        };
+        for (int t = 0; t < 300; ++t) {
+            const auto mk = [&] {
+                QString s;
+                const int n = rnd(30);
+                for (int i = 0; i < n; ++i) {
+                    s += u"ab c\n"_s.at(rnd(5));
+                }
+                return s;
+            };
+            const QString a = mk();
+            const QString b = mk();
+            QCOMPARE(patch(a, diff(a, b)), b);
+        }
+    }
+
+    void threeWay()
+    {
+        QCOMPARE(patch(u"one TWO three four"_s, theirsOnto(u"one two three four"_s, u"one TWO three four"_s, u"one two three FOUR!"_s)), u"one TWO three FOUR!"_s);
+        QVERIFY(theirsOnto(u"a b c"_s, u"a X c"_s, u"a Y c"_s).isEmpty());
+        QVERIFY(theirsOnto(u"a b c"_s, u"a X c"_s, u"a X c"_s).isEmpty());
+        QCOMPARE(patch(u"abc!"_s, theirsOnto(u"abc"_s, u"abc!"_s, u"abc?"_s)), u"abc?!"_s);
+        QCOMPARE(patch(u"X a b c"_s, theirsOnto(u"a b c"_s, u"X a b c"_s, u"a c"_s)), u"X a c"_s);
+        QCOMPARE(patch(u"a b 48k"_s, theirsOnto(u"a b 45k"_s, u"a b 48k"_s, u"a b 50k"_s)), u"a b 48k"_s);
+    }
+
+    void projection()
+    {
+        const QString body = u"# Launch **plan**\n\nThe launch is {--Friday--}{#s1}{++Monday++}{#s1} and the [budget](http://x) is {==£40k==}{#c1}.\nSecond `line` here.\n\n- one\n  - two *it*\n- [ ] task\n\n> quoted\n> more\n\n```js\nlet a = 1;\n```\n| a | b |\n|---|---|\n<!-- marknote-todo -->\n---\nend_with_under_score and a_b\n\n<!-- marknote-review {\"x\":1} -->\n"_s;
+        const Projection p = project(body);
+        QCOMPARE(p.text,
+                 u"Launch plan\nThe launch is FridayMonday and the budget is £40k.\u000bSecond line here.\none\ntwo it\ntask\nquoted\u000bmore\nlet a = 1;\n| a | b |\n|---|---|\nend_with_under_score and a_b\n"_s);
+        QCOMPARE(committed(p).text,
+                 u"Launch plan\nThe launch is Friday and the budget is £40k.\u000bSecond line here.\none\ntwo it\ntask\nquoted\u000bmore\nlet a = 1;\n| a | b |\n|---|---|\nend_with_under_score and a_b\n"_s);
+        QStringList kinds;
+        for (const Para &x : p.paras) {
+            kinds << u"%1:%2:%3"_s.arg(x.kind).arg(x.level).arg(x.list);
+        }
+        QCOMPARE(kinds.join(u' '), u"heading:1: normal:0: list:0:bullet list:1:bullet list:0:check quote:0: code:0: raw:0: raw:0: normal:0:"_s);
+        QCOMPARE(p.spans.size(), 4);
+        QVERIFY(p.spans.at(0).style.bold && p.spans.at(0).start == 7 && p.spans.at(0).end == 11);
+        QCOMPARE(p.spans.at(1).style.link, u"http://x"_s);
+        QVERIFY(p.spans.at(2).style.code);
+        QVERIFY(p.spans.at(3).style.italic);
+        QCOMPARE(p.anchors.size(), 1);
+        QCOMPARE(p.anchors.at(0).id, u"c1"_s);
+        QCOMPARE(p.anchors.at(0).start, 57);
+        for (int i = 0; i < p.text.size(); ++i) {
+            const QChar ch = p.text.at(i);
+            if (ch != u'\n' && ch != LineBreak) {
+                QVERIFY(body.at(p.md0.at(i)) == ch || body.at(p.md0.at(i)) == u'\\');
+            }
+        }
+    }
+
+    void publishFormatted()
+    {
+        Setup s = setup(Note);
+        QCOMPARE(s.r.status, u"synced"_s);
+        QCOMPARE(s.api->committedText(s.docId), committedOf(s.text));
+        QCOMPARE(s.api->text(s.docId), u"Launch plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\nvegan option\nSee the brief.\n"_s);
+        const QList<QJsonObject> paras = paragraphs(json(*s.api, s.docId));
+        QCOMPARE(paras.at(0).value(u"paragraphStyle"_s).toObject().value(u"namedStyleType"_s).toString(), u"HEADING_1"_s);
+        QVERIFY(paras.at(2).contains(u"bullet"_s) && paras.at(3).contains(u"bullet"_s) && paras.at(4).contains(u"bullet"_s));
+        QCOMPARE(paras.at(2).value(u"bullet"_s).toObject().value(u"listId"_s), paras.at(4).value(u"bullet"_s).toObject().value(u"listId"_s));
+        QCOMPARE(paras.at(4).value(u"bullet"_s).toObject().value(u"nestingLevel"_s).toInt(), 1);
+        QCOMPARE(run(paras.at(1), u"Friday"_s).value(u"textStyle"_s).toObject().value(u"bold"_s).toBool(), true);
+        QCOMPARE(run(paras.at(5), u"the brief"_s).value(u"textStyle"_s).toObject().value(u"link"_s).toObject().value(u"url"_s).toString(), u"https://example.com/brief"_s);
+        QCOMPARE(bodyOf(s.text), Note);
+        const SyncResult again = syncNote(s.text, *s.api, opts());
+        QVERIFY(!again.docChanged);
+        QVERIFY(!again.noteChanged);
+    }
+
+    void textBothWays()
+    {
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(api.indexOf(s.docId, u"lunch"_s) + 5, u" for 12"_s)});
+        QString t = first(s.text, u"budget is 40k"_s, u"budget is 45k"_s);
+        SyncResult r = syncNote(t, api, opts());
+        QCOMPARE(r.status, u"synced"_s);
+        QVERIFY(bodyOf(r.text).contains(u"- Order lunch for 12\n"_s));
+        QVERIFY(bodyOf(r.text).contains(u"budget is 45k"_s));
+        QVERIFY(api.text(s.docId).contains(u"budget is 45k.\nBook the room\nOrder lunch for 12\n"_s));
+        // A clash: both change "45k"; the note wins.
+        const int at = api.indexOf(s.docId, u"45k"_s);
+        ApiError e;
+        api.batchUpdate(s.docId, QJsonArray{del(at, at + 3), ins(at, u"50k"_s)}, {}, &e);
+        t = first(r.text, u"45k"_s, u"48k"_s);
+        r = syncNote(t, api, opts());
+        QVERIFY(bodyOf(r.text).contains(u"budget is 48k"_s));
+        QVERIFY(api.text(s.docId).contains(u"budget is 48k"_s));
+        // A new paragraph typed in the Doc: a list item stays a list item; escaping.
+        const int end = api.indexOf(s.docId, u"Book the room"_s) + 13;
+        api.batchUpdate(s.docId, QJsonArray{ins(end, u"\nBring *pens*"_s)}, {}, &e);
+        r = syncNote(r.text, api, opts());
+        QVERIFY2(bodyOf(r.text).contains(u"- Book the room\n- Bring \\*pens\\*\n- Order lunch"_s), qPrintable(bodyOf(r.text)));
+        QCOMPARE(api.committedText(s.docId), committedOf(r.text));
+    }
+
+    void deleteFormatted()
+    {
+        Setup s = setup(Note);
+        const int at = s.api->indexOf(s.docId, u"on Friday"_s);
+        ApiError e;
+        s.api->batchUpdate(s.docId, QJsonArray{del(at, at + 10)}, {}, &e);
+        const SyncResult r = syncNote(s.text, *s.api, opts());
+        QVERIFY(bodyOf(r.text).contains(u"The launch is and the budget"_s));
+        QVERIFY(!bodyOf(r.text).contains(u"**"_s));
+    }
+
+    void docSuggestions()
+    {
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        const int at = api.indexOf(s.docId, u"Friday"_s);
+        const auto res = api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{del(at, at + 6)}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
+        const QString gid = res->value(u"suggestionResponses"_s).toArray().at(0).toObject().value(u"createdSuggestionIds"_s).toArray().at(0).toString();
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(at, u"Monday"_s)}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
+        SyncResult r = syncNote(s.text, api, opts());
+        QVERIFY2(QRegularExpression(u"on \\*\\*\\{\\+\\+Monday\\+\\+\\}\\{#g[\\w-]+\\}\\{--Friday--\\}\\{#g[\\w-]+\\}\\*\\* and"_s).match(bodyOf(r.text)).hasMatch(), qPrintable(bodyOf(r.text)));
+        QJsonArray sugg = overviewOf(r.text, u"suggestions"_s);
+        QCOMPARE(sugg.size(), 2);
+        QCOMPARE(sugg.at(0).toObject().value(u"author"_s).toString(), u"Ben"_s);
+        QString delId;
+        for (const QJsonValue &v : sugg) {
+            if (v.toObject().value(u"deleted"_s).toString() == u"Friday"_s) {
+                delId = v.toObject().value(u"id"_s).toString();
+            }
+        }
+        const QString t = apply(r.text, QJsonObject{{u"type"_s, u"accept"_s}, {u"id"_s, delId}});
+        QCOMPARE(Review::readData(t).data.value(u"google"_s).toObject().value(u"outbox"_s).toArray(),
+                 (QJsonArray{QJsonObject{{u"google"_s, QJsonArray{gid}}, {u"type"_s, u"accept"_s}}}));
+        r = syncNote(t, api, opts());
+        QVERIFY(!api.committedText(s.docId).contains(u"Friday"_s));
+        QVERIFY(Review::readData(r.text).data.value(u"google"_s).toObject().value(u"outbox"_s).toArray().isEmpty());
+        const QString insId = overviewOf(r.text, u"suggestions"_s).at(0).toObject().value(u"id"_s).toString();
+        const QString g2 = Review::readData(r.text).data.value(u"suggestions"_s).toObject().value(insId).toObject().value(u"google"_s).toArray().at(0).toString();
+        ApiError e;
+        api.batchUpdate(s.docId, QJsonArray{req(u"acceptSuggestion"_s, QJsonObject{{u"suggestionId"_s, g2}})}, {}, &e);
+        r = syncNote(r.text, api, opts());
+        QVERIFY2(bodyOf(r.text).contains(u"The launch is on **Monday** and"_s), qPrintable(bodyOf(r.text)));
+        QCOMPARE(overviewOf(r.text, u"suggestions"_s).size(), 0);
+        QCOMPARE(api.committedText(s.docId), committedOf(r.text));
+    }
+
+    void noteSuggestions()
+    {
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        const int from = bodyOf(s.text).indexOf(u"40k"_s);
+        const QString t = apply(s.text, QJsonObject{{u"type"_s, u"suggest"_s}, {u"from"_s, from}, {u"to"_s, from + 3}, {u"insert"_s, u"45k"_s}, {u"id"_s, u"s1"_s}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"2026-11-30T12:00:00Z"_s}});
+        SyncResult r = syncNote(t, api, opts());
+        const QJsonArray g = Review::readData(r.text).data.value(u"suggestions"_s).toObject().value(u"s1"_s).toObject().value(u"google"_s).toArray();
+        QCOMPARE(g.size(), 2);
+        QVERIFY(api.text(s.docId).contains(u"40k45k"_s) || api.text(s.docId).contains(u"45k40k"_s));
+        QVERIFY(!api.committedText(s.docId).contains(u"45k"_s));
+        ApiError e;
+        for (const QJsonValue &id : g) {
+            api.batchUpdate(s.docId, QJsonArray{req(u"rejectSuggestion"_s, QJsonObject{{u"suggestionId"_s, id}})}, {}, &e);
+        }
+        r = syncNote(r.text, api, opts());
+        QVERIFY(bodyOf(r.text).contains(u"budget is 40k."_s));
+        QCOMPARE(overviewOf(r.text, u"suggestions"_s).size(), 0);
+        QVERIFY(!syncNote(r.text, api, opts()).docChanged);
+    }
+
+    void commentsBothWays()
+    {
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        int at = api.indexOf(s.docId, u"40k"_s);
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"insertComment"_s, QJsonObject{{u"content"_s, u"Is this confirmed?"_s}, {u"range"_s, rng(at, at + 3)}})});
+        SyncResult r = syncNote(s.text, api, opts());
+        QJsonArray cs = overviewOf(r.text, u"comments"_s);
+        QCOMPARE(cs.size(), 1);
+        const QJsonObject c = cs.at(0).toObject();
+        QCOMPARE(c.value(u"quote"_s).toString(), u"40k"_s);
+        QCOMPARE(c.value(u"posts"_s).toArray().at(0).toObject().value(u"author"_s).toString(), u"Ben"_s);
+        QVERIFY(bodyOf(r.text).contains(u"{==40k==}{#g"_s));
+        QString t = apply(r.text, QJsonObject{{u"type"_s, u"reply"_s}, {u"id"_s, c.value(u"id"_s)}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"2026-11-30T13:00:00Z"_s}, {u"text"_s, u"Yes."_s}});
+        const int from = bodyOf(t).indexOf(u"Book the room"_s);
+        t = apply(t, QJsonObject{{u"type"_s, u"comment"_s}, {u"from"_s, from}, {u"to"_s, from + 13}, {u"id"_s, u"c1"_s}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"2026-11-30T13:01:00Z"_s}, {u"text"_s, u"Which room?"_s}});
+        r = syncNote(t, api, opts());
+        QJsonObject j = json(api, s.docId);
+        QJsonArray jc = j.value(u"comments"_s).toArray();
+        QCOMPARE(jc.size(), 2);
+        QCOMPARE(jc.at(0).toObject().value(u"replies"_s).toArray().at(0).toObject().value(u"content"_s).toString(), u"Yes."_s);
+        QJsonObject mine;
+        for (const QJsonValue &v : jc) {
+            if (v.toObject().value(u"headPost"_s).toObject().value(u"content"_s).toString() == u"Which room?"_s) {
+                mine = v.toObject();
+            }
+        }
+        QVERIFY(!mine.isEmpty());
+        const QJsonObject range = j.value(u"tabs"_s).toArray().at(0).toObject().value(u"documentTab"_s).toObject().value(u"commentAnchors"_s).toObject()
+                                      .value(mine.value(u"anchorId"_s).toString()).toObject().value(u"ranges"_s).toArray().at(0).toObject();
+        const int rs = range.value(u"startIndex"_s).toInt();
+        QCOMPARE(api.text(s.docId).mid(rs - 1, range.value(u"endIndex"_s).toInt() - rs), u"Book the room"_s);
+        // Resolved in the Doc → resolved in the note.
+        api.batchUpdateAs(u"Ben"_s,
+                          s.docId,
+                          QJsonArray{req(u"addCommentReply"_s,
+                                         QJsonObject{{u"commentId"_s, jc.at(0).toObject().value(u"commentId"_s)},
+                                                     {u"post"_s, QJsonObject{{u"content"_s, u"Thanks"_s}, {u"commentAction"_s, u"RESOLVE"_s}}}})});
+        r = syncNote(r.text, api, opts());
+        QJsonObject ben;
+        for (const QJsonValue &v : overviewOf(r.text, u"comments"_s)) {
+            if (v.toObject().value(u"posts"_s).toArray().at(0).toObject().value(u"author"_s).toString() == u"Ben"_s) {
+                ben = v.toObject();
+            }
+        }
+        QCOMPARE(ben.value(u"status"_s).toString(), u"resolved"_s);
+        QStringList texts;
+        for (const QJsonValue &pv : ben.value(u"posts"_s).toArray()) {
+            texts << pv.toObject().value(u"text"_s).toString();
+        }
+        QCOMPARE(texts, (QStringList{u"Is this confirmed?"_s, u"Yes."_s, u"Thanks"_s}));
+        // Resolved in the note → in the Doc; deleted in the note → in the Doc.
+        t = apply(r.text, QJsonObject{{u"type"_s, u"resolve"_s}, {u"id"_s, u"c1"_s}});
+        r = syncNote(t, api, opts());
+        for (const QJsonValue &v : json(api, s.docId).value(u"comments"_s).toArray()) {
+            if (v.toObject().value(u"headPost"_s).toObject().value(u"content"_s).toString() == u"Which room?"_s) {
+                QCOMPARE(v.toObject().value(u"status"_s).toString(), u"RESOLVED"_s);
+            }
+        }
+        t = apply(r.text, QJsonObject{{u"type"_s, u"deleteComment"_s}, {u"id"_s, u"c1"_s}});
+        r = syncNote(t, api, opts());
+        jc = json(api, s.docId).value(u"comments"_s).toArray();
+        QCOMPARE(jc.size(), 1);
+        // Deleted in the Doc (by Ben) → gone from the note.
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"deleteComment"_s, QJsonObject{{u"commentId"_s, jc.at(0).toObject().value(u"commentId"_s)}})});
+        r = syncNote(r.text, api, opts());
+        QCOMPARE(overviewOf(r.text, u"comments"_s).size(), 0);
+        QVERIFY(!bodyOf(r.text).contains(u"{=="_s));
+    }
+
+    void deletingOthersThreadResolves()
+    {
+        Setup s = setup(Note);
+        const int at = s.api->indexOf(s.docId, u"Launch"_s);
+        s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"insertComment"_s, QJsonObject{{u"content"_s, u"Title?"_s}, {u"range"_s, rng(at, at + 6)}})});
+        SyncResult r = syncNote(s.text, *s.api, opts());
+        const QString id = overviewOf(r.text, u"comments"_s).at(0).toObject().value(u"id"_s).toString();
+        r = syncNote(apply(r.text, QJsonObject{{u"type"_s, u"deleteComment"_s}, {u"id"_s, id}}), *s.api, opts());
+        QCOMPARE(json(*s.api, s.docId).value(u"comments"_s).toArray().at(0).toObject().value(u"status"_s).toString(), u"RESOLVED"_s);
+    }
+
+    void unlinkRemovesLink()
+    {
+        Setup s = setup(Note);
+        const QString u = unlink(s.text);
+        QVERIFY(linkOf(u).isEmpty());
+        QCOMPARE(u, Note);
+    }
+
+    void publishTakesReview()
+    {
+        QString note = Note;
+        const int from = note.indexOf(u"budget"_s);
+        note = apply(note, QJsonObject{{u"type"_s, u"comment"_s}, {u"from"_s, from}, {u"to"_s, from + 6}, {u"id"_s, u"c1"_s}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"t"_s}, {u"text"_s, u"Check"_s}});
+        const int f2 = bodyOf(note).indexOf(u"Book"_s);
+        note = apply(note, QJsonObject{{u"type"_s, u"suggest"_s}, {u"from"_s, f2}, {u"to"_s, f2 + 4}, {u"insert"_s, u"Reserve"_s}, {u"id"_s, u"s1"_s}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"t"_s}});
+        Setup s = setup(note);
+        const QJsonObject j = json(*s.api, s.docId);
+        QCOMPARE(j.value(u"comments"_s).toArray().size(), 1);
+        QCOMPARE(j.value(u"suggestions"_s).toArray().size(), 2);
+        QCOMPARE(s.api->committedText(s.docId), committedOf(s.text));
+        QVERIFY(!syncNote(s.text, *s.api, opts()).docChanged);
+    }
+
+    void unreachableLeavesNoteAlone()
+    {
+        Setup s = setup(Note);
+        s.api->failNext(ApiError{u"Could not reach Google Docs"_s, 0, true, false});
+        const SyncResult r = syncNote(s.text, *s.api, opts());
+        QVERIFY(!r.ok);
+        QVERIFY(r.error.network);
+        QCOMPARE(r.text, s.text);
+    }
+
+    void randomEditsConverge()
+    {
+        quint32 seed = 11;
+        const auto rnd = [&](int n) {
+            seed = (seed * 1103515245u + 12345u) % 2147483648u;
+            return int(seed % quint32(n));
+        };
+        const QStringList words{u"alpha"_s, u"beta"_s, u"gamma"_s, u"delta"_s, u"**bold**"_s, u"*it*"_s, u"x"_s, u"yes"_s, u"no"_s};
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        QString t = s.text;
+        static const QRegularExpression textLine(u"^(The |- |See )"_s);
+        for (int round = 0; round < 60; ++round) {
+            if (rnd(2)) {
+                const Review::Split sp = Review::split(t);
+                QStringList lines = sp.body.split(u'\n');
+                QList<int> candidates;
+                for (int i = 0; i < lines.size(); ++i) {
+                    if (textLine.match(lines.at(i)).hasMatch()) {
+                        candidates << i;
+                    }
+                }
+                const int li = candidates.at(rnd(candidates.size()));
+                QStringList parts = lines.at(li).split(u' ');
+                const int k = 1 + rnd(std::max(1, int(parts.size()) - 1));
+                if (rnd(3) == 0 && parts.size() > 3) {
+                    parts.removeAt(k);
+                } else {
+                    parts.insert(k, words.at(rnd(words.size())));
+                }
+                lines[li] = parts.join(u' ');
+                t = Review::join(lines.join(u'\n'), sp.data);
+            }
+            if (rnd(2)) {
+                const QString doc = api.text(s.docId);
+                QList<int> spaces;
+                for (int i = 0; i < doc.size(); ++i) {
+                    if (doc.at(i) == u' ') {
+                        spaces << i;
+                    }
+                }
+                if (!spaces.isEmpty()) {
+                    const int at = spaces.at(rnd(spaces.size()));
+                    if (rnd(3) == 0) {
+                        const int end = doc.indexOf(u' ', at + 1);
+                        if (end > at && !doc.mid(at, end - at).contains(u'\n')) {
+                            api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{del(at + 1, end + 1)});
+                        }
+                    } else {
+                        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(at + 1, u" "_s + QStringList{u"red"_s, u"green"_s, u"blue"_s}.at(rnd(3)))});
+                    }
+                }
+            }
+            const SyncResult r = syncNote(t, api, opts());
+            QVERIFY2(r.ok, qPrintable(r.error.message));
+            QCOMPARE(r.status, u"synced"_s);
+            t = r.text;
+            QCOMPARE(api.committedText(s.docId), committedOf(t));
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(GDocsTest)
+#include "gdocstest.moc"

@@ -1,0 +1,318 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gdocslink.h"
+#include "commandmanager.h"
+#include "gdocsfake.h"
+#include "mdtreemodel.h"
+#include "sync/googleauth.h"
+#include "sync/syncmanager.h"
+#include "vaults.h"
+
+#include <KLocalizedString>
+#include <QtConcurrent/QtConcurrentRun>
+
+using namespace Qt::Literals::StringLiterals;
+
+namespace
+{
+GDocs::Api *s_override = nullptr;
+
+GDocs::Api *fakeFromEnvironment()
+{
+    static std::unique_ptr<GDocs::FakeApi> fake;
+    if (!fake && qEnvironmentVariableIsSet("MARKNOTE_FAKE_GDOCS")) {
+        fake = std::make_unique<GDocs::FakeApi>();
+    }
+    return fake.get();
+}
+}
+
+GoogleDocLink::GoogleDocLink(QObject *parent)
+    : QObject(parent)
+{
+    m_poll.setInterval(10000);
+    connect(&m_poll, &QTimer::timeout, this, &GoogleDocLink::syncNow);
+    m_soon.setSingleShot(true);
+    m_soon.setInterval(2500);
+    connect(&m_soon, &QTimer::timeout, this, &GoogleDocLink::syncNow);
+    connect(&m_watcher, &QFutureWatcher<GDocs::SyncResult>::finished, this, &GoogleDocLink::finished);
+}
+
+GoogleDocLink::~GoogleDocLink()
+{
+    m_watcher.waitForFinished();
+}
+
+void GoogleDocLink::setApiOverride(GDocs::Api *api)
+{
+    s_override = api;
+}
+
+MDTreeModel *GoogleDocLink::model() const
+{
+    return m_model;
+}
+
+void GoogleDocLink::setModel(MDTreeModel *model)
+{
+    if (m_model == model) {
+        return;
+    }
+    if (m_model) {
+        disconnect(m_model, nullptr, this, nullptr);
+    }
+    m_model = model;
+    if (m_model) {
+        connect(m_model, &MDTreeModel::reviewChanged, this, &GoogleDocLink::refresh);
+    }
+    Q_EMIT modelChanged();
+    refresh();
+}
+
+CommandManager *GoogleDocLink::commandManager() const
+{
+    return m_commands;
+}
+
+void GoogleDocLink::setCommandManager(CommandManager *manager)
+{
+    if (m_commands == manager) {
+        return;
+    }
+    if (m_commands) {
+        disconnect(m_commands, nullptr, this, nullptr);
+    }
+    m_commands = manager;
+    if (m_commands) {
+        connect(m_commands, &CommandManager::contentChanged, this, &GoogleDocLink::noteEdited);
+    }
+    Q_EMIT modelChanged();
+}
+
+QString GoogleDocLink::notePath() const
+{
+    return m_notePath;
+}
+
+void GoogleDocLink::setNotePath(const QString &path)
+{
+    if (m_notePath == path) {
+        return;
+    }
+    m_notePath = path;
+    m_status = u"idle"_s;
+    m_error.clear();
+    m_syncedAt = {};
+    Q_EMIT notePathChanged();
+    refresh();
+}
+
+QString GoogleDocLink::title() const
+{
+    return m_title;
+}
+
+void GoogleDocLink::setTitle(const QString &title)
+{
+    if (m_title != title) {
+        m_title = title;
+        Q_EMIT notePathChanged();
+    }
+}
+
+bool GoogleDocLink::active() const
+{
+    return m_active;
+}
+
+void GoogleDocLink::setActive(bool active)
+{
+    if (m_active == active) {
+        return;
+    }
+    m_active = active;
+    Q_EMIT activeChanged();
+    refresh();
+}
+
+bool GoogleDocLink::linked() const
+{
+    return m_linked;
+}
+
+QString GoogleDocLink::url() const
+{
+    return m_docId.isEmpty() ? QString() : GDocs::docUrl(m_docId);
+}
+
+QString GoogleDocLink::status() const
+{
+    return m_status;
+}
+
+QString GoogleDocLink::error() const
+{
+    return m_error;
+}
+
+QDateTime GoogleDocLink::syncedAt() const
+{
+    return m_syncedAt;
+}
+
+bool GoogleDocLink::busy() const
+{
+    return m_busy;
+}
+
+QString GoogleDocLink::publishBlocked() const
+{
+    if (!m_notePath.isEmpty() && Vaults::instance()->isEncrypted(m_notePath)) {
+        return i18nc("@info", "Notes in encrypted notebooks cannot be published: the Doc would hold their text unencrypted.");
+    }
+    if (s_override || fakeFromEnvironment()) {
+        return {};
+    }
+    const Sync::GoogleAuth *google = Sync::SyncManager::instance()->google();
+    if (!google->configured() || !google->signedIn()) {
+        return i18nc("@info", "Sign in to Google first: Settings › Sync, or a notebook's sync settings (Google Drive).");
+    }
+    return {};
+}
+
+QString GoogleDocLink::noteText() const
+{
+    return m_model ? m_model->toMarkdown() : QString();
+}
+
+void GoogleDocLink::refresh()
+{
+    const QJsonObject link = m_model ? GDocs::linkOf(noteText()) : QJsonObject();
+    const QString docId = link.value(u"docId"_s).toString();
+    const bool wasLinked = m_linked;
+    m_linked = !docId.isEmpty();
+    const bool changedDoc = docId != m_docId;
+    m_docId = docId;
+    if (m_linked && m_active && publishBlocked().isEmpty()) {
+        if (!m_poll.isActive()) {
+            m_poll.start();
+        }
+        if (!wasLinked || changedDoc) {
+            m_soon.start(0);
+        }
+    } else {
+        m_poll.stop();
+        m_soon.stop();
+    }
+    if (wasLinked != m_linked || changedDoc) {
+        Q_EMIT stateChanged();
+    }
+}
+
+void GoogleDocLink::noteEdited()
+{
+    if (m_linked && m_active) {
+        m_soon.start(2500);
+    }
+}
+
+void GoogleDocLink::publish()
+{
+    if (m_linked || m_busy || !publishBlocked().isEmpty()) {
+        return;
+    }
+    start(true);
+}
+
+void GoogleDocLink::syncNow()
+{
+    if (!m_linked || !publishBlocked().isEmpty()) {
+        return;
+    }
+    if (m_busy) {
+        m_soon.start(2500);
+        return;
+    }
+    start(false);
+}
+
+void GoogleDocLink::unlink()
+{
+    if (!m_linked || !m_commands) {
+        return;
+    }
+    const QString text = noteText();
+    if (m_commands->replaceNote(text, GDocs::unlink(text), i18nc("@action undo", "Stop syncing with Google Docs")) == CommandManager::ReplaceResult::Applied) {
+        m_status = u"idle"_s;
+        m_error.clear();
+        m_syncedAt = {};
+        refresh();
+        Q_EMIT stateChanged();
+    }
+}
+
+void GoogleDocLink::setState(const QString &status, const QString &error)
+{
+    m_status = status;
+    m_error = error;
+    Q_EMIT stateChanged();
+}
+
+void GoogleDocLink::start(bool publishing)
+{
+    if (!m_model) {
+        return;
+    }
+    m_busy = true;
+    m_publishing = publishing;
+    m_input = noteText();
+    setState(u"syncing"_s, {});
+    GDocs::Api *shared = s_override ? s_override : fakeFromEnvironment();
+    GDocs::NetworkApi::TokenProvider tokens;
+    if (!shared) {
+        tokens = Sync::SyncManager::instance()->google()->tokenProvider();
+    }
+    const QString input = m_input;
+    const QString title = m_title;
+    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing]() {
+        // A network client lives on the thread that uses it.
+        std::unique_ptr<GDocs::NetworkApi> network;
+        GDocs::Api *api = shared;
+        if (!api) {
+            network = std::make_unique<GDocs::NetworkApi>(tokens);
+            api = network.get();
+        }
+        return publishing ? GDocs::publish(input, title, *api) : GDocs::syncNote(input, *api);
+    }));
+}
+
+void GoogleDocLink::finished()
+{
+    m_busy = false;
+    const GDocs::SyncResult r = m_watcher.result();
+    if (!r.ok) {
+        setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
+        return;
+    }
+    QString status = r.status;
+    if (r.noteChanged && m_commands) {
+        const QString label = m_publishing ? i18nc("@action undo", "Share as Google Doc") : i18nc("@action undo", "Sync with Google Docs");
+        switch (m_commands->replaceNote(m_input, r.text, label)) {
+        case CommandManager::ReplaceResult::Applied:
+            break;
+        case CommandManager::ReplaceResult::Stale:
+        case CommandManager::ReplaceResult::Busy:
+            // Typed meanwhile, or the block being edited changed: the next sync merges it.
+            status = u"pending"_s;
+            m_soon.start(2500);
+            break;
+        }
+    }
+    if (r.status == u"pending"_s) {
+        m_soon.start(1500);
+    }
+    m_syncedAt = QDateTime::currentDateTimeUtc();
+    refresh();
+    setState(status, {});
+}

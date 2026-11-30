@@ -3,6 +3,8 @@
 
 #include "replaceblocks.h"
 
+#include <algorithm>
+
 #include <QTextStream>
 
 namespace
@@ -67,6 +69,13 @@ ReplaceBlocksCommand::ReplaceBlocksCommand(MDTreeModel *model, const QString &ma
 bool ReplaceBlocksCommand::isNoOp() const
 {
     return m_oldBlocks.isEmpty() && m_newBlocks.isEmpty();
+}
+
+bool ReplaceBlocksCommand::replaces(const TreeItem *block) const
+{
+    return std::any_of(m_oldBlocks.cbegin(), m_oldBlocks.cend(), [block](const TreeItem *b) {
+        return b == block;
+    });
 }
 
 void ReplaceBlocksCommand::redo()

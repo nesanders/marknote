@@ -67,6 +67,17 @@ QString join(const QString &body, const QJsonObject &data, bool prune = true);
 /// Applies one operation ({type, ...}, docs/review.md) to a whole note.
 std::optional<QString> apply(const QString &text, const QJsonObject &op);
 
+struct Wrap {
+    QString body;
+    QString inner; ///< the anchored text
+};
+/// Wraps a range in a comment anchor with this id (which may have other
+/// anchors already); the comment operation's range rules apply.
+std::optional<Wrap> wrapAnchor(const QString &body, int from, int to, const QString &id);
+/// Marks [from, to) as a suggested deletion and/or @p insert as a suggested
+/// insertion there, with this id; the suggest operation's range rules apply.
+std::optional<QString> wrapSuggestion(const QString &body, int from, int to, const QString &insert, const QString &id);
+
 /// {comments: [{ref, id, status, posts, quote, anchored, start}],
 ///  suggestions: [{ref, id, author, time, deleted, inserted, start, parent}]}
 QJsonObject overview(const QString &text);
