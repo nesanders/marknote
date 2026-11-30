@@ -1,0 +1,331 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+//
+// An in-memory Google Docs API (documents.create/get/batchUpdate with the
+// comment and suggestion requests), for tests and the demo. It follows the
+// API's documented behaviour; real Docs may differ in details (styles of
+// merged paragraphs, how suggestions are grouped).
+
+let uid = 0;
+
+class FakeDocument {
+    constructor(id, title) {
+        this.id = id;
+        this.title = title;
+        this.chars = [this.char('\n', {})];
+        this.chars[0].para = { named: 'NORMAL_TEXT', bullet: null, indentStart: null };
+        this.revision = 1;
+        this.comments = []; // {commentId, anchor: [char uids], status, quote, posts}
+        this.suggestions = new Map(); // id → {status, author, time}
+        this.lists = {};
+    }
+
+    char(ch, style, ins = null) {
+        return { ch, uid: ++uid, style: { ...style }, ins, del: null };
+    }
+
+    paraOf(i) {
+        let k = i;
+        while (this.chars[k].ch !== '\n') ++k;
+        return this.chars[k];
+    }
+}
+
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
+export class FakeDocs {
+    constructor() {
+        this.docs = new Map();
+        this.user = 'Me'; // whose requests these are
+        this.me = 'Me'; // the signed-in user (posts by them have author.me)
+        this.calls = [];
+        this.clock = Date.UTC(2026, 10, 30, 12, 0, 0);
+        this.failNext = null; // an Error to throw on the next call
+    }
+
+    now() {
+        this.clock += 1000;
+        return new Date(this.clock).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+
+    take(doc) {
+        if (this.failNext) {
+            const e = this.failNext;
+            this.failNext = null;
+            throw e;
+        }
+        const d = this.docs.get(doc);
+        if (!d) throw Object.assign(new Error('Google Docs: Requested entity was not found.'), { status: 404 });
+        return d;
+    }
+
+    async create(title) {
+        const id = 'doc' + (this.docs.size + 1) + 'x' + (++uid);
+        this.docs.set(id, new FakeDocument(id, title));
+        this.calls.push({ create: title });
+        return { documentId: id, title };
+    }
+
+    async get(docId) {
+        const d = this.take(docId);
+        this.calls.push({ get: docId });
+        return this.toJson(d);
+    }
+
+    toJson(d) {
+        const content = [{ startIndex: 0, endIndex: 1, sectionBreak: {} }];
+        let start = 0;
+        for (let i = 0; i < d.chars.length; ++i) {
+            if (d.chars[i].ch !== '\n') continue;
+            const elements = [];
+            let run = null;
+            for (let k = start; k <= i; ++k) {
+                const c = d.chars[k];
+                const key = JSON.stringify([c.style, c.ins, c.del]);
+                if (run && run.key === key) {
+                    run.el.textRun.content += c.ch;
+                    run.el.endIndex = k + 2;
+                } else {
+                    const textRun = { content: c.ch, textStyle: clone(c.style) };
+                    if (c.ins) textRun.suggestedInsertionIds = [...c.ins];
+                    if (c.del) textRun.suggestedDeletionIds = [...c.del];
+                    run = { key, el: { startIndex: k + 1, endIndex: k + 2, textRun } };
+                    elements.push(run.el);
+                }
+            }
+            const p = d.chars[i].para;
+            const paragraph = { elements, paragraphStyle: { namedStyleType: p.named, ...(p.indentStart ? { indentStart: p.indentStart } : {}) } };
+            if (p.bullet) paragraph.bullet = clone(p.bullet);
+            content.push({ startIndex: start + 1, endIndex: i + 2, paragraph });
+            start = i + 1;
+        }
+        const pos = new Map(d.chars.map((c, i) => [c.uid, i]));
+        const commentAnchors = {};
+        const comments = d.comments.map((t) => {
+            const at = t.anchor.map((u) => pos.get(u)).filter((x) => x !== undefined).sort((a, b) => a - b);
+            const ranges = [];
+            for (const i of at) {
+                const last = ranges[ranges.length - 1];
+                if (last && last.endIndex === i + 1) last.endIndex = i + 2;
+                else ranges.push({ startIndex: i + 1, endIndex: i + 2 });
+            }
+            commentAnchors['a' + t.commentId] = { anchorId: 'a' + t.commentId, ranges };
+            const post = (p) => ({ postId: p.postId, content: p.content, createTime: p.createTime, author: { displayName: p.author, me: p.author === this.me }, ...(p.commentAction ? { commentAction: p.commentAction } : {}) });
+            return { commentId: t.commentId, anchorId: 'a' + t.commentId, status: t.status, plainTextQuote: t.quote, headPost: post(t.posts[0]), replies: t.posts.slice(1).map(post) };
+        });
+        const suggestions = [...d.suggestions].map(([id, s]) => ({ suggestionId: id, status: s.status, headPost: { postId: 'p' + id, createTime: s.time, author: { displayName: s.author, me: s.author === this.me } }, replies: [] }));
+        return {
+            documentId: d.id,
+            title: d.title,
+            revisionId: 'r' + d.revision,
+            tabs: [{ tabProperties: { tabId: 't.0' }, documentTab: { body: { content }, commentAnchors, lists: clone(d.lists) } }],
+            comments,
+            suggestions,
+        };
+    }
+
+    async batchUpdate(docId, requests, writeControl = {}) {
+        const d = this.take(docId);
+        this.calls.push({ batchUpdate: docId, requests: clone(requests), writeControl: clone(writeControl) });
+        const suggest = writeControl.writeMode === 'SUGGEST';
+        // Validate everything first: a failing request leaves the document as it was.
+        const snapshot = { chars: d.chars.map((c) => ({ ...c, style: { ...c.style }, ins: c.ins && [...c.ins], del: c.del && [...c.del], para: c.para && clone(c.para) })), comments: clone(d.comments), suggestions: new Map(d.suggestions), lists: clone(d.lists) };
+        const replies = [];
+        const suggestionResponses = [];
+        try {
+            for (const r of requests) {
+                const created = [];
+                replies.push(this.apply(d, r, suggest, created));
+                suggestionResponses.push({ createdSuggestionIds: created });
+            }
+        } catch (e) {
+            Object.assign(d, snapshot);
+            throw e;
+        }
+        d.revision += 1;
+        return { documentId: d.id, replies, suggestionResponses, writeControl: { requiredRevisionId: 'r' + d.revision } };
+    }
+
+    apply(d, r, suggest, created) {
+        const bad = (m) => Object.assign(new Error('Google Docs: Invalid requests: ' + m), { status: 400 });
+        const at = (index) => index - 1;
+        const range = (rg) => {
+            const a = at(rg.startIndex);
+            const b = at(rg.endIndex);
+            if (!(a >= 0 && b > a && b <= d.chars.length)) throw bad(`bad range ${rg.startIndex}-${rg.endIndex}`);
+            return [a, b];
+        };
+        const newSuggestion = () => {
+            const id = 'suggest.' + (++uid);
+            d.suggestions.set(id, { status: 'OPEN', author: this.user, time: this.now() });
+            created.push(id);
+            return id;
+        };
+        if (r.insertText) {
+            const i = at(r.insertText.location?.index ?? 0);
+            if (!(i >= 0 && i < d.chars.length)) throw bad(`insert index ${r.insertText.location?.index} out of bounds`);
+            const prev = d.chars[i - 1]?.ch !== '\n' ? d.chars[i - 1] : d.chars[i];
+            const style = prev && prev.ch !== '\n' ? prev.style : {};
+            const sid = suggest ? newSuggestion() : null;
+            const para = d.paraOf(i).para;
+            const add = [...r.insertText.text].map((ch) => {
+                const c = d.char(ch, style, sid ? [sid] : null);
+                if (ch === '\n') c.para = clone(para);
+                return c;
+            });
+            d.chars.splice(i, 0, ...add);
+            return {};
+        }
+        if (r.deleteContentRange) {
+            const [a, b] = range(r.deleteContentRange.range);
+            if (b >= d.chars.length) throw bad('cannot delete the last newline');
+            if (suggest) {
+                const sid = newSuggestion();
+                for (let k = a; k < b; ++k) d.chars[k].del = [...(d.chars[k].del ?? []), sid];
+                return {};
+            }
+            d.chars.splice(a, b - a);
+            return {};
+        }
+        if (r.updateTextStyle) {
+            const [a, b] = range(r.updateTextStyle.range);
+            const fields = (r.updateTextStyle.fields ?? '').split(',').map((f) => f.trim()).filter(Boolean);
+            for (let k = a; k < b; ++k) {
+                for (const f of fields) {
+                    const v = r.updateTextStyle.textStyle?.[f];
+                    if (v === undefined || v === null || v === false) delete d.chars[k].style[f];
+                    else d.chars[k].style[f] = clone(v);
+                }
+            }
+            return {};
+        }
+        if (r.updateParagraphStyle) {
+            const [a, b] = range(r.updateParagraphStyle.range);
+            const fields = (r.updateParagraphStyle.fields ?? '').split(',').map((f) => f.trim());
+            const st = r.updateParagraphStyle.paragraphStyle ?? {};
+            for (const p of this.parasIn(d, a, b)) {
+                if (fields.includes('namedStyleType')) p.named = st.namedStyleType ?? 'NORMAL_TEXT';
+                if (fields.includes('indentStart')) p.indentStart = st.indentStart ?? null;
+            }
+            return {};
+        }
+        if (r.createParagraphBullets) {
+            const [a, b] = range(r.createParagraphBullets.range);
+            const listId = 'kix.list' + (++uid);
+            d.lists[listId] = { listProperties: { preset: r.createParagraphBullets.bulletPreset } };
+            // Leading tabs set the nesting level and are removed.
+            let k = a;
+            let end = b;
+            while (k < end && k < d.chars.length) {
+                const ps = k;
+                let tabs = 0;
+                while (d.chars[ps + tabs]?.ch === '\t') ++tabs;
+                if (tabs) {
+                    d.chars.splice(ps, tabs);
+                    end -= tabs;
+                }
+                let e = ps;
+                while (d.chars[e].ch !== '\n') ++e;
+                d.chars[e].para.bullet = { listId, nestingLevel: tabs };
+                k = e + 1;
+            }
+            return {};
+        }
+        if (r.deleteParagraphBullets) {
+            const [a, b] = range(r.deleteParagraphBullets.range);
+            for (const p of this.parasIn(d, a, b)) p.bullet = null;
+            return {};
+        }
+        if (r.insertComment) {
+            const [a, b] = range(r.insertComment.range);
+            const t = { commentId: 'AAAB' + (++uid), anchor: d.chars.slice(a, b).map((c) => c.uid), status: 'OPEN', quote: d.chars.slice(a, b).map((c) => c.ch).join(''), posts: [{ postId: 'kix.p' + (++uid), content: r.insertComment.content, createTime: this.now(), author: this.user }] };
+            if (!t.posts[0].content) throw bad('empty comment');
+            d.comments.push(t);
+            return { insertComment: { commentThread: { commentId: t.commentId, headPost: { postId: t.posts[0].postId } } } };
+        }
+        if (r.addCommentReply) {
+            const t = d.comments.find((c) => c.commentId === r.addCommentReply.commentId);
+            if (!t) throw bad('no such comment');
+            const p = r.addCommentReply.post ?? {};
+            const post = { postId: 'kix.p' + (++uid), content: p.content ?? '', createTime: this.now(), author: this.user, commentAction: p.commentAction };
+            if (p.commentAction === 'RESOLVE') t.status = 'RESOLVED';
+            if (p.commentAction === 'REOPEN') t.status = 'OPEN';
+            t.posts.push(post);
+            return { addCommentReply: { post: { postId: post.postId } } };
+        }
+        if (r.deleteComment) {
+            const i = d.comments.findIndex((c) => c.commentId === r.deleteComment.commentId);
+            if (i < 0) throw bad('no such comment');
+            if (d.comments[i].posts[0].author !== this.user) throw Object.assign(new Error('Google Docs: The caller is not the author of the comment.'), { status: 400 });
+            d.comments.splice(i, 1);
+            return {};
+        }
+        if (r.acceptSuggestion || r.rejectSuggestion) {
+            const accept = Boolean(r.acceptSuggestion);
+            const id = (r.acceptSuggestion ?? r.rejectSuggestion).suggestionId;
+            const s = d.suggestions.get(id);
+            if (!s || s.status !== 'OPEN') throw bad('no open suggestion ' + id);
+            d.chars = d.chars.filter((c) => {
+                if (c.ins?.includes(id)) {
+                    c.ins = c.ins.filter((x) => x !== id);
+                    if (!c.ins.length) c.ins = null;
+                    return accept;
+                }
+                if (c.del?.includes(id)) {
+                    c.del = c.del.filter((x) => x !== id);
+                    if (!c.del.length) c.del = null;
+                    return !accept;
+                }
+                return true;
+            });
+            s.status = accept ? 'ACCEPTED' : 'REJECTED';
+            return {};
+        }
+        throw bad('unsupported request ' + Object.keys(r)[0]);
+    }
+
+    parasIn(d, a, b) {
+        const out = [];
+        for (let k = a; k < d.chars.length; ++k) {
+            if (d.chars[k].ch === '\n') {
+                out.push(d.chars[k].para);
+                if (k >= b - 1) break;
+            }
+        }
+        return out;
+    }
+
+    // ---- For tests and the demo: someone working in Google Docs ----
+
+    /** Runs fn as another user (their suggestions and posts carry the name). */
+    async as(name, fn) {
+        const was = this.user;
+        this.user = name;
+        try {
+            return await fn();
+        } finally {
+            this.user = was;
+        }
+    }
+
+    /** Body text (suggested insertions included) and the index of `find` in it (+1: a document index). */
+    indexOf(docId, find, nth = 0) {
+        const d = this.docs.get(docId);
+        const text = d.chars.map((c) => c.ch).join('');
+        let i = -1;
+        for (let k = 0; k <= nth; ++k) {
+            i = text.indexOf(find, i + 1);
+            if (i < 0) throw new Error(`"${find}" not in the document`);
+        }
+        return i + 1;
+    }
+
+    text(docId) {
+        return this.docs.get(docId).chars.map((c) => c.ch).join('');
+    }
+
+    /** The text with every open suggestion rejected. */
+    committedText(docId) {
+        return this.docs.get(docId).chars.filter((c) => !c.ins).map((c) => c.ch).join('');
+    }
+}

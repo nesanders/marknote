@@ -257,12 +257,15 @@ function rangeLine(body, from, to) {
     return l;
 }
 
-function comment(body, data, op) {
-    let { from, to } = op;
-    if (!(to > from) || !VALID_ID.test(op.id ?? '') || !op.text) return null;
+/**
+ * Wraps a range in a comment anchor with this id (which may already have
+ * other anchors: a thread over several lines). The comment operation's range
+ * rules apply. Returns {body, inner} (the anchored text), or null.
+ */
+export function wrapAnchor(body, from, to, id) {
+    if (!(to > from) || !VALID_ID.test(id ?? '')) return null;
     if (!rangeLine(body, from, to)) return null;
     const marks = parseMarks(body);
-    if (idTaken(op.id, marks, data)) return null;
     for (let changed = true; changed;) {
         changed = false;
         for (const m of marks) {
@@ -276,10 +279,17 @@ function comment(body, data, op) {
         }
     }
     const inner = body.slice(from, to);
-    const out = body.slice(0, from) + '{==' + inner + '==}{#' + op.id + '}' + body.slice(to);
+    return { body: body.slice(0, from) + '{==' + inner + '==}{#' + id + '}' + body.slice(to), inner };
+}
+
+function comment(body, data, op) {
+    if (!op.text || !VALID_ID.test(op.id ?? '')) return null;
+    if (idTaken(op.id, parseMarks(body), data)) return null;
+    const w = wrapAnchor(body, op.from, op.to, op.id);
+    if (!w) return null;
     const comments = { ...data.comments };
-    comments[op.id] = { posts: [post(op)], quote: plain(inner), status: 'open' };
-    return { body: out, data: { ...data, comments } };
+    comments[op.id] = { posts: [post(op)], quote: plain(w.inner), status: 'open' };
+    return { body: w.body, data: { ...data, comments } };
 }
 
 function post(op) {
@@ -293,41 +303,57 @@ function thread(data, id, fn) {
     return next ? { ...data, comments: { ...data.comments, [id]: next } } : null;
 }
 
-function deleteComment(body, data, ref) {
+/** Appends to a linked note's outbox (docs/gdocs.md); other notes are left alone. */
+function queue(data, entry, quiet) {
+    if (quiet || !data.google || typeof data.google !== 'object') return data;
+    return { ...data, google: { ...data.google, outbox: [...(data.google.outbox ?? []), entry] } };
+}
+
+function deleteComment(body, data, ref, quiet) {
     const marks = parseMarks(body).filter((m) => m.type === 'comment' && m.ref === ref);
     if (!marks.length && !data.comments?.[ref]) return null;
     let out = body;
     for (const m of [...marks].reverse()) out = out.slice(0, m.start) + m.text + out.slice(m.end);
     const comments = { ...data.comments };
+    const linked = comments[ref]?.google;
     delete comments[ref];
-    return { body: out, data: { ...data, comments } };
+    const d = { ...data, comments };
+    return { body: out, data: linked ? queue(d, { google: linked, type: 'deleteComment' }, quiet) : d };
 }
 
-function suggest(body, data, op) {
-    const { from, to } = op;
-    const insert = op.insert ?? '';
-    if (!VALID_ID.test(op.id ?? '')) return null;
+/**
+ * Marks a range as a suggested deletion and/or `insert` as a suggested
+ * insertion there, with this id (which may already have other markers). The
+ * suggest operation's range rules apply. Returns the new body, or null.
+ */
+export function wrapSuggestion(body, from, to, insert, id) {
+    insert = insert ?? '';
+    if (!VALID_ID.test(id ?? '')) return null;
     if (from === to && !insert) return null;
     if (/[\r\n]/.test(insert) || insert.includes('++}')) return null;
     if (!rangeLine(body, from, to)) return null;
     const old = body.slice(from, to);
     if (old.includes('--}')) return null;
-    const marks = parseMarks(body);
-    if (idTaken(op.id, marks, data)) return null;
-    for (const m of marks) {
+    for (const m of parseMarks(body)) {
         const hits = from === to ? m.start < from && from < m.end : overlaps(from, to, m.start, m.end);
         if (!hits) continue;
         if (m.type === 'comment' && from >= m.from && to <= m.to) continue; // inside the anchor's text (children are checked on their own)
         return null;
     }
-    const tag = `{#${op.id}}`;
-    const out = body.slice(0, from) + (old ? `{--${old}--}${tag}` : '') + (insert ? `{++${insert}++}${tag}` : '') + body.slice(to);
+    const tag = `{#${id}}`;
+    return body.slice(0, from) + (old ? `{--${old}--}${tag}` : '') + (insert ? `{++${insert}++}${tag}` : '') + body.slice(to);
+}
+
+function suggest(body, data, op) {
+    if (!VALID_ID.test(op.id ?? '') || idTaken(op.id, parseMarks(body), data)) return null;
+    const out = wrapSuggestion(body, op.from, op.to, op.insert, op.id);
+    if (out === null) return null;
     const suggestions = { ...data.suggestions, [op.id]: { author: op.author ?? '', time: op.time ?? '' } };
     return { body: out, data: { ...data, suggestions } };
 }
 
 /** Accepts or rejects suggestion markers (all of them, or those with one ref). */
-function resolve(body, data, accept, ref = null) {
+function resolve(body, data, accept, ref = null, quiet = false) {
     const marks = parseMarks(body);
     const targets = marks.filter((m) => m.type !== 'comment' && (ref === null || m.ref === ref));
     if (!targets.length) return ref === null ? { body, data } : null;
@@ -351,8 +377,17 @@ function resolve(body, data, accept, ref = null) {
     let out = body;
     for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
     const suggestions = { ...data.suggestions };
-    for (const m of targets) if (m.id) delete suggestions[m.id];
-    return { body: out, data: { ...data, suggestions } };
+    let d = data;
+    const sent = new Set();
+    for (const m of targets) {
+        const g = m.id && suggestions[m.id]?.google;
+        if (g && !sent.has(m.id)) {
+            sent.add(m.id);
+            d = queue(d, { google: g, type: accept ? 'accept' : 'reject' }, quiet);
+        }
+        if (m.id) delete suggestions[m.id];
+    }
+    return { body: out, data: { ...d, suggestions } };
 }
 
 /**
@@ -375,12 +410,12 @@ export function apply(text, op) {
         r = d && { body, data: d };
         break;
     }
-    case 'deleteComment': r = deleteComment(body, data, op.id); break;
+    case 'deleteComment': r = deleteComment(body, data, op.id, op.quiet); break;
     case 'suggest': r = suggest(body, data, op); break;
-    case 'accept': r = resolve(body, data, true, op.id); break;
-    case 'reject': r = resolve(body, data, false, op.id); break;
-    case 'acceptAll': r = resolve(body, data, true); break;
-    case 'rejectAll': r = resolve(body, data, false); break;
+    case 'accept': r = resolve(body, data, true, op.id, op.quiet); break;
+    case 'reject': r = resolve(body, data, false, op.id, op.quiet); break;
+    case 'acceptAll': r = resolve(body, data, true, null, op.quiet); break;
+    case 'rejectAll': r = resolve(body, data, false, null, op.quiet); break;
     default: return null;
     }
     if (!r) return null;

@@ -503,6 +503,51 @@
         "type": "frobnicate"
       },
       "expected": null
+    },
+    {
+      "name": "linked: accepting queues the Google ids",
+      "input": "a {--b--}{#s1}{++c++}{#s1}\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\"},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"google\":[\"suggest.k1\",\"suggest.k2\"],\"time\":\"2026-11-30T17:00:00Z\"}}} -->\n",
+      "op": {
+        "type": "accept",
+        "id": "s1"
+      },
+      "expected": "a c\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\",\"outbox\":[{\"google\":[\"suggest.k1\",\"suggest.k2\"],\"type\":\"accept\"}]}} -->\n"
+    },
+    {
+      "name": "linked: rejecting all queues each linked one",
+      "input": "{++a++}{#s1} {--b--}{#s2} {++c++}{#s3}\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\"},\"suggestions\":{\"s1\":{\"google\":[\"g1\"]},\"s2\":{\"google\":[\"g2\"]},\"s3\":{}}} -->\n",
+      "op": {
+        "type": "rejectAll"
+      },
+      "expected": " b \n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\",\"outbox\":[{\"google\":[\"g1\"],\"type\":\"reject\"},{\"google\":[\"g2\"],\"type\":\"reject\"}]}} -->\n"
+    },
+    {
+      "name": "linked: deleting a thread queues it",
+      "input": "a {==b==}{#c1}\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\"},\"comments\":{\"c1\":{\"google\":\"AAA\",\"gstatus\":\"open\",\"posts\":[],\"quote\":\"b\",\"status\":\"open\"}}} -->\n",
+      "op": {
+        "type": "deleteComment",
+        "id": "c1"
+      },
+      "expected": "a b\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\",\"outbox\":[{\"google\":\"AAA\",\"type\":\"deleteComment\"}]}} -->\n"
+    },
+    {
+      "name": "linked: quiet (from the sync) queues nothing",
+      "input": "a {++b++}{#s1}\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\"},\"suggestions\":{\"s1\":{\"google\":[\"g1\"]}}} -->\n",
+      "op": {
+        "type": "accept",
+        "id": "s1",
+        "quiet": true
+      },
+      "expected": "a b\n\n<!-- marknote-review {\"google\":{\"base\":\"x\",\"docId\":\"d1\"}} -->\n"
+    },
+    {
+      "name": "unlinked notes have no outbox",
+      "input": "a {++b++}{#s1}\nc\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"google\":[\"g1\"]}}} -->\n",
+      "op": {
+        "type": "accept",
+        "id": "s1"
+      },
+      "expected": "a b\nc\n"
     }
   ],
   "marks": [

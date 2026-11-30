@@ -111,6 +111,10 @@ Offsets count UTF-16 code units in the whole note.
 
 An operation that does not fit (a bad range, an unknown id) changes nothing.
 
+In a note linked to a Google Doc (docs/gdocs.md), accepting or rejecting a
+linked suggestion and deleting a linked thread also add an entry to the link's
+`outbox`, unless the operation has `"quiet": true` (the sync itself).
+
 ## Display
 
 Open comment anchors are highlighted, and resolved ones are not. Insertions
