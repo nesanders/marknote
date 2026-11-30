@@ -67,6 +67,12 @@ Item {
         }
     }
 
+    // Inline code: the fixed-width font on a light tint (Qt's own <code> style
+    // asks for "Courier New", which often falls back to a proportional font).
+    readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; background-color:"
+        + Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)) + ";"
+    readonly property string styledHtml: (root.html ?? "").replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+
     function getFontWeight(arg): int {
         let level = headingLevel(arg);
         switch (level) {
@@ -87,7 +93,7 @@ Item {
         id: textView
 
         anchors.fill: parent
-        text: root.html
+        text: root.styledHtml
         textFormat: Text.RichText
         color: root.color
         wrapMode: root.wrapMode

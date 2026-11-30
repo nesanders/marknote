@@ -139,10 +139,9 @@ BlockTemplate {
         ColumnLayout {
             id: content
 
-            // Keep the checkboxes clear of the drag handle, like list items.
+            // Lined up with the note's text; the row grips sit where list bullets do.
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing
             spacing: 0
 
             // Header: what this is, and how the open items are ordered.

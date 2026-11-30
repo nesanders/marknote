@@ -705,7 +705,6 @@ BlockTemplate {
             id: content
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing
             spacing: Kirigami.Units.smallSpacing
 
             // Header: what this is, and the view's filter, sort and grouping.
@@ -767,7 +766,7 @@ BlockTemplate {
 
                 Column {
                     id: table
-                    readonly property real gutter: Kirigami.Units.gridUnit * 1.5
+                    readonly property real gutter: root.view.group.length > 0 ? Kirigami.Units.gridUnit * 1.5 : 0 // room for the group arrows
 
                     // Column headers.
                     Row {

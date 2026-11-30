@@ -28,6 +28,7 @@ Item {
     property string fontFamily: Config.editorFont.family
 
     property bool editing: false
+    property bool bold: false // the header row
     property int wrapMode: TextEdit.Wrap
 
     property string lastSavedText: ""
@@ -73,6 +74,7 @@ Item {
         padding: root.padding
         font.pointSize: root.fontSize
         font.family: root.fontFamily
+        font.bold: root.bold
     }
 
     MouseArea {

@@ -11,8 +11,8 @@ BlockTemplate {
 
     readonly property bool isDarkMode: Kirigami.Theme.textColor.hslLightness > Kirigami.Theme.backgroundColor.hslLightness
     readonly property var blockData: root.block.data
-    readonly property color borderColor: isDarkMode ? Qt.darker(Kirigami.Theme.textColor, 1.25) : Qt.lighter(Kirigami.Theme.textColor, 1.25)
-    readonly property color headerBgColor: isDarkMode ? Qt.darker(Kirigami.Theme.highlightColor, 1.5) : Qt.lighter(Kirigami.Theme.highlightColor, 1.5)
+    readonly property color borderColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
+    readonly property color headerBgColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.07)
     readonly property int borderWidth: 1 // px
     readonly property int selectionBorderWidth: 2 // px
     property int hoveredRow: -1
@@ -158,6 +158,7 @@ BlockTemplate {
                                 columnIndex: delegateItem.columnIndex
                                 padding: Kirigami.Units.largeSpacing
                                 color: Kirigami.Theme.textColor
+                                bold: delegateItem.rowIndex === 0
                             }
 
                             Rectangle {

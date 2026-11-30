@@ -1096,11 +1096,11 @@ QString DatabaseHelper::typeLabel(const QString &type) const
 
 QString DatabaseHelper::typeIcon(const QString &type) const
 {
-    if (type == u"number"_s) return u"format-number-percent"_s;
+    if (type == u"number"_s) return u"format-list-ordered"_s;
     if (type == u"select"_s) return u"view-list-details"_s;
     if (type == u"date"_s) return u"view-calendar"_s;
     if (type == u"checkbox"_s) return u"checkbox"_s;
-    return u"format-text-code"_s;
+    return u"draw-text"_s;
 }
 
 QVariantList DatabaseHelper::operators(const QString &type) const
