@@ -61,7 +61,8 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   filters, multi-level sorts and nested group-bys. Plain Markdown table plus one comment,
   the same on desktop and web: [docs/database.md](docs/database.md).
 - **Comments and suggested edits** (desktop: select text, then *Edit › Add Comment…*
-  (Ctrl+Alt+M) or *Suggest Edit…*): threads with replies, resolve/reopen, and suggestions to
+  (Ctrl+Alt+M) or *Suggest Edit…*; web: the Comment / Suggest bubble on a selection, or the
+  editor's format bar): threads with replies, resolve/reopen, and suggestions to
   accept or reject in a *Comments* panel (*View › Show Comments*). Stored in the note as
   CriticMarkup plus one hidden data line, ready for Google Docs: [docs/review.md](docs/review.md).
 - **To-do blocks** (`/` › *To-do list*, or *Make To-Do Block* on a checklist): ticked items
