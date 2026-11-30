@@ -4,9 +4,11 @@
 #include "mdtreemodel.h"
 #include "crypto/vaults.h"
 #include "notemetadata/frontmatter.h"
+#include "reviewblock.h"
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QStringConverter>
 #include <QTextStream>
 #include <QTimer>
@@ -143,6 +145,8 @@ void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
     setSearchMatchedBlock(nullptr);
 
     endResetModel();
+    clearReviewSelection();
+    refreshReview();
 }
 
 void MDTreeModel::markDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight)
@@ -674,7 +678,14 @@ bool MDTreeModel::saveToFile(const QString &filePath)
         return false;
     }
 
-    const QString markdown = toMarkdown();
+    QString markdown = toMarkdown();
+    // Blocks added after the (hidden) review data line: keep it the last line.
+    if (markdown.contains(u"marknote-review"_s)) {
+        const Review::Split parts = Review::split(markdown);
+        if (!parts.data.isEmpty()) {
+            markdown = Review::join(parts.body, parts.data, false);
+        }
+    }
 
     // The editor only holds the note body. Re-read the front matter from disk
     // right before writing, so metadata changed meanwhile (tags, icon set from
@@ -722,4 +733,120 @@ bool MDTreeModel::isEmpty() const
 
     const int childCount = m_rootItem->childCount();
     return childCount == 0 || (childCount == 1 && m_rootItem->child(0)->item()->type() == MD::ItemType::Anchor);
+}
+
+bool MDTreeModel::setReviewSelection(TreeItem *block, const QString &text, int start, int end)
+{
+    if (!block || !block->parent() || !m_rootItem || start < 0 || end < start || end > text.size()) {
+        clearReviewSelection();
+        return false;
+    }
+    // Put private-use characters around the selection, serialize the note,
+    // and find them: that is where the selection lands in the note's markdown.
+    const QChar open(0xE000);
+    const QChar close(0xE001);
+    const QString old = block->swapUnparsedMarkdown(text);
+    const QString snapshot = toMarkdown();
+    block->swapUnparsedMarkdown(text.left(start) + open + text.mid(start, end - start) + close + text.mid(end));
+    QString marked = toMarkdown();
+    block->swapUnparsedMarkdown(old);
+
+    const int from = marked.indexOf(open);
+    const int to = marked.indexOf(close);
+    if (from < 0 || to < from || marked.count(open) != 1 || marked.count(close) != 1) {
+        clearReviewSelection();
+        return false;
+    }
+    marked.remove(open);
+    marked.remove(close);
+    if (marked != snapshot) {
+        clearReviewSelection();
+        return false;
+    }
+    m_reviewSelection = {{u"valid"_s, true},
+                         {u"from"_s, from},
+                         {u"to"_s, to - 1},
+                         {u"quote"_s, Review::plain(snapshot.mid(from, to - 1 - from))},
+                         {u"snapshot"_s, snapshot}};
+    Q_EMIT reviewSelectionChanged();
+    return true;
+}
+
+void MDTreeModel::clearReviewSelection()
+{
+    if (m_reviewSelection.isEmpty()) {
+        return;
+    }
+    m_reviewSelection.clear();
+    Q_EMIT reviewSelectionChanged();
+}
+
+QVariantMap MDTreeModel::reviewSelection() const
+{
+    return m_reviewSelection;
+}
+
+void MDTreeModel::flushReviewSelection()
+{
+    Q_EMIT reviewSelectionFlushRequested();
+}
+
+QStringList MDTreeModel::resolvedComments() const
+{
+    return m_resolvedComments;
+}
+
+QString MDTreeModel::reviewData() const
+{
+    if (!m_rootItem) {
+        return QString();
+    }
+    for (TreeItem *child : m_rootItem->children()) {
+        const QString review = child ? child->reviewMarkdown() : QString();
+        if (!review.isNull()) {
+            return review;
+        }
+    }
+    return QString();
+}
+
+void MDTreeModel::refreshReview()
+{
+    QStringList resolved;
+    const QJsonObject comments = Review::readData(reviewData()).data.value(u"comments"_s).toObject();
+    for (auto it = comments.begin(); it != comments.end(); ++it) {
+        if (it.value().toObject().value(u"status"_s).toString() == u"resolved"_s) {
+            resolved << it.key();
+        }
+    }
+    if (resolved != m_resolvedComments) {
+        m_resolvedComments = resolved;
+    }
+    Q_EMIT reviewChanged();
+}
+
+int MDTreeModel::rowOfReviewId(const QString &id) const
+{
+    if (!m_rootItem || id.isEmpty()) {
+        return -1;
+    }
+    const QString tag = u"{#"_s + id + u'}';
+    for (int i = 0; i < m_rootItem->childCount(); ++i) {
+        TreeItem *child = m_rootItem->child(i);
+        if (!child || !child->item() || !child->reviewMarkdown().isNull()) {
+            continue;
+        }
+        auto doc = QSharedPointer<MD::Document>::create();
+        doc->appendItem(child->item());
+        QString markdown;
+        QTextStream stream(&markdown);
+        MD::SerialiseHelper helper;
+        child->withUnparsedApplied([&]() {
+            doc->write(stream, &helper);
+        });
+        if (markdown.contains(tag)) {
+            return i;
+        }
+    }
+    return -1;
 }

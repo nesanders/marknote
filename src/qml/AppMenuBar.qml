@@ -106,6 +106,9 @@ Controls.MenuBar {
             onTriggered: root.field.selectAll()
         }
         Controls.MenuSeparator {}
+        Controls.MenuItem { action: root.actions.addComment }
+        Controls.MenuItem { action: root.actions.suggestEdit }
+        Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.findInNote }
         Controls.MenuItem { action: root.actions.findNotes }
         Controls.MenuItem { action: root.actions.searchContents }
@@ -118,6 +121,7 @@ Controls.MenuBar {
         Controls.MenuItem { action: root.actions.showNoteList }
         Controls.MenuItem { action: root.actions.showSidebar }
         Controls.MenuItem { action: root.actions.showFilterBar }
+        Controls.MenuItem { action: root.actions.showReview }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.showTags }
         Controls.MenuItem { action: root.actions.showCreated }

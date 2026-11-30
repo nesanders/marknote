@@ -41,6 +41,7 @@ ecm_add_qml_module(marknote_static
         qml/AppActions.qml
         qml/AppActionItem.qml
         qml/AppMenuBar.qml
+        qml/ReviewPanel.qml
         qml/FilterState.qml
         qml/TagChip.qml
         qml/IconPickerDialog.qml
@@ -147,8 +148,10 @@ ecm_add_qml_module(marknote_static
         commands/mergewithpreviousblock.h commands/mergewithpreviousblock.cpp
         commands/edittext.h commands/edittext.cpp
         commands/edittodo.h commands/edittodo.cpp
+        commands/replaceblocks.h commands/replaceblocks.cpp
         todoblock.h todoblock.cpp
         databaseblock.h databaseblock.cpp
+        reviewblock.h reviewblock.cpp
         attachments.h attachments.cpp
         commands/editcelltext.h commands/editcelltext.cpp
         commands/editcode.h commands/editcode.cpp

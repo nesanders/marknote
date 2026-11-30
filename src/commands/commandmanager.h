@@ -83,6 +83,12 @@ public:
     Q_INVOKABLE void moveBlock(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
     Q_INVOKABLE bool isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
 
+    /// Applies a review operation (docs/review.md: comment, reply, resolve,
+    /// reopen, deleteComment, suggest, accept, reject, acceptAll, rejectAll) to
+    /// the note, as one undo step. comment and suggest take their range from
+    /// the model's reviewSelection. Returns false when it does not apply.
+    Q_INVOKABLE bool applyReview(const QVariantMap &op);
+
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.
     Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown);

@@ -170,6 +170,33 @@ QtObject {
         onTriggered: root.editorPage()?.openSearch()
     }
 
+    // Comments and suggested edits (docs/review.md)
+
+    property Kirigami.Action addComment: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Add Comment…")
+        icon.name: "edit-comment"
+        shortcut: "Ctrl+Alt+M"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.startReview("comment")
+    }
+
+    property Kirigami.Action suggestEdit: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Suggest Edit…")
+        icon.name: "document-edit"
+        shortcut: "Ctrl+Alt+E"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.startReview("suggest")
+    }
+
+    property Kirigami.Action showReview: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Show Comments")
+        icon.name: "dialog-messages"
+        checkable: true
+        checked: Config.showReview
+        shortcut: "Ctrl+Alt+Shift+M"
+        onTriggered: root.toggleConfig("showReview")
+    }
+
     // View
 
     property Kirigami.Action showSidebar: Kirigami.Action {

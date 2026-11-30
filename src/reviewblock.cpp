@@ -1,0 +1,951 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "reviewblock.h"
+#include "databaseblock.h"
+
+#include <marknotesettings.h>
+
+#include <KFormat>
+#include <KUser>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <climits>
+#include <map>
+
+using namespace Qt::Literals::StringLiterals;
+
+namespace Review
+{
+namespace
+{
+const QRegularExpression &dataRe()
+{
+    static const QRegularExpression re(u"^<!-- marknote-review (\\{.*\\}) -->\\r?$"_s);
+    return re;
+}
+
+const QRegularExpression &idRe()
+{
+    static const QRegularExpression re(u"^\\{#([A-Za-z0-9_-]{1,64})\\}"_s);
+    return re;
+}
+
+bool validId(const QString &id)
+{
+    static const QRegularExpression re(u"^[A-Za-z0-9_-]{1,64}$"_s);
+    return re.match(id).hasMatch();
+}
+
+/// {type, closer} for an opener, or empty.
+std::pair<QString, QString> kind(QStringView s)
+{
+    if (s == u"{++") {
+        return {u"insert"_s, u"++}"_s};
+    }
+    if (s == u"{--") {
+        return {u"delete"_s, u"--}"_s};
+    }
+    if (s == u"{==") {
+        return {u"comment"_s, u"==}"_s};
+    }
+    return {};
+}
+
+int runLength(const QString &s, int i)
+{
+    int n = 0;
+    while (i + n < s.size() && s.at(i + n) == u'`') {
+        ++n;
+    }
+    return n;
+}
+
+/// End of the inline code span starting at i (a run of backticks), or -1 if it is not closed on the line.
+int codeSpanEnd(const QString &s, int i)
+{
+    const int n = runLength(s, i);
+    const QString run(n, u'`');
+    int j = i + n;
+    for (;;) {
+        j = s.indexOf(run, j);
+        if (j < 0) {
+            return -1;
+        }
+        const int m = runLength(s, j);
+        if (m == n) {
+            return j + n;
+        }
+        j += m;
+    }
+}
+
+Mark finish(const QString &s, Mark m, int after)
+{
+    const auto id = idRe().match(s.mid(after));
+    if (id.hasMatch()) {
+        m.id = id.captured(1);
+        m.end = after + id.capturedLength(0);
+    } else {
+        m.end = after;
+    }
+    m.text = s.mid(m.from, m.to - m.from);
+    return m;
+}
+
+std::optional<Mark> suggestionAt(const QString &s, int i)
+{
+    const auto [type, closer] = kind(QStringView(s).mid(i, 3));
+    if (type.isEmpty() || type == u"comment"_s) {
+        return std::nullopt;
+    }
+    const int close = s.indexOf(closer, i + 3);
+    if (close < 0 || close == i + 3) {
+        return std::nullopt;
+    }
+    Mark m;
+    m.type = type;
+    m.start = i;
+    m.from = i + 3;
+    m.to = close;
+    return finish(s, m, close + 3);
+}
+
+std::optional<Mark> commentAt(const QString &s, int i)
+{
+    if (QStringView(s).mid(i, 3) != u"{==") {
+        return std::nullopt;
+    }
+    QList<Mark> children;
+    int k = i + 3;
+    while (k < s.size()) {
+        if (QStringView(s).mid(k, 3) == u"==}") {
+            if (k == i + 3) {
+                return std::nullopt;
+            }
+            Mark m;
+            m.type = u"comment"_s;
+            m.start = i;
+            m.from = i + 3;
+            m.to = k;
+            m = finish(s, m, k + 3);
+            m.children = children;
+            return m;
+        }
+        if (s.at(k) == u'`') {
+            const int e = codeSpanEnd(s, k);
+            k = e < 0 ? k + runLength(s, k) : e;
+            continue;
+        }
+        if (const auto sm = suggestionAt(s, k)) {
+            children << *sm;
+            k = sm->end;
+            continue;
+        }
+        ++k;
+    }
+    return std::nullopt;
+}
+
+Mark shifted(const Mark &m, int by)
+{
+    Mark out = m;
+    out.start += by;
+    out.from += by;
+    out.to += by;
+    out.end += by;
+    out.ref = m.id.isNull() ? u"@"_s + QString::number(out.start) : m.id;
+    out.children.clear();
+    for (const Mark &c : m.children) {
+        Mark child = shifted(c, by);
+        child.parent = out.ref;
+        child.parentStart = out.start;
+        out.children << child;
+    }
+    return out;
+}
+
+struct Scan {
+    QList<Mark> marks;
+    QList<std::pair<int, int>> code;
+};
+
+Scan scanLine(const QString &s)
+{
+    Scan out;
+    int i = 0;
+    while (i < s.size()) {
+        if (s.at(i) == u'`') {
+            const int e = codeSpanEnd(s, i);
+            if (e < 0) {
+                i += runLength(s, i);
+            } else {
+                out.code.append({i, e});
+                i = e;
+            }
+            continue;
+        }
+        if (s.at(i) == u'{') {
+            auto m = commentAt(s, i);
+            if (!m) {
+                m = suggestionAt(s, i);
+            }
+            if (m) {
+                out.marks << *m;
+                i = m->end;
+                continue;
+            }
+        }
+        ++i;
+    }
+    return out;
+}
+
+bool isEmptyValue(const QJsonValue &v)
+{
+    return !v.isObject() || v.toObject().isEmpty();
+}
+
+QJsonObject post(const QJsonObject &op)
+{
+    return QJsonObject{{u"author"_s, op.value(u"author"_s).toString()}, {u"text"_s, op.value(u"text"_s).toString()}, {u"time"_s, op.value(u"time"_s).toString()}};
+}
+
+bool idTaken(const QString &id, const QList<Mark> &marks, const QJsonObject &data)
+{
+    for (const Mark &m : marks) {
+        if (m.id == id) {
+            return true;
+        }
+    }
+    return data.value(u"comments"_s).toObject().contains(id) || data.value(u"suggestions"_s).toObject().contains(id);
+}
+
+bool overlaps(int a0, int a1, int b0, int b1)
+{
+    return a0 < b1 && a1 > b0;
+}
+
+/// One line, outside code, not cutting a code span.
+bool rangeLine(const QString &body, int from, int to)
+{
+    if (!(from >= 0 && to >= from && to <= body.size())) {
+        return false;
+    }
+    const QList<Line> ls = lines(body);
+    const Line *l = nullptr;
+    for (const Line &x : ls) {
+        if (from >= x.start && from <= x.end) {
+            l = &x;
+            break;
+        }
+    }
+    if (!l || l->code || to > l->end) {
+        return false;
+    }
+    if (dataRe().match(l->text).hasMatch()) {
+        return false;
+    }
+    for (const auto &[s, e] : scanLine(l->text).code) {
+        const int cs = l->start + s;
+        const int ce = l->start + e;
+        const auto inside = [&](int p) {
+            return p > cs && p < ce;
+        };
+        if (inside(from) || inside(to)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+struct Result {
+    QString body;
+    QJsonObject data;
+};
+
+std::optional<Result> comment(const QString &body, const QJsonObject &data, const QJsonObject &op)
+{
+    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
+        return std::nullopt;
+    }
+    int from = op.value(u"from"_s).toInt();
+    int to = op.value(u"to"_s).toInt();
+    const QString id = op.value(u"id"_s).toString();
+    if (!(to > from) || !validId(id) || op.value(u"text"_s).toString().isEmpty()) {
+        return std::nullopt;
+    }
+    if (!rangeLine(body, from, to)) {
+        return std::nullopt;
+    }
+    const QList<Mark> marks = parseMarks(body);
+    if (idTaken(id, marks, data)) {
+        return std::nullopt;
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const Mark &m : marks) {
+            if (!overlaps(from, to, m.start, m.end)) {
+                continue;
+            }
+            if (m.type == u"comment"_s || !m.parent.isEmpty()) {
+                return std::nullopt;
+            }
+            if (m.start < from || m.end > to) {
+                from = std::min(from, m.start);
+                to = std::max(to, m.end);
+                changed = true;
+            }
+        }
+    }
+    const QString inner = body.mid(from, to - from);
+    const QString out = body.left(from) + u"{=="_s + inner + u"==}{#"_s + id + u'}' + body.mid(to);
+    QJsonObject comments = data.value(u"comments"_s).toObject();
+    comments.insert(id, QJsonObject{{u"posts"_s, QJsonArray{post(op)}}, {u"quote"_s, plain(inner)}, {u"status"_s, u"open"_s}});
+    QJsonObject d = data;
+    d.insert(u"comments"_s, comments);
+    return Result{out, d};
+}
+
+std::optional<QJsonObject> thread(const QJsonObject &data, const QString &id, const std::function<QJsonObject(QJsonObject)> &fn)
+{
+    const QJsonObject comments = data.value(u"comments"_s).toObject();
+    if (!comments.contains(id) || !comments.value(id).isObject()) {
+        return std::nullopt;
+    }
+    QJsonObject c = comments;
+    c.insert(id, fn(comments.value(id).toObject()));
+    QJsonObject d = data;
+    d.insert(u"comments"_s, c);
+    return d;
+}
+
+std::optional<Result> deleteComment(const QString &body, const QJsonObject &data, const QString &ref)
+{
+    QList<Mark> marks;
+    for (const Mark &m : parseMarks(body)) {
+        if (m.type == u"comment"_s && m.ref == ref) {
+            marks << m;
+        }
+    }
+    QJsonObject comments = data.value(u"comments"_s).toObject();
+    if (marks.isEmpty() && !comments.contains(ref)) {
+        return std::nullopt;
+    }
+    QString out = body;
+    for (auto it = marks.crbegin(); it != marks.crend(); ++it) {
+        out = out.left(it->start) + it->text + out.mid(it->end);
+    }
+    comments.remove(ref);
+    QJsonObject d = data;
+    d.insert(u"comments"_s, comments);
+    return Result{out, d};
+}
+
+std::optional<Result> suggest(const QString &body, const QJsonObject &data, const QJsonObject &op)
+{
+    if (!op.contains(u"from"_s) || !op.contains(u"to"_s)) {
+        return std::nullopt;
+    }
+    const int from = op.value(u"from"_s).toInt();
+    const int to = op.value(u"to"_s).toInt();
+    const QString insert = op.value(u"insert"_s).toString();
+    const QString id = op.value(u"id"_s).toString();
+    if (!validId(id)) {
+        return std::nullopt;
+    }
+    if (from == to && insert.isEmpty()) {
+        return std::nullopt;
+    }
+    if (insert.contains(u'\r') || insert.contains(u'\n') || insert.contains(u"++}"_s)) {
+        return std::nullopt;
+    }
+    if (!rangeLine(body, from, to)) {
+        return std::nullopt;
+    }
+    const QString old = body.mid(from, to - from);
+    if (old.contains(u"--}"_s)) {
+        return std::nullopt;
+    }
+    const QList<Mark> marks = parseMarks(body);
+    if (idTaken(id, marks, data)) {
+        return std::nullopt;
+    }
+    for (const Mark &m : marks) {
+        const bool hits = from == to ? (m.start < from && from < m.end) : overlaps(from, to, m.start, m.end);
+        if (!hits) {
+            continue;
+        }
+        if (m.type == u"comment"_s && from >= m.from && to <= m.to) {
+            continue;
+        }
+        return std::nullopt;
+    }
+    const QString tag = u"{#"_s + id + u'}';
+    const QString out = body.left(from) + (old.isEmpty() ? QString() : u"{--"_s + old + u"--}"_s + tag)
+        + (insert.isEmpty() ? QString() : u"{++"_s + insert + u"++}"_s + tag) + body.mid(to);
+    QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    suggestions.insert(id, QJsonObject{{u"author"_s, op.value(u"author"_s).toString()}, {u"time"_s, op.value(u"time"_s).toString()}});
+    QJsonObject d = data;
+    d.insert(u"suggestions"_s, suggestions);
+    return Result{out, d};
+}
+
+std::optional<Result> resolve(const QString &body, const QJsonObject &data, bool accept, const std::optional<QString> &ref)
+{
+    const QList<Mark> marks = parseMarks(body);
+    QList<Mark> targets;
+    for (const Mark &m : marks) {
+        if (m.type != u"comment"_s && (!ref || m.ref == *ref)) {
+            targets << m;
+        }
+    }
+    if (targets.isEmpty()) {
+        return ref ? std::nullopt : std::optional<Result>(Result{body, data});
+    }
+    const auto keep = [&](const Mark &m) {
+        return (m.type == u"insert"_s) == accept;
+    };
+    struct Edit {
+        int start;
+        int end;
+        QString text;
+    };
+    QList<Edit> edits;
+    std::map<int, QList<Mark>> byParent;
+    QList<int> parentOrder;
+    for (const Mark &m : std::as_const(targets)) {
+        if (!m.parent.isEmpty()) {
+            if (!byParent.count(m.parentStart)) {
+                parentOrder << m.parentStart;
+            }
+            byParent[m.parentStart] << m;
+        } else {
+            edits.append({m.start, m.end, keep(m) ? m.text : QString()});
+        }
+    }
+    for (const int pstart : std::as_const(parentOrder)) {
+        const QList<Mark> &kids = byParent[pstart];
+        const Mark *p = nullptr;
+        for (const Mark &m : marks) {
+            if (m.type == u"comment"_s && m.start == pstart) {
+                p = &m;
+                break;
+            }
+        }
+        QString inner = body.mid(p->from, p->to - p->from);
+        for (auto it = kids.crbegin(); it != kids.crend(); ++it) {
+            inner = inner.left(it->start - p->from) + (keep(*it) ? it->text : QString()) + inner.mid(it->end - p->from);
+        }
+        if (inner.isEmpty()) {
+            edits.append({p->start, p->end, QString()});
+        } else {
+            for (const Mark &k : kids) {
+                edits.append({k.start, k.end, keep(k) ? k.text : QString()});
+            }
+        }
+    }
+    std::stable_sort(edits.begin(), edits.end(), [](const Edit &a, const Edit &b) {
+        return a.start > b.start;
+    });
+    QString out = body;
+    for (const Edit &e : std::as_const(edits)) {
+        out = out.left(e.start) + e.text + out.mid(e.end);
+    }
+    QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    for (const Mark &m : std::as_const(targets)) {
+        if (!m.id.isNull()) {
+            suggestions.remove(m.id);
+        }
+    }
+    QJsonObject d = data;
+    d.insert(u"suggestions"_s, suggestions);
+    return Result{out, d};
+}
+}
+
+QList<Line> lines(const QString &text)
+{
+    static const QRegularExpression fenceRe(u"^ {0,3}(`{3,}|~{3,})(.*)$"_s);
+    QList<Line> out;
+    QChar fenceCh;
+    int fenceLen = 0;
+    bool inFence = false;
+    int at = 0;
+    for (const QString &raw : text.split(u'\n')) {
+        const QString line = raw.endsWith(u'\r') ? raw.chopped(1) : raw;
+        const auto f = fenceRe.match(line);
+        bool code = false;
+        if (inFence) {
+            code = true;
+            if (f.hasMatch() && f.captured(1).at(0) == fenceCh && f.captured(1).size() >= fenceLen && f.captured(2).trimmed().isEmpty()) {
+                inFence = false;
+            }
+        } else if (f.hasMatch() && !(f.captured(1).at(0) == u'`' && f.captured(2).contains(u'`'))) {
+            inFence = true;
+            fenceCh = f.captured(1).at(0);
+            fenceLen = f.captured(1).size();
+            code = true;
+        }
+        out.append({at, at + int(line.size()), line, code});
+        at += raw.size() + 1;
+    }
+    return out;
+}
+
+QList<Mark> parseMarks(const QString &text)
+{
+    QList<Mark> out;
+    for (const Line &l : lines(text)) {
+        if (l.code || !l.text.contains(u'{')) {
+            continue;
+        }
+        for (const Mark &m : scanLine(l.text).marks) {
+            const Mark g = shifted(m, l.start);
+            out << g;
+            out << g.children;
+        }
+    }
+    return out;
+}
+
+QString plain(const QString &s)
+{
+    QString out;
+    int at = 0;
+    for (const Mark &m : scanLine(s).marks) {
+        out += s.mid(at, m.start - at) + (m.type == u"comment"_s ? plain(m.text) : m.text);
+        at = m.end;
+    }
+    return out + s.mid(at);
+}
+
+Data readData(const QString &text)
+{
+    const QList<Line> ls = lines(text);
+    for (int i = ls.size() - 1; i >= 0; --i) {
+        if (ls.at(i).code) {
+            continue;
+        }
+        const auto m = dataRe().match(ls.at(i).text);
+        if (!m.hasMatch()) {
+            continue;
+        }
+        QJsonParseError error;
+        const QJsonDocument doc = QJsonDocument::fromJson(m.captured(1).toUtf8(), &error);
+        if (error.error == QJsonParseError::NoError && doc.isObject()) {
+            return {doc.object(), i};
+        }
+    }
+    return {};
+}
+
+bool isDataLine(const QString &line)
+{
+    const auto m = dataRe().match(line);
+    if (!m.hasMatch()) {
+        return false;
+    }
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(m.captured(1).toUtf8(), &error);
+    return error.error == QJsonParseError::NoError && doc.isObject();
+}
+
+Split split(const QString &text)
+{
+    const Data d = readData(text);
+    if (d.line < 0) {
+        return {text, d.data};
+    }
+    QStringList raw = text.split(u'\n');
+    bool blankAfter = true;
+    for (int i = d.line + 1; i < raw.size(); ++i) {
+        QString l = raw.at(i);
+        if (l.endsWith(u'\r')) {
+            l.chop(1);
+        }
+        blankAfter = blankAfter && l.trimmed().isEmpty();
+    }
+    if (blankAfter) {
+        QStringList before = raw.mid(0, d.line);
+        const auto stripCr = [](QString l) {
+            return l.endsWith(u'\r') ? l.chopped(1) : l;
+        };
+        while (!before.isEmpty() && stripCr(before.last()).isEmpty()) {
+            before.removeLast();
+        }
+        const QString eol = text.contains(u"\r\n"_s) ? u"\r\n"_s : u"\n"_s;
+        for (QString &l : before) {
+            l = stripCr(l);
+        }
+        const QString body = before.join(eol);
+        return {body.isEmpty() ? QString() : body + eol, d.data};
+    }
+    raw.removeAt(d.line);
+    return {raw.join(u'\n'), d.data};
+}
+
+QString join(const QString &body, const QJsonObject &data, bool prune)
+{
+    QJsonObject d = data;
+    if (prune && d.contains(u"suggestions"_s) && d.value(u"suggestions"_s).isObject()) {
+        QSet<QString> used;
+        for (const Mark &m : parseMarks(body)) {
+            if (m.type != u"comment"_s && !m.id.isNull()) {
+                used.insert(m.id);
+            }
+        }
+        QJsonObject kept;
+        const QJsonObject s = d.value(u"suggestions"_s).toObject();
+        for (auto it = s.begin(); it != s.end(); ++it) {
+            if (used.contains(it.key())) {
+                kept.insert(it.key(), it.value());
+            }
+        }
+        d.insert(u"suggestions"_s, kept);
+    }
+    for (const QString k : {u"comments"_s, u"suggestions"_s}) {
+        if (d.contains(k) && isEmptyValue(d.value(k))) {
+            d.remove(k);
+        }
+    }
+    if (d.isEmpty()) {
+        return body;
+    }
+    const QString eol = body.contains(u"\r\n"_s) ? u"\r\n"_s : u"\n"_s;
+    static const QRegularExpression trailing(u"(\\r?\\n)+$"_s);
+    QString b = body;
+    b.remove(trailing);
+    return (b.isEmpty() ? QString() : b + eol + eol) + u"<!-- marknote-review "_s + DatabaseBlock::stringify(d) + u" -->"_s + eol;
+}
+
+std::optional<QString> apply(const QString &text, const QJsonObject &op)
+{
+    const Split s = split(text);
+    const QString type = op.value(u"type"_s).toString();
+    const QString id = op.value(u"id"_s).toString();
+    std::optional<Result> r;
+    if (type == u"comment"_s) {
+        r = comment(s.body, s.data, op);
+    } else if (type == u"reply"_s) {
+        if (op.value(u"text"_s).toString().isEmpty()) {
+            return std::nullopt;
+        }
+        if (const auto d = thread(s.data, id, [&](QJsonObject t) {
+                QJsonArray posts = t.value(u"posts"_s).toArray();
+                posts.append(post(op));
+                t.insert(u"posts"_s, posts);
+                return t;
+            })) {
+            r = Result{s.body, *d};
+        }
+    } else if (type == u"resolve"_s || type == u"reopen"_s) {
+        if (const auto d = thread(s.data, id, [&](QJsonObject t) {
+                t.insert(u"status"_s, type == u"resolve"_s ? u"resolved"_s : u"open"_s);
+                return t;
+            })) {
+            r = Result{s.body, *d};
+        }
+    } else if (type == u"deleteComment"_s) {
+        r = deleteComment(s.body, s.data, id);
+    } else if (type == u"suggest"_s) {
+        r = suggest(s.body, s.data, op);
+    } else if (type == u"accept"_s || type == u"reject"_s) {
+        r = resolve(s.body, s.data, type == u"accept"_s, id);
+    } else if (type == u"acceptAll"_s || type == u"rejectAll"_s) {
+        r = resolve(s.body, s.data, type == u"acceptAll"_s, std::nullopt);
+    } else {
+        return std::nullopt;
+    }
+    if (!r) {
+        return std::nullopt;
+    }
+    return join(r->body, r->data);
+}
+
+QJsonObject overview(const QString &text)
+{
+    const Split s = split(text);
+    const QList<Mark> marks = parseMarks(s.body);
+    const QJsonObject commentData = s.data.value(u"comments"_s).toObject();
+    const QJsonObject suggestionData = s.data.value(u"suggestions"_s).toObject();
+
+    QList<QJsonObject> comments;
+    QHash<QString, int> seen;
+    for (const Mark &m : marks) {
+        if (m.type != u"comment"_s) {
+            continue;
+        }
+        if (seen.contains(m.ref)) {
+            QJsonObject &c = comments[seen.value(m.ref)];
+            c.insert(u"quote"_s, QString(c.value(u"quote"_s).toString() + u" … "_s + plain(m.text)));
+            continue;
+        }
+        const QJsonObject t = m.id.isNull() ? QJsonObject() : commentData.value(m.id).toObject();
+        seen.insert(m.ref, comments.size());
+        comments << QJsonObject{{u"ref"_s, m.ref},
+                                {u"id"_s, m.id.isNull() ? QJsonValue() : QJsonValue(m.id)},
+                                {u"status"_s, t.value(u"status"_s).toString(u"open"_s)},
+                                {u"posts"_s, t.value(u"posts"_s).toArray()},
+                                {u"quote"_s, plain(m.text)},
+                                {u"anchored"_s, true},
+                                {u"start"_s, m.start}};
+    }
+    for (auto it = commentData.begin(); it != commentData.end(); ++it) {
+        if (seen.contains(it.key())) {
+            continue;
+        }
+        const QJsonObject t = it.value().toObject();
+        comments << QJsonObject{{u"ref"_s, it.key()},
+                                {u"id"_s, it.key()},
+                                {u"status"_s, t.value(u"status"_s).toString(u"open"_s)},
+                                {u"posts"_s, t.value(u"posts"_s).toArray()},
+                                {u"quote"_s, t.value(u"quote"_s).toString()},
+                                {u"anchored"_s, false},
+                                {u"start"_s, INT_MAX}};
+    }
+
+    QList<QJsonObject> suggestions;
+    QHash<QString, int> sseen;
+    for (const Mark &m : marks) {
+        if (m.type == u"comment"_s) {
+            continue;
+        }
+        if (!sseen.contains(m.ref)) {
+            const QJsonObject info = m.id.isNull() ? QJsonObject() : suggestionData.value(m.id).toObject();
+            sseen.insert(m.ref, suggestions.size());
+            suggestions << QJsonObject{{u"ref"_s, m.ref},
+                                       {u"id"_s, m.id.isNull() ? QJsonValue() : QJsonValue(m.id)},
+                                       {u"author"_s, info.value(u"author"_s).toString()},
+                                       {u"time"_s, info.value(u"time"_s).toString()},
+                                       {u"deleted"_s, QString()},
+                                       {u"inserted"_s, QString()},
+                                       {u"start"_s, m.start},
+                                       {u"parent"_s, m.parent.isEmpty() ? QJsonValue() : QJsonValue(m.parent)}};
+        }
+        QJsonObject &sg = suggestions[sseen.value(m.ref)];
+        const QString key = m.type == u"delete"_s ? u"deleted"_s : u"inserted"_s;
+        const QString prev = sg.value(key).toString();
+        sg.insert(key, QString(prev + (prev.isEmpty() ? QString() : u" … "_s) + m.text));
+    }
+
+    QJsonArray c;
+    for (const auto &x : std::as_const(comments)) {
+        c.append(x);
+    }
+    QJsonArray sg;
+    for (const auto &x : std::as_const(suggestions)) {
+        sg.append(x);
+    }
+    return QJsonObject{{u"comments"_s, c}, {u"suggestions"_s, sg}};
+}
+
+QString renderHtml(const QString &html, const QStringList &resolvedIds, const Styles &styles)
+{
+    static const QRegularExpression any(u"\\{\\+\\+|\\{--|\\{=="_s);
+    if (!any.match(html).hasMatch()) {
+        return html;
+    }
+    static const QRegularExpression segRe(u"<[^>]*>|[^<]+"_s);
+    static const QRegularExpression tokenRe(u"\\{\\+\\+|\\+\\+\\}|\\{--|--\\}|\\{==|==\\}"_s);
+    static const QRegularExpression blockTag(u"^</?(p|li|h[1-6]|td|th|div|ul|ol|blockquote|table|tr|br)\\b"_s, QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression codeOpen(u"^<(code|pre)\\b"_s, QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression codeClose(u"^</(code|pre)>"_s, QRegularExpression::CaseInsensitiveOption);
+
+    struct Part {
+        QString text; ///< plain text or a tag
+        QString open; ///< kind of an opener
+        QString close; ///< kind of a closer
+        QString id;
+        bool closed = false;
+    };
+    QList<Part> parts;
+    QList<int> stack; // indexes of open parts
+    int code = 0;
+    const auto kindOf = [](const QString &tok, bool opener) -> QString {
+        if (opener) {
+            return tok == u"{++"_s ? u"insert"_s : tok == u"{--"_s ? u"delete"_s : tok == u"{=="_s ? u"comment"_s : QString();
+        }
+        return tok == u"++}"_s ? u"insert"_s : tok == u"--}"_s ? u"delete"_s : tok == u"==}"_s ? u"comment"_s : QString();
+    };
+
+    auto it = segRe.globalMatch(html);
+    while (it.hasNext()) {
+        const QString seg = it.next().captured(0);
+        if (seg.startsWith(u'<')) {
+            if (blockTag.match(seg).hasMatch()) {
+                stack.clear();
+            }
+            if (codeOpen.match(seg).hasMatch()) {
+                ++code;
+            } else if (codeClose.match(seg).hasMatch()) {
+                code = std::max(0, code - 1);
+            }
+            parts.append({seg});
+            continue;
+        }
+        if (code) {
+            parts.append({seg});
+            continue;
+        }
+        int at = 0;
+        int pos = 0;
+        for (;;) {
+            const auto t = tokenRe.match(seg, pos);
+            if (!t.hasMatch()) {
+                break;
+            }
+            const QString tok = t.captured(0);
+            if (QStringView(seg).mid(at, t.capturedStart() - at).contains(u'\n')) {
+                stack.clear();
+            }
+            if (t.capturedStart() > at) {
+                parts.append({seg.mid(at, t.capturedStart() - at)});
+            }
+            at = t.capturedEnd();
+            pos = at;
+            const QString opener = kindOf(tok, true);
+            if (!opener.isEmpty()) {
+                Part p;
+                p.text = tok;
+                p.open = opener;
+                parts.append(p);
+                stack.append(parts.size() - 1);
+                continue;
+            }
+            const QString kindClose = kindOf(tok, false);
+            if (stack.isEmpty() || parts.at(stack.last()).open != kindClose) {
+                parts.append({tok});
+                continue;
+            }
+            const int top = stack.takeLast();
+            const auto id = idRe().match(seg.mid(at));
+            if (id.hasMatch()) {
+                parts[top].id = id.captured(1);
+                at += id.capturedLength(0);
+                pos = at;
+            }
+            parts[top].closed = true;
+            Part c;
+            c.close = kindClose;
+            parts.append(c);
+        }
+        if (at < seg.size()) {
+            parts.append({seg.mid(at)});
+        }
+    }
+
+    QString out;
+    for (const Part &p : std::as_const(parts)) {
+        if (!p.open.isEmpty()) {
+            if (!p.closed) {
+                out += p.text;
+                continue;
+            }
+            QString style;
+            if (p.open == u"insert"_s) {
+                style = styles.insert;
+            } else if (p.open == u"delete"_s) {
+                style = styles.remove;
+            } else {
+                style = !p.id.isEmpty() && resolvedIds.contains(p.id) ? styles.resolved : styles.anchor;
+            }
+            out += u"<span style=\""_s + style.toHtmlEscaped() + u"\">"_s;
+        } else if (!p.close.isEmpty()) {
+            out += u"</span>"_s;
+        } else {
+            out += p.text;
+        }
+    }
+    return out;
+}
+
+QString newId(const QString &prefix)
+{
+    static const QString abc = u"abcdefghijklmnopqrstuvwxyz0123456789"_s;
+    QString s = prefix;
+    for (int i = 0; i < 8; ++i) {
+        s += abc.at(QRandomGenerator::global()->bounded(int(abc.size())));
+    }
+    return s;
+}
+
+QString now()
+{
+    return QDateTime::currentDateTimeUtc().toString(u"yyyy-MM-ddTHH:mm:ssZ"_s);
+}
+}
+
+// ---------------------------------------------------------------------------
+
+ReviewHelper::ReviewHelper(QObject *parent)
+    : QObject(parent)
+{
+}
+
+QVariantMap ReviewHelper::overview(const QString &markdown) const
+{
+    return Review::overview(markdown).toVariantMap();
+}
+
+QStringList ReviewHelper::resolvedIds(const QString &markdown) const
+{
+    QStringList out;
+    const QJsonObject comments = Review::readData(markdown).data.value(u"comments"_s).toObject();
+    for (auto it = comments.begin(); it != comments.end(); ++it) {
+        if (it.value().toObject().value(u"status"_s).toString() == u"resolved"_s) {
+            out << it.key();
+        }
+    }
+    return out;
+}
+
+QString ReviewHelper::renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor) const
+{
+    Review::Styles styles;
+    styles.insert = u"color:"_s + suggestColor + u"; text-decoration: underline;"_s;
+    styles.remove = u"color:"_s + suggestColor + u"; text-decoration: line-through;"_s;
+    styles.anchor = u"background-color:"_s + anchorColor + u";"_s;
+    styles.resolved = QString();
+    return Review::renderHtml(html, resolvedIds, styles);
+}
+
+bool ReviewHelper::hasMarkers(const QString &text) const
+{
+    return text.contains(u"{++"_s) || text.contains(u"{--"_s) || text.contains(u"{=="_s);
+}
+
+QString ReviewHelper::newId(const QString &prefix) const
+{
+    return Review::newId(prefix);
+}
+
+QString ReviewHelper::now() const
+{
+    return Review::now();
+}
+
+QString ReviewHelper::authorName() const
+{
+    const QString configured = Config::self()->reviewName().trimmed();
+    if (!configured.isEmpty()) {
+        return configured;
+    }
+    const KUser user;
+    const QString full = user.property(KUser::FullName).toString().trimmed();
+    return full.isEmpty() ? user.loginName() : full;
+}
+
+QString ReviewHelper::relativeTime(const QString &time) const
+{
+    const QDateTime t = QDateTime::fromString(time, Qt::ISODate);
+    if (!t.isValid()) {
+        return QString();
+    }
+    return KFormat().formatRelativeDateTime(t.toLocalTime(), QLocale::ShortFormat);
+}

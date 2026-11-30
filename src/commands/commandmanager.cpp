@@ -20,6 +20,9 @@
 #include "parseblock.h"
 #include "removeblockquote.h"
 #include "removeblockscommand.h"
+#include "replaceblocks.h"
+#include "reviewblock.h"
+#include <QJsonObject>
 #include "removecolumnfromtablecommand.h"
 #include "removefromlist.h"
 #include "removerowfromtablecommand.h"
@@ -185,7 +188,15 @@ TreeItem *CommandManager::insertionTarget() const
         return selected.last();
     }
     TreeItem *root = m_model->rootItem();
-    return root && root->childCount() > 0 ? root->child(root->childCount() - 1) : nullptr;
+    if (!root || root->childCount() == 0) {
+        return nullptr;
+    }
+    // The hidden review data line stays last (docs/review.md).
+    int last = root->childCount() - 1;
+    if (last > 0 && root->child(last)->type() == MDOptions::ElementType::Review) {
+        --last;
+    }
+    return root->child(last);
 }
 
 void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
@@ -210,6 +221,10 @@ void CommandManager::focusEndOfDocument()
     }
     TreeItem *root = m_model->rootItem();
     TreeItem *last = root->child(root->childCount() - 1);
+    // The hidden review data line stays last (docs/review.md).
+    if (root->childCount() > 1 && last->type() == MDOptions::ElementType::Review) {
+        last = root->child(root->childCount() - 2);
+    }
     if (last->type() == MDOptions::ElementType::Paragraph && blocksToMarkdown({last}).trimmed().isEmpty()) {
         m_model->requestFocus(last, -1);
         return;
@@ -551,6 +566,41 @@ void CommandManager::removeBlocks(const QList<TreeItem *> &blocks)
     }
 
     pushCommand(new RemoveBlocksCommand(blocks, m_model));
+}
+
+bool CommandManager::applyReview(const QVariantMap &op)
+{
+    if (!m_model || !m_model->rootItem()) {
+        return false;
+    }
+    const QString text = m_model->toMarkdown();
+    QJsonObject o = QJsonObject::fromVariantMap(op);
+    const QString type = o.value(u"type"_s).toString();
+    if (type == u"comment"_s || type == u"suggest"_s) {
+        const QVariantMap selection = m_model->reviewSelection();
+        if (!selection.value(u"valid"_s).toBool() || selection.value(u"snapshot"_s).toString() != text) {
+            return false;
+        }
+        o.insert(u"from"_s, selection.value(u"from"_s).toInt());
+        o.insert(u"to"_s, selection.value(u"to"_s).toInt());
+    }
+    const auto result = Review::apply(text, o);
+    if (!result) {
+        return false;
+    }
+    if (*result == text) {
+        return true;
+    }
+    m_model->clearFocus();
+    auto *command = new ReplaceBlocksCommand(m_model, *result);
+    if (command->isNoOp()) {
+        delete command;
+        return true;
+    }
+    command->setText(u"Review"_s);
+    pushCommand(command);
+    m_model->clearReviewSelection();
+    return true;
 }
 
 QString CommandManager::blocksToMarkdown(const QList<TreeItem *> &blocks) const

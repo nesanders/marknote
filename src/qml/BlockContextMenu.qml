@@ -29,6 +29,22 @@ QQC2.Menu {
         onTriggered: CommandManager.makeTodoBlock(root.checklist)
     }
 
+    QQC2.MenuSeparator {}
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu", "Add Comment…")
+        icon.name: "edit-comment"
+        onTriggered: EditorActions.startReview("comment")
+    }
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu", "Suggest Edit…")
+        icon.name: "document-edit"
+        onTriggered: EditorActions.startReview("suggest")
+    }
+
+    QQC2.MenuSeparator {}
+
     QQC2.MenuItem {
         action: EditorActions.deleteBlockAction
     }

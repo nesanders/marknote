@@ -40,6 +40,8 @@ enum ElementType {
     Attachment = 22,
     /// A database block (docs/database.md), kept as its raw markdown.
     Database = 23,
+    /// The review data line of a note (docs/review.md): kept as its raw text, never shown.
+    Review = 24,
 };
 Q_ENUM_NS(ElementType)
 

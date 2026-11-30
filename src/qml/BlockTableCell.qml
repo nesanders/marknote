@@ -64,7 +64,11 @@ Item {
         id: textView
 
         anchors.fill: parent
-        text: root.html
+        text: ReviewHelper.hasMarkers(root.html ?? "")
+              ? ReviewHelper.renderHtml(root.html, root.model ? (root.model.resolvedComments ?? []) : [],
+                                        Kirigami.Theme.positiveTextColor.toString(),
+                                        Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString())
+              : root.html
         textFormat: Text.RichText
         color: root.color
         wrapMode: root.wrapMode

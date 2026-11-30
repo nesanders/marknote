@@ -57,6 +57,15 @@ Item {
 
     property var activePopup: null
 
+    /// The rich editor page, for comments and suggested edits (docs/review.md).
+    property var reviewPage: null
+    /// Starts a comment ("comment") or a suggested edit ("suggest") on the last selection.
+    function startReview(kind: string): void {
+        if (reviewPage) {
+            reviewPage.startReview(kind);
+        }
+    }
+
     function handleKeyEvent(event): bool {
         if (!activePopup || !activePopup.opened) {
             return false;
