@@ -60,6 +60,15 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   typed columns (text, number, select, date, checkbox) and a saved view: nested and/or
   filters, multi-level sorts and nested group-bys. Plain Markdown table plus one comment,
   the same on desktop and web: [docs/database.md](docs/database.md).
+- **Comments and suggested edits** (desktop: select text, then *Edit › Add Comment…*
+  (Ctrl+Alt+M) or *Suggest Edit…*; web: the Comment / Suggest bubble on a selection, or the
+  editor's format bar): threads with replies, resolve/reopen, and suggestions to
+  accept or reject in a *Comments* panel (*View › Show Comments*). Stored in the note as
+  CriticMarkup plus one hidden data line, ready for Google Docs: [docs/review.md](docs/review.md).
+- **Google Docs link** (desktop: *Share as Google Doc* at the top of the *Comments* panel, or
+  *Note › Share as Google Doc…*; web: the comments panel): publishes a note as a Google Doc
+  and keeps text, comments and suggested edits in sync both ways while it is open
+  ([docs/gdocs.md](docs/gdocs.md)).
 - **To-do blocks** (`/` › *To-do list*, or *Make To-Do Block* on a checklist): ticked items
   move to the top of a collapsible *Done* section with the date they were done; unticking
   puts them back at the bottom. Optional due dates with a picker (orange today, red when

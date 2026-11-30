@@ -1,0 +1,249 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "../commands/commandmanager.h"
+#include "../mdtreemodel/mdtreemodel.h"
+#include "../reviewblock.h"
+
+#include <KLocalizedString>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QtTest/QtTest>
+
+#include <md4qt/parser.h>
+
+using namespace Qt::Literals::StringLiterals;
+
+/// Comments and suggested edits (docs/review.md): the shared fixtures, also
+/// run by the web app's tests, plus desktop-only cases.
+class ReviewTest : public QObject
+{
+    Q_OBJECT
+
+    static QJsonObject fixtures()
+    {
+        QFile file(QStringLiteral(REVIEW_FIXTURES));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QJsonDocument::fromJson(file.readAll()).object();
+    }
+
+    static void load(MDTreeModel &model, const QString &markdown)
+    {
+        QByteArray utf8 = markdown.toUtf8();
+        QTextStream stream(&utf8);
+        MD::Parser parser;
+        auto doc = parser.parse(stream, QString(), QString());
+        TreeItem::groupSpecialBlocks(doc, markdown);
+        model.setDocument(doc);
+    }
+
+    static QString roundTrip(const QString &markdown)
+    {
+        MDTreeModel model;
+        load(model, markdown);
+        return model.toMarkdown();
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        KLocalizedString::setApplicationDomain("marknote");
+    }
+
+    void shared_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"cases"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void shared()
+    {
+        QFETCH(QJsonObject, testCase);
+        const QJsonValue expected = testCase[u"expected"_s];
+        QCOMPARE(Review::apply(testCase[u"input"_s].toString(), testCase[u"op"_s].toObject()).value_or(u"<null>"_s),
+                 expected.isNull() ? u"<null>"_s : expected.toString());
+    }
+
+    void marks_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"marks"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void marks()
+    {
+        QFETCH(QJsonObject, testCase);
+        QJsonArray got;
+        for (const Review::Mark &m : Review::parseMarks(testCase[u"input"_s].toString())) {
+            QJsonObject o{{u"type"_s, m.type},
+                          {u"id"_s, m.id.isNull() ? QJsonValue() : QJsonValue(m.id)},
+                          {u"start"_s, m.start},
+                          {u"end"_s, m.end},
+                          {u"from"_s, m.from},
+                          {u"to"_s, m.to}};
+            if (m.parentStart >= 0) {
+                o.insert(u"parentStart"_s, m.parentStart);
+            }
+            got.append(o);
+        }
+        QCOMPARE(QJsonDocument(got).toJson(QJsonDocument::Compact), QJsonDocument(testCase[u"marks"_s].toArray()).toJson(QJsonDocument::Compact));
+    }
+
+    void overviewOrder()
+    {
+        const QString t = u"a {++x++}{#s1} {==b==}{#c1} {--y--}{#s2}{++z++}{#s2}\n\n<!-- marknote-review "
+                          "{\"comments\":{\"c0\":{\"posts\":[{\"author\":\"A\",\"text\":\"gone\",\"time\":\"t\"}],\"quote\":\"old\",\"status\":\"resolved\"},"
+                          "\"c1\":{\"posts\":[],\"quote\":\"b\",\"status\":\"open\"}},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n"_s;
+        const QJsonObject o = Review::overview(t);
+        const QJsonArray comments = o[u"comments"_s].toArray();
+        QCOMPARE(comments.size(), 2);
+        QCOMPARE(comments[0][u"ref"_s].toString(), u"c1"_s);
+        QVERIFY(comments[0][u"anchored"_s].toBool());
+        QCOMPARE(comments[1][u"ref"_s].toString(), u"c0"_s);
+        QVERIFY(!comments[1][u"anchored"_s].toBool());
+        const QJsonArray suggestions = o[u"suggestions"_s].toArray();
+        QCOMPARE(suggestions.size(), 2);
+        QCOMPARE(suggestions[0][u"author"_s].toString(), u"Ann"_s);
+        QCOMPARE(suggestions[0][u"inserted"_s].toString(), u"x"_s);
+        QCOMPARE(suggestions[1][u"deleted"_s].toString(), u"y"_s);
+        QCOMPARE(suggestions[1][u"inserted"_s].toString(), u"z"_s);
+    }
+
+    void renderHtml()
+    {
+        Review::Styles st{u"I"_s, u"D"_s, u"A"_s, QString()};
+        QCOMPARE(Review::renderHtml(u"<p>a {++b++}{#s1} {==c==}{#c1} <code>{++d++}</code> e ++} {--f</p><p>g--}</p>"_s, {u"c1"_s}, st),
+                 u"<p>a <span style=\"I\">b</span> <span style=\"\">c</span> <code>{++d++}</code> e ++} {--f</p><p>g--}</p>"_s);
+        QCOMPARE(Review::renderHtml(u"<p>{==x <strong>{--y--}{#s2}</strong>==}</p>"_s, {}, st),
+                 u"<p><span style=\"A\">x <strong><span style=\"D\">y</span></strong></span></p>"_s);
+        QCOMPARE(Review::renderHtml(u"<p>plain</p>"_s, {}, st), u"<p>plain</p>"_s);
+    }
+
+    void splitJoinRoundTrip()
+    {
+        const QString t = u"Hello\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[],\"quote\":\"x\",\"status\":\"open\"}}} -->\n"_s;
+        const Review::Split s = Review::split(t);
+        QCOMPARE(s.body, u"Hello\n"_s);
+        QCOMPARE(Review::join(s.body, s.data), t);
+        QCOMPARE(Review::join(u"Plain\n\n\n"_s, {}), u"Plain\n\n\n"_s);
+    }
+
+    void idsAndTimes()
+    {
+        QVERIFY(QRegularExpression(u"^c[a-z0-9]{8}$"_s).match(Review::newId(u"c"_s)).hasMatch());
+        QVERIFY(QRegularExpression(u"^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$"_s).match(Review::now()).hasMatch());
+    }
+
+    // The block editor writes markers back as they were.
+    void markersRoundTrip_data()
+    {
+        QTest::addColumn<QString>("markdown");
+        QTest::newRow("insert") << u"Say {++a++}{#s1} here."_s;
+        QTest::newRow("delete") << u"Say {--b--}{#s1} here."_s;
+        QTest::newRow("replace") << u"Say {--b--}{#s1}{++c++}{#s1} here."_s;
+        QTest::newRow("anchor") << u"Say {==c==}{#c1} here."_s;
+        QTest::newRow("bold inside") << u"Say {==**bold** text==}{#c1} here."_s;
+        QTest::newRow("line start") << u"{++New start++}{#s1} of a line."_s;
+        QTest::newRow("list item") << u"- {--old--}{#s1}{++new++}{#s1} item\n- two"_s;
+        QTest::newRow("heading") << u"# Title {==here==}{#c1}"_s;
+        QTest::newRow("nested") << u"x {==big {--red--}{#s1}{++blue++}{#s1} dog==}{#c1} y"_s;
+    }
+
+    void markersRoundTrip()
+    {
+        QFETCH(QString, markdown);
+        QCOMPARE(roundTrip(markdown).trimmed(), markdown);
+    }
+
+    // The data line is one hidden block, written back as it is.
+    void dataLineIsAHiddenBlock()
+    {
+        const QString md = u"Text {==b==}{#c1}\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[],\"quote\":\"b\",\"status\":\"resolved\"}}} -->\n"_s;
+        MDTreeModel model;
+        load(model, md);
+        int reviews = 0;
+        for (TreeItem *child : model.rootItem()->children()) {
+            reviews += child->type() == MDOptions::ElementType::Review;
+        }
+        QCOMPARE(reviews, 1);
+        QCOMPARE(model.resolvedComments(), QStringList{u"c1"_s});
+        QCOMPARE(model.toMarkdown().trimmed(), md.trimmed());
+        QCOMPARE(model.rowOfReviewId(u"c1"_s) >= 0, true);
+    }
+
+    // A selection in a block maps to offsets in the whole note; review
+    // operations are one undo step each.
+    void selectionAndUndo()
+    {
+        MDTreeModel model;
+        load(model, u"First paragraph.\n\nSecond paragraph here.\n"_s);
+        CommandManager manager;
+        manager.setModel(&model);
+        TreeItem *second = nullptr;
+        for (TreeItem *child : model.rootItem()->children()) {
+            if (child->type() == MDOptions::ElementType::Paragraph) {
+                second = child;
+            }
+        }
+        QVERIFY(second);
+        const QString text = u"Second paragraph here."_s;
+        QVERIFY(model.setReviewSelection(second, text, 7, 16));
+        const QVariantMap sel = model.reviewSelection();
+        QCOMPARE(sel[u"quote"_s].toString(), u"paragraph"_s);
+        QCOMPARE(model.toMarkdown().mid(sel[u"from"_s].toInt(), 9), u"paragraph"_s);
+
+        QVERIFY(manager.applyReview({{u"type"_s, u"comment"_s}, {u"id"_s, u"c1"_s}, {u"author"_s, u"A"_s}, {u"time"_s, u"t"_s}, {u"text"_s, u"Hm"_s}}));
+        QVERIFY(model.toMarkdown().contains(u"Second {==paragraph==}{#c1} here."_s));
+        QVERIFY(model.toMarkdown().contains(u"marknote-review"_s));
+        QVERIFY(model.toMarkdown().startsWith(u"First paragraph."_s));
+
+        QVERIFY(manager.applyReview({{u"type"_s, u"resolve"_s}, {u"id"_s, u"c1"_s}}));
+        QCOMPARE(model.resolvedComments(), QStringList{u"c1"_s});
+        manager.undo();
+        QCOMPARE(model.resolvedComments(), QStringList());
+        manager.undo();
+        QVERIFY(!model.toMarkdown().contains(u"{=="_s));
+        QVERIFY(!model.toMarkdown().contains(u"marknote-review"_s));
+        manager.redo();
+        QVERIFY(model.toMarkdown().contains(u"{==paragraph==}{#c1}"_s));
+
+        // A stale selection (the note changed since) does nothing.
+        QVERIFY(!manager.applyReview({{u"type"_s, u"suggest"_s}, {u"id"_s, u"s1"_s}, {u"insert"_s, u"x"_s}}));
+        QVERIFY(model.setReviewSelection(second == nullptr ? nullptr : model.rootItem()->child(model.rootItem()->childCount() - 2), u"Second {==paragraph==}{#c1} here."_s, 0, 6));
+        QVERIFY(manager.applyReview({{u"type"_s, u"suggest"_s}, {u"id"_s, u"s1"_s}, {u"insert"_s, u"2nd"_s}, {u"author"_s, u"B"_s}, {u"time"_s, u"t"_s}}));
+        QVERIFY(model.toMarkdown().contains(u"{--Second--}{#s1}{++2nd++}{#s1} {==paragraph==}{#c1}"_s));
+        QVERIFY(manager.applyReview({{u"type"_s, u"accept"_s}, {u"id"_s, u"s1"_s}}));
+        QVERIFY(model.toMarkdown().contains(u"2nd {==paragraph==}{#c1} here."_s));
+    }
+
+    // Blocks added after the data line: saving moves it back to the end.
+    void saveKeepsDataLast()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"n.md"_s);
+        MDTreeModel model;
+        load(model, u"A {==b==}{#c1}\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[],\"quote\":\"b\",\"status\":\"open\"}}} -->\n\nAfter.\n"_s);
+        QVERIFY(model.saveToFile(path));
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString saved = QString::fromUtf8(f.readAll());
+        QVERIFY(saved.trimmed().endsWith(u"-->"_s));
+        QVERIFY(saved.contains(u"After.\n\n<!-- marknote-review"_s));
+    }
+};
+
+QTEST_MAIN(ReviewTest)
+#include "reviewtest.moc"

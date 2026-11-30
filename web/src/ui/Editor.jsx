@@ -17,6 +17,7 @@ import { blockHandles } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { databaseBlocks } from './databaseedit.jsx';
+import { reviewMarks } from './reviewedit.js';
 
 const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '700', fontSize: '1.45em' },
@@ -127,7 +128,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
     const mode = useRef(new Compartment());
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), EditorView.editorAttributes.of({ class: 'cm-live' })] : [EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.()) }];

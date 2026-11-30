@@ -71,7 +71,17 @@ Item {
     // asks for "Courier New", which often falls back to a proportional font).
     readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; background-color:"
         + Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)) + ";"
-    readonly property string styledHtml: (root.html ?? "").replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+    // Comments and suggested edits (docs/review.md): markers drawn as styled text.
+    readonly property string reviewedHtml: {
+        const h = root.html ?? "";
+        if (!ReviewHelper.hasMarkers(h)) {
+            return h;
+        }
+        return ReviewHelper.renderHtml(h, root.model ? (root.model.resolvedComments ?? []) : [],
+                                       Kirigami.Theme.positiveTextColor.toString(),
+                                       Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString());
+    }
+    readonly property string styledHtml: root.reviewedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
 
     function getFontWeight(arg): int {
         let level = headingLevel(arg);
@@ -164,6 +174,7 @@ Item {
             acceptedButtons: Qt.RightButton
             cursorShape: Qt.IBeamCursor
             onClicked: (mouse) => {
+                textEdit.reportReviewSelection(); // for Add Comment / Suggest Edit in the menu
                 let p = root;
                 while (p) {
                     if (p.openContextMenu) {
@@ -224,6 +235,23 @@ Item {
                 editTimer.restart();
             }
         }
+
+        // Comments and suggested edits act on the last selection (or cursor)
+        // in the block being edited: remember it as offsets into the note.
+        Timer {
+            id: reviewSelectionTimer
+            interval: 150
+            onTriggered: textEdit.reportReviewSelection()
+        }
+        function reportReviewSelection(): void {
+            reviewSelectionTimer.stop();
+            if (root.editing && root.model && root.block) {
+                root.model.setReviewSelection(root.block, textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+            }
+        }
+        onSelectionStartChanged: if (root.editing) reviewSelectionTimer.restart()
+        onSelectionEndChanged: if (root.editing) reviewSelectionTimer.restart()
+        onCursorPositionChanged: if (root.editing) reviewSelectionTimer.restart()
 
         Keys.onShortcutOverride: (event) => {
             if (event.key === Qt.Key_Escape) {
@@ -395,6 +423,12 @@ Item {
 
     Connections {
         target: model
+
+        function onReviewSelectionFlushRequested() {
+            if (root.editing && textEdit.activeFocus) {
+                textEdit.reportReviewSelection();
+            }
+        }
 
         function onFocusRequested(requestedBlock, cursorPosition) {
             if (requestedBlock === root.block) {

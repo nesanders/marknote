@@ -5,6 +5,7 @@
 #include "mddatagenerator.h"
 #include "todoblock.h"
 #include "databaseblock.h"
+#include "reviewblock.h"
 #include "attachments.h"
 #include <QFileInfo>
 #include <md4qt/html.h>
@@ -18,6 +19,8 @@ static constexpr int s_todoBlockOpt = 1 << 24;
 static constexpr int s_attachmentOpt = 1 << 25;
 // Marks the raw items groupDatabases made.
 static constexpr int s_databaseOpt = 1 << 26;
+// Marks the raw item groupReview made.
+static constexpr int s_reviewOpt = 1 << 27;
 
 namespace
 {
@@ -301,11 +304,23 @@ void TreeItem::groupAttachments(const QSharedPointer<MD::Document> &doc, const Q
     }
 }
 
+void TreeItem::groupReview(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+{
+    if (!doc || !markdown.contains(u"marknote-review"_s)) {
+        return;
+    }
+    const int line = Review::readData(markdown).line;
+    if (line >= 0) {
+        groupRanges(doc, markdown, {{line, line + 1}}, s_reviewOpt);
+    }
+}
+
 void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
     groupAttachments(doc, markdown);
+    groupReview(doc, markdown);
 }
 
 QString TreeItem::attachmentMarkdown() const
@@ -335,10 +350,23 @@ QString TreeItem::databaseMarkdown() const
     return raw->text();
 }
 
+QString TreeItem::reviewMarkdown() const
+{
+    const auto raw = m_item.dynamicCast<MD::RawHtml>();
+    if (!raw || !(raw->opts() & s_reviewOpt)) {
+        return QString();
+    }
+    return raw->text();
+}
+
 QString TreeItem::blockMarkdown() const
 {
     const QString todo = todoMarkdown();
-    return todo.isNull() ? databaseMarkdown() : todo;
+    if (!todo.isNull()) {
+        return todo;
+    }
+    const QString database = databaseMarkdown();
+    return database.isNull() ? reviewMarkdown() : database;
 }
 
 void TreeItem::setTodoMarkdown(const QString &markdown)
@@ -421,6 +449,11 @@ QVariantMap TreeItem::data() const
         if (!database.isNull()) {
             map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Database);
             map[u"database"_s] = database;
+        }
+        const QString review = reviewMarkdown();
+        if (!review.isNull()) {
+            map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Review);
+            map[u"review"_s] = review;
         }
         const QString attachment = attachmentMarkdown();
         if (!attachment.isNull()) {
@@ -606,6 +639,13 @@ void TreeItem::setUnparsedMarkdown(const QString &text)
 QString TreeItem::unparsedMarkdown() const
 {
     return m_unparsedMd;
+}
+
+QString TreeItem::swapUnparsedMarkdown(const QString &text)
+{
+    QString old = m_unparsedMd;
+    m_unparsedMd = text;
+    return old;
 }
 
 void TreeItem::clearUnparsedMarkdown()

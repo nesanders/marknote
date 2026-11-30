@@ -140,6 +140,50 @@ QtObject {
         onTriggered: root.notesPage()?.showInGoogleDrive(NavigationController.absoluteNotePath)
     }
 
+    // The Google Docs link of the open note (docs/gdocs.md).
+    readonly property var docLink: EditorActions.reviewPage ? EditorActions.reviewPage.googleDocLink : null
+
+    property Kirigami.Action shareGoogleDoc: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Share as Google Doc…")
+        icon.name: "document-share"
+        visible: root.hasNote && root.docLink !== null && !root.docLink.linked
+        enabled: visible && !root.docLink.busy && root.docLink.publishBlocked.length === 0
+        onTriggered: {
+            if (!Config.showReview) {
+                Config.showReview = true;
+                Config.save();
+            }
+            root.docLink.publish();
+        }
+    }
+
+    property Kirigami.Action openGoogleDoc: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Open in Google Docs")
+        icon.name: "internet-services"
+        visible: root.hasNote && root.docLink !== null && root.docLink.linked
+        enabled: visible
+        onTriggered: Qt.openUrlExternally(root.docLink.url)
+    }
+
+    property Kirigami.Action stopGoogleDoc: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Stop Syncing with Google Docs…")
+        icon.name: "edit-delete-remove"
+        visible: root.hasNote && root.docLink !== null && root.docLink.linked
+        enabled: visible
+        onTriggered: {
+            if (!Config.showReview) {
+                Config.showReview = true;
+                Config.save();
+            }
+            Qt.callLater(() => {
+                const panel = EditorActions.reviewPage ? EditorActions.reviewPage.reviewPanel : null;
+                if (panel) {
+                    panel.confirmStopSyncing();
+                }
+            });
+        }
+    }
+
     property Kirigami.Action deleteNote: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Delete…")
         icon.name: "delete"
@@ -168,6 +212,33 @@ QtObject {
         icon.name: "edit-find"
         enabled: root.hasNote
         onTriggered: root.editorPage()?.openSearch()
+    }
+
+    // Comments and suggested edits (docs/review.md)
+
+    property Kirigami.Action addComment: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Add Comment…")
+        icon.name: "edit-comment"
+        shortcut: "Ctrl+Alt+M"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.startReview("comment")
+    }
+
+    property Kirigami.Action suggestEdit: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Suggest Edit…")
+        icon.name: "document-edit"
+        shortcut: "Ctrl+Alt+E"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.startReview("suggest")
+    }
+
+    property Kirigami.Action showReview: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Show Comments")
+        icon.name: "dialog-messages"
+        checkable: true
+        checked: Config.showReview
+        shortcut: "Ctrl+Alt+Shift+M"
+        onTriggered: root.toggleConfig("showReview")
     }
 
     // View

@@ -220,4 +220,22 @@ FormCard.FormCardPage {
         }
 
     }
+
+    FormCard.FormHeader {
+        title: i18nc("@title:group", "Comments and suggested edits")
+    }
+
+    FormCard.FormCard {
+        FormCard.FormTextFieldDelegate {
+            label: i18nc("@label:textbox", "Your name:")
+            text: Config.reviewName
+            placeholderText: ReviewHelper.authorName()
+            onEditingFinished: {
+                if (Config.reviewName !== text.trim()) {
+                    Config.reviewName = text.trim();
+                    Config.save();
+                }
+            }
+        }
+    }
 }

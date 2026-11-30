@@ -19,6 +19,11 @@ class MDTreeModel : public QAbstractItemModel
     Q_PROPERTY(QVariantList selectedIndices READ selectedIndices WRITE setSelectedIndices NOTIFY selectedIndicesChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY hasSelectionChanged)
     Q_PROPERTY(TreeItem *searchMatchedBlock READ searchMatchedBlock NOTIFY searchMatchedBlockChanged)
+    /// Comments and suggested edits (docs/review.md): the last text selection in
+    /// a block being edited, as offsets into toMarkdown(): {valid, from, to, quote, snapshot}.
+    Q_PROPERTY(QVariantMap reviewSelection READ reviewSelection NOTIFY reviewSelectionChanged)
+    /// Ids of the note's resolved comment threads (their anchors are not highlighted).
+    Q_PROPERTY(QStringList resolvedComments READ resolvedComments NOTIFY reviewChanged)
 
 public:
     enum Roles {
@@ -100,6 +105,21 @@ public:
     bool saveToFile(const QString &filePath);
     TreeItem *rootItem() const;
 
+    /// Remembers a selection (@p start to @p end in @p text, the markdown of
+    /// @p block as typed) as offsets into the whole note. False when it cannot be placed.
+    Q_INVOKABLE bool setReviewSelection(TreeItem *block, const QString &text, int start, int end);
+    Q_INVOKABLE void clearReviewSelection();
+    QVariantMap reviewSelection() const;
+    /// Asks the block being edited to report its selection now (before a review action).
+    Q_INVOKABLE void flushReviewSelection();
+    QStringList resolvedComments() const;
+    /// The review data line's text (empty when the note has none).
+    Q_INVOKABLE QString reviewData() const;
+    /// Re-reads the review data (after the review block changed).
+    Q_INVOKABLE void refreshReview();
+    /// The row of the top-level block holding the markers with @p id, or -1.
+    Q_INVOKABLE int rowOfReviewId(const QString &id) const;
+
 Q_SIGNALS:
     void modelEmpty();
     void focusRequested(TreeItem *block, int cursorPosition);
@@ -108,6 +128,9 @@ Q_SIGNALS:
     void hasSelectionChanged();
     void selectedBlocksChanged();
     void searchMatchedBlockChanged();
+    void reviewSelectionChanged();
+    void reviewChanged();
+    void reviewSelectionFlushRequested();
 
 private:
     std::unique_ptr<TreeItem> m_rootItem;
@@ -118,6 +141,8 @@ private:
 
     TreeItem *m_searchMatchedBlock = nullptr;
     QList<TreeItem *> m_selectedBlocksList;
+    QVariantMap m_reviewSelection;
+    QStringList m_resolvedComments;
 };
 
 #endif // MDTREEMODEL_H

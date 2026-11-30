@@ -36,7 +36,19 @@ EditPage {
         anchors.fill: parent
         richDocumentHandler: richdochandler
         tocPinned: tocDrawer.pinned
+        docLink: googleDocLink
     }
+
+    // The note's Google Docs link (docs/gdocs.md): live sync while it is open.
+    GoogleDocLink {
+        id: googleDocLink
+        model: richdochandler.treeModel
+        commandManager: CommandManager
+        notePath: root.noteFullPath
+        title: root.noteName
+        active: !root.noteLocked && root.noteFullPath.toString().length > 0
+    }
+    readonly property alias googleDocLink: googleDocLink
 
     document: RichDocumentHandler {
         id: richdochandler
@@ -71,6 +83,35 @@ EditPage {
         }
     }
 
+    // Comments and suggested edits (docs/review.md): the review panel lives
+    // in the block view; its actions start here.
+    Component.onCompleted: EditorActions.reviewPage = root
+    readonly property var reviewPanel: root.mainContentItem ? root.mainContentItem.reviewPanel : null
+
+    function startReview(kind: string): void {
+        const m = richdochandler.treeModel;
+        if (!m || root.noteLocked) {
+            return;
+        }
+        m.flushReviewSelection();
+        const sel = m.reviewSelection;
+        if (!sel || !sel.valid || (kind === "comment" && sel.from === sel.to)) {
+            applicationWindow().showPassiveNotification(kind === "comment"
+                ? KI18n.i18nc("@info", "Select the text to comment on first.")
+                : KI18n.i18nc("@info", "Select text, or place the cursor, where you want to suggest an edit."));
+            return;
+        }
+        if (!Config.showReview) {
+            Config.showReview = true;
+            Config.save();
+        }
+        Qt.callLater(() => {
+            if (root.reviewPanel) {
+                root.reviewPanel.compose(kind, sel.quote);
+            }
+        });
+    }
+
     Connections {
         target: CommandManager
         function onCanUndoChanged() {
@@ -90,6 +131,9 @@ EditPage {
     //     applicationWindow().contextDrawer = tocDrawer
     // }
     Component.onDestruction: {
+        if (EditorActions.reviewPage === root) {
+            EditorActions.reviewPage = null;
+        }
         if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
             root.activeTextArea.flushTimer();
         }
@@ -436,6 +480,8 @@ EditPage {
     Item {
         id: miniTocItem
         parent: root.overlay
+        // The comments panel takes that side.
+        visible: !(root.reviewPanel && root.reviewPanel.visible)
 
         anchors.right: parent.right
         anchors.top: parent.top
@@ -1689,6 +1735,55 @@ EditPage {
                 Layout.margins: 0
             }
             Loader { sourceComponent: headingGroup }
+            Kirigami.Separator {
+                Layout.fillHeight: true
+                Layout.margins: 0
+            }
+            Loader { sourceComponent: reviewGroup }
+        }
+    }
+
+    Component {
+        id: reviewGroup
+
+        RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            ToolButton {
+                icon.name: "edit-comment"
+                text: KI18n.i18nc("@action:button", "Add Comment (Ctrl+Alt+M)")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.text: text
+                ToolTip.visible: hovered
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: root.startReview("comment")
+            }
+            ToolButton {
+                icon.name: "document-edit"
+                text: KI18n.i18nc("@action:button", "Suggest Edit")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.text: text
+                ToolTip.visible: hovered
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: root.startReview("suggest")
+            }
+            ToolButton {
+                icon.name: "dialog-messages"
+                text: root.reviewPanel && root.reviewPanel.count > 0 ? String(root.reviewPanel.count) : ""
+                checkable: true
+                checked: Config.showReview
+                display: text.length > 0 ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                ToolTip.text: KI18n.i18nc("@action:button", "Show Comments")
+                ToolTip.visible: hovered
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: {
+                    Config.showReview = !Config.showReview;
+                    Config.save();
+                }
+            }
         }
     }
 }

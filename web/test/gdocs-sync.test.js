@@ -1,0 +1,247 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FakeDocs } from '../src/gdocs/fakedocs.js';
+import { publish, syncNote, linkOf, unlink } from '../src/gdocs/sync.js';
+import { project, committed } from '../src/gdocs/project.js';
+import * as Review from '../src/review.js';
+
+const NOTE = '# Launch plan\n\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n  - vegan option\n\nSee [the brief](https://example.com/brief).\n';
+let clock = 0;
+const opts = { now: () => `2026-11-30T12:${String(clock++ % 60).padStart(2, '0')}:00Z` };
+
+async function setup(note = NOTE) {
+    const api = new FakeDocs();
+    const r = await publish(note, 'Launch plan', api, opts);
+    const docId = linkOf(r.text).docId;
+    return { api, docId, text: r.text, r };
+}
+
+const bodyOf = (text) => Review.split(text).body;
+
+test('publish: the Doc holds the note, formatted', async () => {
+    const { api, docId, text, r } = await setup();
+    assert.equal(r.status, 'synced');
+    assert.equal(api.committedText(docId), committed(project(bodyOf(text))).text);
+    assert.equal(api.text(docId), 'Launch plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\nvegan option\nSee the brief.\n');
+    const json = await api.get(docId);
+    const paras = json.tabs[0].documentTab.body.content.filter((x) => x.paragraph).map((x) => x.paragraph);
+    assert.equal(paras[0].paragraphStyle.namedStyleType, 'HEADING_1');
+    assert.ok(paras[2].bullet && paras[3].bullet && paras[4].bullet);
+    assert.equal(paras[2].bullet.listId, paras[4].bullet.listId, 'one list');
+    assert.equal(paras[4].bullet.nestingLevel, 1);
+    const friday = paras[1].elements.find((e) => e.textRun.content === 'Friday');
+    assert.equal(friday.textRun.textStyle.bold, true);
+    const link = paras[5].elements.find((e) => e.textRun.content === 'the brief');
+    assert.equal(link.textRun.textStyle.link.url, 'https://example.com/brief');
+    assert.equal(bodyOf(text), NOTE, 'the note text is unchanged');
+    // A second sync changes nothing.
+    const again = await syncNote(text, api, opts);
+    assert.equal(again.docChanged, false);
+    assert.equal(again.noteChanged, false);
+});
+
+test('text edits go both ways, and the note wins a clash', async () => {
+    const { api, docId, text } = await setup();
+    // In Google Docs: an edit in the list.
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: api.indexOf(docId, 'lunch') + 5 }, text: ' for 12' } }]));
+    // In Marknote: an edit in the first paragraph.
+    let t = text.replace('budget is 40k', 'budget is 45k');
+    let r = await syncNote(t, api, opts);
+    assert.equal(r.status, 'synced');
+    assert.match(bodyOf(r.text), /- Order lunch for 12\n/);
+    assert.match(bodyOf(r.text), /budget is 45k/);
+    assert.match(api.text(docId), /budget is 45k\.\nBook the room\nOrder lunch for 12\n/);
+    // A clash: both change "45k".
+    await api.batchUpdate(docId, [{ deleteContentRange: { range: { startIndex: api.indexOf(docId, '45k'), endIndex: api.indexOf(docId, '45k') + 3 } } }, { insertText: { location: { index: api.indexOf(docId, '45k') }, text: '50k' } }]);
+    t = r.text.replace('45k', '48k');
+    r = await syncNote(t, api, opts);
+    assert.match(bodyOf(r.text), /budget is 48k/);
+    assert.match(api.text(docId), /budget is 48k/);
+    // New paragraph typed in the Doc: a list item stays a list item; escaping.
+    const at = api.indexOf(docId, 'Book the room') + 'Book the room'.length;
+    await api.batchUpdate(docId, [{ insertText: { location: { index: at }, text: '\nBring *pens*' } }]);
+    r = await syncNote(r.text, api, opts);
+    assert.match(bodyOf(r.text), /- Book the room\n- Bring \\\*pens\\\*\n- Order lunch/);
+    assert.equal(api.committedText(docId), committed(project(bodyOf(r.text))).text);
+});
+
+test('deleting formatted text in the Doc removes its syntax too', async () => {
+    const { api, docId, text } = await setup();
+    const at = api.indexOf(docId, 'on Friday');
+    await api.batchUpdate(docId, [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 'on Friday '.length } } }]);
+    const r = await syncNote(text, api, opts);
+    assert.match(bodyOf(r.text), /The launch is and the budget/);
+    assert.doesNotMatch(bodyOf(r.text), /\*\*/);
+});
+
+test('suggestions from the Doc: shown, accepted in Marknote, accepted in the Doc', async () => {
+    const { api, docId, text } = await setup();
+    const at = api.indexOf(docId, 'Friday');
+    const res = await api.as('Ben', () => api.batchUpdate(docId, [
+        { deleteContentRange: { range: { startIndex: at, endIndex: at + 6 } } },
+    ], { writeMode: 'SUGGEST' }));
+    const gid = res.suggestionResponses[0].createdSuggestionIds[0];
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: at }, text: 'Monday' } }], { writeMode: 'SUGGEST' }));
+    let r = await syncNote(text, api, opts);
+    const body = bodyOf(r.text);
+    assert.match(body, /on \*\*\{\+\+Monday\+\+\}\{#g[\w-]+\}\{--Friday--\}\{#g[\w-]+\}\*\* and/);
+    const o = Review.overview(r.text);
+    assert.equal(o.suggestions.length, 2);
+    assert.equal(o.suggestions[0].author, 'Ben');
+    // Accept the deletion in Marknote: queued, then done in the Doc.
+    const del = o.suggestions.find((s) => s.deleted === 'Friday');
+    const t = Review.apply(r.text, { type: 'accept', id: del.id });
+    assert.deepEqual(Review.readData(t).data.google.outbox, [{ google: [gid], type: 'accept' }]);
+    r = await syncNote(t, api, opts);
+    assert.equal(api.committedText(docId).includes('Friday'), false);
+    assert.deepEqual(Review.readData(r.text).data.google.outbox, []);
+    // Accept the insertion in Google Docs.
+    const ins = Review.overview(r.text).suggestions[0];
+    await api.batchUpdate(docId, [{ acceptSuggestion: { suggestionId: Review.readData(r.text).data.suggestions[ins.id].google[0] } }]);
+    r = await syncNote(r.text, api, opts);
+    assert.match(bodyOf(r.text), /The launch is on \*\*Monday\*\* and/);
+    assert.equal(Review.overview(r.text).suggestions.length, 0);
+    assert.equal(api.committedText(docId), committed(project(bodyOf(r.text))).text);
+});
+
+test('suggestions from Marknote go to the Doc; rejected there', async () => {
+    const { api, docId, text } = await setup();
+    const from = bodyOf(text).indexOf('40k');
+    let t = Review.apply(text, { type: 'suggest', from, to: from + 3, insert: '45k', id: 's1', author: 'Ann', time: '2026-11-30T12:00:00Z' });
+    let r = await syncNote(t, api, opts);
+    const g = Review.readData(r.text).data.suggestions.s1.google;
+    assert.equal(g.length, 2);
+    assert.match(api.text(docId), /40k45k|45k40k/);
+    assert.equal(api.committedText(docId).includes('45k'), false);
+    for (const id of g) await api.batchUpdate(docId, [{ rejectSuggestion: { suggestionId: id } }]);
+    r = await syncNote(r.text, api, opts);
+    assert.match(bodyOf(r.text), /budget is 40k\./);
+    assert.equal(Review.overview(r.text).suggestions.length, 0);
+    // Nothing more to do.
+    const again = await syncNote(r.text, api, opts);
+    assert.equal(again.docChanged, false);
+});
+
+test('comments go both ways: threads, replies, resolve, delete', async () => {
+    const { api, docId, text } = await setup();
+    // A comment in the Doc.
+    const at = api.indexOf(docId, '40k');
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertComment: { content: 'Is this confirmed?', range: { startIndex: at, endIndex: at + 3 } } }]));
+    let r = await syncNote(text, api, opts);
+    let o = Review.overview(r.text);
+    assert.equal(o.comments.length, 1);
+    const c = o.comments[0];
+    assert.equal(c.quote, '40k');
+    assert.equal(c.posts[0].author, 'Ben');
+    assert.match(bodyOf(r.text), /\{==40k==\}\{#g/);
+    // Reply and comment in Marknote.
+    let t = Review.apply(r.text, { type: 'reply', id: c.id, author: 'Ann', time: '2026-11-30T13:00:00Z', text: 'Yes.' });
+    const from = bodyOf(t).indexOf('Book the room');
+    t = Review.apply(t, { type: 'comment', from, to: from + 13, id: 'c1', author: 'Ann', time: '2026-11-30T13:01:00Z', text: 'Which room?' });
+    r = await syncNote(t, api, opts);
+    let json = await api.get(docId);
+    assert.equal(json.comments.length, 2);
+    assert.deepEqual(json.comments[0].replies.map((x) => x.content), ['Yes.']);
+    const mine = json.comments.find((x) => x.headPost.content === 'Which room?');
+    assert.ok(mine);
+    const anchor = json.tabs[0].documentTab.commentAnchors[mine.anchorId].ranges[0];
+    assert.equal(api.text(docId).slice(anchor.startIndex - 1, anchor.endIndex - 1), 'Book the room');
+    // Resolved in the Doc → resolved in the note.
+    await api.as('Ben', () => api.batchUpdate(docId, [{ addCommentReply: { commentId: json.comments[0].commentId, post: { content: 'Thanks', commentAction: 'RESOLVE' } } }]));
+    r = await syncNote(r.text, api, opts);
+    o = Review.overview(r.text);
+    const ben = o.comments.find((x) => x.posts[0].author === 'Ben');
+    assert.equal(ben.status, 'resolved');
+    assert.deepEqual(ben.posts.map((x) => x.text), ['Is this confirmed?', 'Yes.', 'Thanks']);
+    // Resolved in the note → resolved in the Doc; deleted in the note → deleted in the Doc.
+    t = Review.apply(r.text, { type: 'resolve', id: 'c1' });
+    r = await syncNote(t, api, opts);
+    json = await api.get(docId);
+    assert.equal(json.comments.find((x) => x.headPost.content === 'Which room?').status, 'RESOLVED');
+    t = Review.apply(r.text, { type: 'deleteComment', id: 'c1' });
+    r = await syncNote(t, api, opts);
+    json = await api.get(docId);
+    assert.equal(json.comments.length, 1);
+    // Deleted in the Doc (Ben's thread; deleted by Ben) → gone from the note.
+    await api.as('Ben', () => api.batchUpdate(docId, [{ deleteComment: { commentId: json.comments[0].commentId } }]));
+    r = await syncNote(r.text, api, opts);
+    assert.equal(Review.overview(r.text).comments.length, 0);
+    assert.doesNotMatch(bodyOf(r.text), /\{==/);
+});
+
+test('deleting someone else\'s thread in Marknote resolves it in the Doc', async () => {
+    const { api, docId, text } = await setup();
+    const at = api.indexOf(docId, 'Launch');
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertComment: { content: 'Title?', range: { startIndex: at, endIndex: at + 6 } } }]));
+    let r = await syncNote(text, api, opts);
+    const id = Review.overview(r.text).comments[0].id;
+    r = await syncNote(Review.apply(r.text, { type: 'deleteComment', id }), api, opts);
+    const json = await api.get(docId);
+    assert.equal(json.comments[0].status, 'RESOLVED');
+});
+
+test('unlink removes Google ids and the link', async () => {
+    const { text } = await setup();
+    const u = unlink(text);
+    assert.equal(linkOf(u), null);
+    assert.equal(u, NOTE);
+});
+
+test('a note published with comments and suggestions takes them along', async () => {
+    let note = NOTE;
+    const from = note.indexOf('budget');
+    note = Review.apply(note, { type: 'comment', from, to: from + 6, id: 'c1', author: 'Ann', time: 't', text: 'Check' });
+    const f2 = Review.split(note).body.indexOf('Book');
+    note = Review.apply(note, { type: 'suggest', from: f2, to: f2 + 4, insert: 'Reserve', id: 's1', author: 'Ann', time: 't' });
+    const { api, docId, text } = await setup(note);
+    const json = await api.get(docId);
+    assert.equal(json.comments.length, 1);
+    assert.equal(json.suggestions.length, 2);
+    assert.equal(api.committedText(docId), committed(project(bodyOf(text))).text);
+    const again = await syncNote(text, api, opts);
+    assert.equal(again.docChanged, false);
+});
+
+test('random edits on both sides converge', async () => {
+    let seed = 11;
+    const rnd = (n) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+    const words = ['alpha', 'beta', 'gamma', 'delta', '**bold**', '*it*', 'x', 'yes', 'no'];
+    const { api, docId, text } = await setup();
+    let t = text;
+    for (let round = 0; round < 60; ++round) {
+        // Marknote: replace or insert a word in a random text line.
+        if (rnd(2)) {
+            const { body, data } = Review.split(t);
+            const lines = body.split('\n');
+            const candidates = lines.map((l, i) => i).filter((i) => /^(The |- |See )/.test(lines[i]));
+            const li = candidates[rnd(candidates.length)];
+            const parts = lines[li].split(' ');
+            const k = 1 + rnd(Math.max(1, parts.length - 1));
+            if (rnd(3) === 0 && parts.length > 3) parts.splice(k, 1);
+            else parts.splice(k, 0, words[rnd(words.length)]);
+            lines[li] = parts.join(' ');
+            t = Review.join(lines.join('\n'), data);
+        }
+        // Google Docs: insert or delete a word somewhere in the body (not the last newline).
+        if (rnd(2)) {
+            const doc = api.text(docId);
+            const spaces = [...doc.matchAll(/ /g)].map((m) => m.index);
+            if (spaces.length) {
+                const at = spaces[rnd(spaces.length)];
+                if (rnd(3) === 0) {
+                    const end = doc.indexOf(' ', at + 1);
+                    if (end > at && !doc.slice(at, end).includes('\n')) await api.as('Ben', () => api.batchUpdate(docId, [{ deleteContentRange: { range: { startIndex: at + 1, endIndex: end + 1 } } }]));
+                } else {
+                    await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: at + 1 }, text: ' ' + ['red', 'green', 'blue'][rnd(3)] } }]));
+                }
+            }
+        }
+        const r = await syncNote(t, api, opts);
+        assert.equal(r.status, 'synced', `round ${round}`);
+        t = r.text;
+        assert.equal(api.committedText(docId), committed(project(Review.split(t).body)).text, `round ${round}`);
+    }
+});

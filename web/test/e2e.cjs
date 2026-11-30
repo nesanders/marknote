@@ -657,6 +657,204 @@ async function demoDatabase(browser, errors) {
     await ctx.close();
 }
 
+// Selects `word` (its n-th occurrence) in the rendered note, as a mouse would.
+async function selectWord(page, word, n = 0) {
+    await page.evaluate(([w, k]) => {
+        const art = document.querySelector('.rendered');
+        const walker = document.createTreeWalker(art, NodeFilter.SHOW_TEXT);
+        let seen = 0;
+        for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+            let i = t.data.indexOf(w);
+            while (i >= 0) {
+                if (seen++ === k) {
+                    const r = document.createRange();
+                    r.setStart(t, i);
+                    r.setEnd(t, i + w.length);
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(r);
+                    art.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+                    return;
+                }
+                i = t.data.indexOf(w, i + 1);
+            }
+        }
+        throw new Error('not found: ' + w);
+    }, [word, n]);
+}
+
+async function demoReview(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Launch plan');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nThe launch is on Friday and the budget is 40k.\n\nShip the **beta** build first, then the beta notes.\n');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered p');
+    const source = async () => {
+        await page.getByRole('button', { name: 'Edit note' }).click();
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const text = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.getByRole('button', { name: 'Done editing' }).click();
+        await page.waitForSelector('.rendered p');
+        return text;
+    };
+
+    // A comment on a word selected in the rendered note, via the bubble.
+    await selectWord(page, '40k');
+    await page.click('.rv-bubble button:has-text("Comment")');
+    await page.waitForFunction(() => document.activeElement?.classList.contains('rv-name')); // focused first: no name yet
+    await page.fill('.rv-composer .rv-name', 'Ann');
+    await page.fill('.rv-composer textarea', 'Is this confirmed?');
+    await page.click('.rv-composer button[type=submit]');
+    await page.waitForSelector('.rendered mark.rv-anchor');
+    assert.equal(await page.textContent('.rendered mark.rv-anchor'), '40k');
+    await page.waitForSelector('.rv-thread .rv-author:has-text("Ann")');
+
+    // A suggested replacement: the second "beta" (plain text, in the same paragraph as a bold one).
+    await selectWord(page, 'beta', 1);
+    await page.click('.rv-bubble button:has-text("Suggest")');
+    await page.fill('.rv-composer input[aria-label="Replace with"]', 'release');
+    await page.click('.rv-composer button[type=submit]');
+    await page.waitForSelector('.rendered ins.rv-ins');
+    assert.equal(await page.textContent('.rendered del.rv-del'), 'beta');
+    assert.equal(await page.textContent('.rendered ins.rv-ins'), 'release');
+    assert.equal(await page.textContent('.rendered strong'), 'beta'); // the bold one untouched
+    // Another, to reject: "Friday" → "Monday".
+    await selectWord(page, 'Friday');
+    await page.click('.rv-bubble button:has-text("Suggest")');
+    await page.fill('.rv-composer input[aria-label="Replace with"]', 'Monday');
+    await page.click('.rv-composer button[type=submit]');
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 2);
+    assert.equal(await page.textContent('.rv-toggle .badge'), '3');
+    await shot(page, 'review-panel');
+
+    let text = await source();
+    assert.match(text, /\{==40k==\}\{#c[a-z0-9]{8}\}/);
+    assert.match(text, /\{--beta--\}\{#(s[a-z0-9]{8})\}\{\+\+release\+\+\}\{#\1\} notes/);
+    assert.match(text, /<!-- marknote-review \{"comments":/);
+
+    // Reply, accept one suggestion, reject the other, resolve the thread.
+    await page.fill('.rv-thread .rv-reply input', 'Yes, signed off.');
+    await page.press('.rv-thread .rv-reply input', 'Enter');
+    await page.waitForSelector('.rv-thread .rv-post:nth-child(3)');
+    await page.locator('.rv-suggestion', { hasText: 'release' }).getByRole('button', { name: 'Accept' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 1);
+    await page.locator('.rv-suggestion').getByRole('button', { name: 'Reject' }).click();
+    await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
+    await page.getByRole('button', { name: 'Resolve' }).click();
+    await page.waitForSelector('.rendered mark.rv-anchor.rv-resolved');
+    text = await source();
+    assert.match(text, /The launch is on Friday and the budget is \{==40k==\}/);
+    assert.match(text, /then the release notes\./);
+    assert.match(text, /"status":"resolved"/);
+    assert.doesNotMatch(text, /"suggestions"/);
+
+    // In the editor: select with the keyboard, comment from the format bar.
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-live');
+    // The data line is hidden in live mode.
+    assert.equal(await page.locator('.cm-line', { hasText: 'marknote-review' }).count(), 0);
+    await page.locator('.cm-line', { hasText: 'Ship the' }).click();
+    await page.keyboard.press('Home');
+    for (let i = 0; i < 4; ++i) await page.keyboard.press('Shift+ArrowRight');
+    await page.click('.format-bar [aria-label="Comment on the selection"]');
+    await page.fill('.rv-composer textarea', 'Who ships it?');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForSelector('.cm-rv-anchor');
+    await shot(page, 'review-editor');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.rendered mark.rv-anchor')].some((m) => m.textContent === 'Ship'));
+    await shot(page, 'review-rendered');
+    await ctx.close();
+}
+
+async function demoGoogleDoc(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Shared plan');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered p');
+    // Publish from the comments panel.
+    await page.click('.rv-toggle');
+    await page.click('.rv-gdoc button:has-text("Share as Google Doc")');
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    const docId = await page.evaluate(() => [...window.marknoteDemo.docs.docs.keys()][0]);
+    const docText = () => page.evaluate((id) => window.marknoteDemo.docs.text(id), docId);
+    assert.equal(await docText(), 'Shared plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\n');
+    assert.match(await page.getAttribute('.rv-gdoc-link', 'href'), new RegExp(`/document/d/${docId}/edit`));
+
+    // Ben, in Google Docs: a comment, a suggested replacement, and a typed edit.
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        await docs.as('Ben', async () => {
+            let at = docs.indexOf(id, '40k');
+            await docs.batchUpdate(id, [{ insertComment: { content: 'Is this confirmed?', range: { startIndex: at, endIndex: at + 3 } } }]);
+            at = docs.indexOf(id, 'Friday');
+            await docs.batchUpdate(id, [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 6 } } }], { writeMode: 'SUGGEST' });
+            await docs.batchUpdate(id, [{ insertText: { location: { index: at }, text: 'Monday' } }], { writeMode: 'SUGGEST' });
+            at = docs.indexOf(id, 'lunch') + 5;
+            await docs.batchUpdate(id, [{ insertText: { location: { index: at }, text: ' for 12' } }]);
+        });
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForSelector('.rv-thread .rv-author:has-text("Ben")');
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 2);
+    await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Order lunch for 12'));
+    assert.equal(await page.textContent('.rendered mark.rv-anchor'), '40k');
+    await shot(page, 'gdoc-panel');
+
+    // In Marknote: reply, accept both suggestions; they reach the Doc.
+    await page.fill('.rv-thread .rv-reply input', 'Yes, signed off.');
+    await page.press('.rv-thread .rv-reply input', 'Enter');
+    await page.getByRole('button', { name: 'Accept all' }).click();
+    await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForFunction(async (id) => {
+        const d = window.marknoteDemo.docs;
+        const j = await d.get(id);
+        return d.committedText(id).includes('on Monday and') && j.comments[0]?.replies?.some((r) => r.content === 'Yes, signed off.');
+    }, docId);
+    // Ben resolves the thread in Google Docs: resolved here.
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        const j = await docs.get(id);
+        await docs.as('Ben', () => docs.batchUpdate(id, [{ addCommentReply: { commentId: j.comments[0].commentId, post: { content: 'Great', commentAction: 'RESOLVE' } } }]));
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForSelector('.rendered mark.rv-anchor.rv-resolved');
+
+    // Typing in Marknote reaches the Doc on its own (the sync after edits).
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-live');
+    await page.locator('.cm-line', { hasText: 'Book the room' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' at noon');
+    await page.waitForFunction(async (id) => window.marknoteDemo.docs.committedText(id).includes('Book the room at noon'), docId, { timeout: 15000 });
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Book the room at noon'));
+    await page.waitForTimeout(3000); // a sync after leaving the editor keeps it
+    assert.match(await page.textContent('.rendered'), /Book the room at noon/);
+    await shot(page, 'gdoc-synced');
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1074,7 +1272,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo google doc', demoGoogleDoc], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

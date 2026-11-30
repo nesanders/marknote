@@ -15,8 +15,19 @@ import { Editor, actions } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
 import { UnlockForm } from './dialogs.jsx';
 import { LockedError } from '../library.js';
+import * as Review from '../review.js';
+import { ReviewPanel, openCount } from './ReviewPanel.jsx';
+import { findRef } from './reviewedit.js';
+import { dispatchBody } from './todoedit.js';
+import { publish, syncNote, unlink, linkOf, docUrl } from '../gdocs/sync.js';
 
 const SAVE_DELAY = 1200;
+
+const countOf = (hay, needle) => {
+    let n = 0;
+    for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) ++n;
+    return n;
+};
 
 export function formatCreated(date) {
     if (!date) return '';
@@ -36,7 +47,8 @@ export function formatCreated(date) {
  * One note: metadata strip, rendered Markdown, or the source editor.
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
-export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale }) {
+export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
+    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {} }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
@@ -199,6 +211,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     }, [editing]);
 
     const onChange = (body) => {
+        setDocText(body);
         pending.current = body;
         setStatus('Editing…');
         clearTimeout(timer.current);
@@ -298,6 +311,11 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             if (body !== null) await saveBody(body);
             return;
         }
+        const rv = e.target.closest('[data-rv]');
+        if (rv && !window.getSelection()?.toString()) {
+            setActiveRef(rv.dataset.rv);
+            setShowReview(true);
+        }
         const link = e.target.closest('a[data-note-link]');
         if (link) {
             e.preventDefault();
@@ -327,12 +345,233 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         saveBody(body);
     };
 
+    // ---- Comments and suggested edits (docs/review.md) ----
+    const [docText, setDocText] = useState(null); // the editor's text, while editing
+    useEffect(() => setDocText(null), [editing, item.id]);
+    const reviewText = editing && docText !== null ? docText : split.body;
+    const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
+    const [activeRef, setActiveRef] = useState(null);
+    const [panelWanted, setPanelWanted] = useState(false); // opened by hand on a note with nothing in it yet
+    const [bubble, setBubble] = useState(null); // {x, y}: Comment/Suggest beside a selection in the rendered note
+    const mainRef = useRef(null);
+    const reviewCount = useMemo(() => openCount(reviewText), [reviewText]);
+    const hasReview = useMemo(() => reviewText.includes('marknote-review') || Review.parseMarks(reviewText).length > 0, [reviewText]);
+    const reviewOpen = text !== undefined && (Boolean(composer) || (showReview && (hasReview || panelWanted)));
+    const toggleReview = () => {
+        if (reviewOpen) {
+            setComposer(null);
+            setPanelWanted(false);
+            setShowReview(false);
+        } else {
+            setShowReview(true);
+            setPanelWanted(true);
+        }
+    };
+
+    /** Applies a review operation to the editor (one undo step) or the saved note. */
+    const applyReview = (op) => {
+        const view = viewRef.current;
+        const current = editing && view ? view.state.doc.toString() : split.body;
+        const body = Review.apply(current, op);
+        if (body === null) {
+            toast('That cannot be done here: the text may have changed.', 'warning');
+            return false;
+        }
+        if (editing && view) dispatchBody(view, body);
+        else saveBody(body);
+        return true;
+    };
+
+    /** The selected text as a range of the body: {from, to, quote}, or a message why not. */
+    const selectionRange = (kind) => {
+        const view = viewRef.current;
+        if (editing && view) {
+            const { from, to } = view.state.selection.main;
+            const quote = view.state.sliceDoc(from, to);
+            if (quote.includes('\n')) return 'Select text within one paragraph line.';
+            if (from === to && kind === 'comment') return 'Select the text to comment on.';
+            return { from, to, quote };
+        }
+        const sel = window.getSelection();
+        const article = articleRef.current;
+        if (!sel || sel.isCollapsed || !article || !article.contains(sel.anchorNode)) return kind === 'comment' ? 'Select the text to comment on.' : 'Select the text to change.';
+        const raw = sel.toString();
+        const quote = raw.trim();
+        if (!quote) return 'Select some text.';
+        if (/\n/.test(quote)) return 'Select text within one paragraph line.';
+        const body = split.body;
+        const el = (n) => (n.nodeType === 1 ? n : n.parentElement);
+        const block = el(sel.getRangeAt(0).startContainer)?.closest('[data-sl]');
+        let lo = 0;
+        let hi = body.length;
+        let nth = 0;
+        if (block && article.contains(block)) {
+            const [a, b] = block.dataset.sl.split(',').map(Number);
+            const ls = Review.lines(body);
+            lo = ls[a]?.start ?? 0;
+            hi = ls[Math.max(a, b - 1)]?.end ?? body.length;
+            const before = document.createRange();
+            before.setStart(block, 0);
+            before.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+            const lead = raw.length - raw.trimStart().length;
+            nth = countOf(before.toString() + raw.slice(0, lead), quote);
+        }
+        const hits = [];
+        for (let i = body.indexOf(quote, lo); i >= 0 && i + quote.length <= hi; i = body.indexOf(quote, i + 1)) hits.push(i);
+        const at = hits.length === 1 ? hits[0] : hits[nth];
+        if (at === undefined) return 'Formatted text cannot be matched here: edit the note (✎) and select it there.';
+        return { from: at, to: at + quote.length, quote };
+    };
+
+    const startCompose = (kind) => {
+        const r = selectionRange(kind);
+        setBubble(null);
+        if (typeof r === 'string') {
+            toast(r, 'info');
+            return;
+        }
+        setActiveRef(null);
+        setComposer({ kind, ...r });
+    };
+
+    const submitCompose = (value, who) => {
+        const c = composer;
+        const view = viewRef.current;
+        const current = editing && view ? view.state.doc.toString() : split.body;
+        if (current.slice(c.from, c.to) !== c.quote) {
+            toast('The text changed meanwhile: select it again.', 'warning');
+            setComposer(null);
+            return;
+        }
+        const id = Review.newId(c.kind === 'comment' ? 'c' : 's');
+        const op = c.kind === 'comment'
+            ? { type: 'comment', from: c.from, to: c.to, id, author: who, time: Review.now(), text: value }
+            : { type: 'suggest', from: c.from, to: c.to, insert: value, id, author: who, time: Review.now() };
+        if (applyReview(op)) {
+            setComposer(null);
+            setActiveRef(id);
+        }
+    };
+
+    /** Scrolls the note to a thread or suggestion. */
+    const showRef = (ref) => {
+        setActiveRef(ref);
+        const view = viewRef.current;
+        if (editing && view) {
+            const m = findRef(view.state.doc.toString(), ref);
+            if (m) view.dispatch({ selection: { anchor: m.from }, scrollIntoView: true });
+            return;
+        }
+        articleRef.current?.querySelector(`[data-rv="${CSS.escape(ref)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+
+    // The active thread's text is outlined in the rendered note.
+    useLayoutEffect(() => {
+        const a = articleRef.current;
+        if (editing || !a) return;
+        a.querySelectorAll('.rv-active').forEach((n) => n.classList.remove('rv-active'));
+        if (activeRef) a.querySelectorAll(`[data-rv="${CSS.escape(activeRef)}"]`).forEach((n) => n.classList.add('rv-active'));
+    }, [activeRef, html, editing]);
+
+    // Comment/Suggest beside a selection in the rendered note.
+    const onSelectEnd = () => {
+        setTimeout(() => {
+            const sel = window.getSelection();
+            const a = articleRef.current;
+            const main = mainRef.current;
+            if (!sel || sel.isCollapsed || !a || !main || !a.contains(sel.anchorNode) || !sel.toString().trim()) return setBubble(null);
+            const r = sel.getRangeAt(0).getBoundingClientRect();
+            const m = main.getBoundingClientRect();
+            setBubble({ x: Math.min(Math.max(8, r.left - m.left + r.width / 2), m.width - 8), y: r.top - m.top });
+        }, 0);
+    };
+
+    // ---- Google Docs link (docs/gdocs.md) ----
+    const link = useMemo(() => linkOf(reviewText), [reviewText]);
+    const [gstate, setGstate] = useState({ status: 'idle', at: null, error: '', busy: false });
+    const syncing = useRef(false);
+    const syncAgain = useRef(null);
+    const currentBody = () => (editing && viewRef.current ? viewRef.current.state.doc.toString() : bodyRef.current);
+    /** Puts a body from the sync in place, unless the note changed meanwhile (then the next sync merges). */
+    const adopt = (input, next) => {
+        if (next === input) return true;
+        if (currentBody() !== input) return false;
+        if (editing && viewRef.current) dispatchBody(viewRef.current, next);
+        else saveBody(next);
+        return true;
+    };
+    const runSync = async (how = (input) => syncNote(input, library.docs)) => {
+        if (!library.docs || syncing.current) return;
+        syncing.current = true;
+        setGstate((g) => ({ ...g, status: 'syncing', error: '' }));
+        const input = currentBody();
+        try {
+            const r = await how(input);
+            const placed = r.noteChanged ? adopt(input, r.text) : true;
+            setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
+            if (!placed || r.status === 'pending') schedule(1500);
+        } catch (e) {
+            const offline = e?.name === 'OfflineError' || /offline/i.test(e?.message ?? '');
+            setGstate((g) => ({ ...g, status: offline ? 'offline' : 'error', error: offline ? '' : e.message, busy: false }));
+        } finally {
+            syncing.current = false;
+        }
+    };
+    const schedule = (ms) => {
+        clearTimeout(syncAgain.current);
+        syncAgain.current = setTimeout(() => runSync(), ms);
+    };
+    // While a linked note is open: now, then every 10 s (when the page is visible), and soon after edits.
+    useEffect(() => {
+        if (!link || !library.docs || library.isLockedNote?.(item.id)) return undefined;
+        runSync();
+        const t = setInterval(() => document.visibilityState !== 'hidden' && runSync(), 10000);
+        return () => {
+            clearInterval(t);
+            clearTimeout(syncAgain.current);
+        };
+    }, [link?.docId, item.id, editing]);
+    useEffect(() => {
+        if (link) schedule(2500);
+    }, [reviewText]);
+    const gdocs = !library.docs ? null : link ? {
+        linked: true,
+        url: docUrl(link.docId),
+        status: gstate.status === 'idle' ? 'syncing' : gstate.status,
+        at: gstate.at,
+        error: gstate.error,
+        onSync: () => runSync(),
+        onUnlink: () => {
+            if (!confirm('Stop syncing this note with its Google Doc? The Doc stays as it is.')) return;
+            const input = currentBody();
+            adopt(input, unlink(input));
+            setGstate({ status: 'idle', at: null, error: '', busy: false });
+        },
+    } : {
+        linked: false,
+        busy: gstate.busy,
+        error: gstate.error,
+        disabled: library.vault ? 'Notes in encrypted notebooks cannot be published: the Doc would hold their text unencrypted.' : '',
+        onPublish: async () => {
+            if (library.vault) return;
+            setGstate({ status: 'syncing', at: null, error: '', busy: true });
+            await runSync((input) => publish(input, item.title, library.docs));
+        },
+    };
+
+    const onNoteKey = (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') {
+            e.preventDefault();
+            startCompose('comment');
+        }
+    };
+
     const locked = text === undefined && library.locked;
     const meta = FM.parse(split.raw);
     const created = meta.created ?? item.created;
 
     return (
-        <section class="note-panel" aria-label={item.title}>
+        <section class="note-panel" aria-label={item.title} onKeyDown={onNoteKey}>
             <header class="toolbar">
                 {showBack && <button class="icon-button" onClick={onBack} aria-label="Back to notes"><Icon name="back" /></button>}
                 {panels && (!panels.sidebar || !panels.tree) && (
@@ -363,6 +602,12 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                             </div>
                         )}
                     </span>
+                )}
+                {!locked && (
+                    <button class={'icon-button rv-toggle' + (reviewOpen ? ' active' : '')} aria-pressed={reviewOpen} aria-label="Comments"
+                        title={reviewCount ? `Comments and suggested edits (${reviewCount} open)` : 'Comments and suggested edits'} onClick={toggleReview}>
+                        <Icon name="comment" />{reviewCount > 0 && <span class="badge">{reviewCount}</span>}
+                    </button>
                 )}
                 {panels && (
                     <button class={'icon-button' + (panels.focus ? ' active' : '')} aria-pressed={panels.focus} aria-label="Focus Mode" title="Focus Mode: the note alone"
@@ -399,7 +644,9 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                 </div>
             )}
             {text === undefined && !error && !locked && <p class="hint pad">Loading…</p>}
-            {text !== undefined && (editing ? (
+            {text !== undefined && <div class="note-row">
+            <div class="note-main" ref={mainRef}>
+            {editing ? (
                 <>
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
@@ -439,9 +686,11 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                         {/* The desktop's formatting bar, in its order: text style, lists, insert. */}
                         {[['bold', 'Bold (Ctrl+B)'], ['italic', 'Italic (Ctrl+I)'], ['strike', 'Strikethrough'], ['code', 'Code'], '|',
                             ['heading', 'Heading'], ['bullet', 'Bulleted list', 'list'], ['numbered', 'Numbered list'], ['task', 'Checklist', 'checklist'], ['quote', 'Quote'], '|',
-                            ['link', 'Link'], ['image', 'Image'], ['table', 'Table']].map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : (
+                            ['link', 'Link'], ['image', 'Image'], ['table', 'Table'], '|',
+                            ['comment', 'Comment on the selection (Ctrl+Alt+M)'], ['suggest', 'Suggest an edit to the selection']].map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : (
                             <button class="icon-button" aria-label={b[1].replace(/ \(.*/, '')} title={b[1]} onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => (b[0] === 'image' ? fileInput.current?.click()
+                                onClick={() => (b[0] === 'comment' || b[0] === 'suggest' ? startCompose(b[0])
+                                    : b[0] === 'image' ? fileInput.current?.click()
                                     : b[0] === 'table' ? viewRef.current && applyBlockType(viewRef.current, 'Table')
                                         : viewRef.current && actions[b[0]](viewRef.current))}>
                                 <Icon name={b[2] ?? b[0]} />
@@ -466,8 +715,22 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                         addFiles(files, empty ? { line: Number(empty.dataset.line) } : null);
                     }} onToggleCapture={onToggleDetails}
                     onDblClick={(e) => !e.target.closest('a,input,button,summary') && setEditing(true)}
+                    onMouseUp={onSelectEnd} onKeyUp={onSelectEnd}
                     dangerouslySetInnerHTML={{ __html: html || '<p class="hint">Empty note. Tap ✎ to write.</p>' }} />
-            ))}
+            )}
+            {bubble && !editing && (
+                <div class="rv-bubble" style={{ left: `${bubble.x}px`, top: `${bubble.y}px` }} onMouseDown={(e) => e.preventDefault()}>
+                    <button class="text-button" onClick={() => startCompose('comment')}><Icon name="comment" size={16} /> Comment</button>
+                    <button class="text-button" onClick={() => startCompose('suggest')}><Icon name="suggest" size={16} /> Suggest</button>
+                </div>
+            )}
+            </div>
+            {reviewOpen && (
+                <ReviewPanel text={reviewText} onOp={applyReview} onShow={showRef} active={activeRef}
+                    onClose={toggleReview} composer={composer} onCompose={submitCompose} onCancelCompose={() => setComposer(null)}
+                    name={reviewName} setName={setReviewName} gdocs={gdocs} />
+            )}
+            </div>}
             <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"
                 onChange={(e) => {
                     addFiles([...e.target.files]);

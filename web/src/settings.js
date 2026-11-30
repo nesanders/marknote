@@ -23,6 +23,8 @@ export const defaults = {
     showSidebar: true,
     showTree: true,
     focusMode: false, // the note alone (both panels hidden), like the desktop's Focus Mode
+    reviewName: '', // the author of comments and suggested edits
+    showReview: true, // the comments panel beside notes that have comments or suggestions
     autoLockMinutes: 15, // encrypted notebooks: lock after this idle time (0: never)
 };
 

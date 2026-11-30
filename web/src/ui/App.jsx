@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as Auth from '../auth.js';
 import { DriveApi } from '../drive.js';
 import { FakeDrive, seedDemo, seedEncryptedDemo } from '../fakedrive.js';
+import { FakeDocs } from '../gdocs/fakedocs.js';
+import { DocsApi } from '../gdocs/docsapi.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
@@ -238,6 +240,9 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                     </select>
                 </label>
             </div>
+            <label class="field" title="Shown on your comments and suggested edits"><span>Your name (on comments)</span>
+                <input type="text" value={settings.reviewName ?? ''} placeholder="Anonymous" onChange={(e) => setSettings({ ...settings, reviewName: e.target.value.trim() })} />
+            </label>
             <label class="check"><input type="checkbox" checked={settings.showTags} onChange={(e) => setSettings({ ...settings, showTags: e.target.checked })} /> Show tags in the list</label>
             <label class="check"><input type="checkbox" checked={settings.showCreated} onChange={(e) => setSettings({ ...settings, showCreated: e.target.checked })} /> Show created date in the list</label>
 
@@ -855,7 +860,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath}
             onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}
             panels={wide ? { sidebar: showSidebar, tree: showTree, focus: settings.focusMode, toggle: togglePanel, toggleFocus } : null}
-            fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))} />
+            fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))}
+            reviewName={settings.reviewName ?? ''} setReviewName={(v) => setSettings((x) => ({ ...x, reviewName: v }))}
+            showReview={settings.showReview} setShowReview={(v) => setSettings((x) => ({ ...x, showReview: v }))} />
     ) : (
         <section class="note-panel empty"><p class="hint">{notebook ? 'Choose a note, or create one with +.' : 'Choose a notebook.'}</p></section>
     );
@@ -909,14 +916,19 @@ export function App() {
                 drive.ready = null;
             });
             drive.latency = 120;
-            return new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
+            const lib = new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
+            lib.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
+            window.marknoteDemo = { drive, docs: lib.docs }; // for the end-to-end tests
+            return lib;
         }
-        return new Library({
+        const lib = new Library({
             drive: new DriveApi(() => Auth.token()),
             store: createStore(),
             rootPath: settings.rootPath,
             extraNotebooks: settings.extraNotebooks,
         });
+        lib.docs = new DocsApi(() => Auth.token());
+        return lib;
     }, [phase === 'ready']);
 
     useEffect(() => {

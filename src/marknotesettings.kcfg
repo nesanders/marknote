@@ -26,6 +26,14 @@ SPDX-License-Identifier: LGPL-2.0-or-later
       <label>Show the note list next to the editor</label>
       <default>true</default>
     </entry>
+    <entry name="reviewName" type="String">
+      <label>Name comments and suggested edits are signed with (empty: the system user's name)</label>
+      <default></default>
+    </entry>
+    <entry name="showReview" type="Bool">
+      <label>Show the comments panel next to the editor</label>
+      <default>false</default>
+    </entry>
     <entry name="sidebarWidth" type="Int">
       <label>Width of the expanded notebooks sidebar in pixels (0: default)</label>
       <default>0</default>

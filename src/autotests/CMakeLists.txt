@@ -111,6 +111,19 @@ ecm_add_test(databasetest.cpp
 )
 target_compile_definitions(databasetest PRIVATE DATABASE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/database.json")
 
+ecm_add_test(reviewtest.cpp
+    TEST_NAME reviewtest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+target_compile_definitions(reviewtest PRIVATE REVIEW_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/review.json")
+
+ecm_add_test(gdocstest.cpp
+    TEST_NAME gdocstest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
 ecm_add_test(attachmenttest.cpp
     TEST_NAME attachmenttest
     LINK_LIBRARIES marknote_static Qt::Test

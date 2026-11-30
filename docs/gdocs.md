@@ -1,0 +1,109 @@
+# Google Docs link
+
+A note can be published as a Google Doc and kept in sync with it, so people
+without Marknote can read it, comment and suggest edits in Google Docs. Their
+comments and suggestions show up in Marknote (docs/review.md), and those made in
+Marknote show up in the Doc. Accepting, rejecting, replying and resolving work
+from either side. Edits to the text sync both ways.
+
+The note stays the original. The Doc is a formatted copy of it.
+
+## Requirements
+
+- The Google Docs API must be enabled in the Google Cloud project whose OAuth
+  client Marknote uses. This is a console setting, and no ids live in this
+  repository.
+- No extra scope is needed. With `drive.file`, Marknote can read and change
+  Docs that it created.
+- Notes in encrypted notebooks cannot be published, because the Doc would hold
+  their plain text.
+
+## The link
+
+The link is stored in the note's review data (docs/review.md) under `google`:
+
+```json
+"google": {
+  "docId": "1AbC…",
+  "base": "The text both sides agreed on at the last sync",
+  "revision": "…",
+  "synced": "2026-11-30T17:02:00Z",
+  "outbox": [{"type": "accept", "google": ["suggest.x1"]}]
+}
+```
+
+- `base` is the Doc's *committed* text at the last sync: its text with every
+  pending suggestion rejected.
+- `outbox` holds actions taken in Marknote that the Doc does not have yet and
+  that cannot be read back from the note. These are accepting or rejecting a
+  linked suggestion, and deleting a linked thread. Any app can add to it; the
+  next sync sends them.
+- Linked threads and suggestions carry Google's ids:
+  - A thread has `"google": "<commentId>"` and `"gstatus"`, its status at the
+    last sync.
+  - A post has `"google": "<postId>"`.
+  - A suggestion has `"google": ["<suggestionId>", …]`.
+
+Removing the `google` key unlinks the note. The Doc is left as it is.
+
+## How the note maps to the Doc
+
+The Doc shows the note's text, one Doc paragraph per Markdown block:
+
+| Markdown | Doc |
+| --- | --- |
+| `#` … `######` heading | Heading 1–6 |
+| `-`, `*`, `+` and `1.` list items (nesting by indent) | bulleted and numbered lists |
+| `- [ ]` items | checkbox list |
+| `>` quote | indented paragraph |
+| fenced code, table rows | monospace paragraphs, one per line, as written |
+| `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
+| `![alt](src)` | its alt text |
+| soft line break inside a paragraph | line break (U+000B) |
+| comment lines (`<!-- … -->`: to-do and database markers, the review data), fence lines, `---` rules | not shown |
+
+Comment anchors become the comment's range. Suggestion markers become the
+suggestion's text, suggested in the Doc.
+
+## A sync
+
+A sync runs when a linked note is opened, every few seconds while it stays open,
+and shortly after it changes. Each sync:
+
+1. **Sends the outbox.** Accepts and rejects suggestions, deletes threads.
+2. **Pulls resolved suggestions.** A linked suggestion the Doc no longer has is
+   accepted or rejected in the note, as it was in the Doc. One with no record
+   counts as rejected.
+3. **Merges the text.** The merge is three-way, on committed text: the base,
+   the Doc and the note.
+   - The Doc's changes that do not overlap the note's are made in the note.
+     Inserted text is escaped as Markdown, and a new paragraph continues the
+     list or quote it was made in.
+   - Then the Doc is made to match the note with small edits.
+   - Where both sides changed the same text, the note wins.
+   - New and changed paragraphs get their formatting. Formatting changed in the
+     Doc is not read back.
+4. **Syncs suggestions.**
+   - The Doc's new suggestions become markers in the note, signed with their
+     author's name.
+   - The note's new suggestions are made in the Doc as suggestions.
+5. **Syncs comments.**
+   - Threads are matched by id.
+   - New threads, new posts and status changes go across in whichever
+     direction they are missing.
+   - A thread deleted on one side is deleted on the other.
+6. **Records** the new base, revision and time.
+
+Steps 4 and 5 only run when the committed text matches on both sides after
+step 3. If someone was typing in the Doc at that moment, the next sync finishes
+them.
+
+## Limits
+
+- A suggestion made in the Doc that inserts a paragraph break is shown in the
+  note with a space in its place.
+- A comment on text the note shows differently, such as across a table row or
+  inside code, is kept as a thread whose text is "removed" (docs/review.md).
+- Images, tables and drawings added in the Doc are not brought into the note.
+- Formatting changed in the Doc does not come back. The next edit to that
+  paragraph in Marknote sets it again.
