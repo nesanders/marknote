@@ -1298,9 +1298,19 @@ Kirigami.ScrollablePage {
                     }
                     Kirigami.Icon {
                         anchors.fill: parent
-                        visible: !delegateItem.noteIconIsEmoji
-                        source: delegateItem.noteIcon.length > 0 ? delegateItem.noteIcon
-                              : (delegateItem.isFolder ? "folder" : "text-markdown")
+                        visible: !delegateItem.noteIconIsEmoji && (delegateItem.noteIcon.length > 0 || delegateItem.isFolder)
+                        source: delegateItem.noteIcon.length > 0 ? delegateItem.noteIcon : "folder"
+                    }
+                    // A note without an icon: a plain grey box.
+                    Rectangle {
+                        anchors.centerIn: parent
+                        visible: !delegateItem.noteIconIsEmoji && delegateItem.noteIcon.length === 0 && !delegateItem.isFolder
+                        width: Math.round(parent.width * 0.7)
+                        height: width
+                        radius: Math.max(2, width / 5)
+                        color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.12)
+                        border.width: 1
+                        border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.25)
                     }
                 }
 

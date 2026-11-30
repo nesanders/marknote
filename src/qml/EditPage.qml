@@ -349,7 +349,7 @@ Kirigami.Page {
             ToolButton {
                 id: fillWindowButton
 
-                property int columnWidth: Config.fillWindow ? 0 : Kirigami.Units.gridUnit * 15
+                property int columnWidth: Config.fillWindow ? 0 : (Config.columnWidth > 0 ? Config.columnWidth : Kirigami.Units.gridUnit * 15) // back to the width it had
 
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 ToolTip.text: text

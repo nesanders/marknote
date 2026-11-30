@@ -18,6 +18,18 @@ SPDX-License-Identifier: LGPL-2.0-or-later
     <entry name="expandedSidebar" type="Bool">
       <default>true</default>
     </entry>
+    <entry name="showNotebooks" type="Bool">
+      <label>Show the notebooks sidebar</label>
+      <default>true</default>
+    </entry>
+    <entry name="showNoteList" type="Bool">
+      <label>Show the note list next to the editor</label>
+      <default>true</default>
+    </entry>
+    <entry name="sidebarWidth" type="Int">
+      <label>Width of the expanded notebooks sidebar in pixels (0: default)</label>
+      <default>0</default>
+    </entry>
     <entry name="showMenubar" type="Bool">
       <label>Show the menu bar</label>
       <default>true</default>
@@ -56,7 +68,8 @@ SPDX-License-Identifier: LGPL-2.0-or-later
       <default>false</default>
     </entry>
     <entry name="columnWidth" type="Int">
-      <default>370</default>
+      <label>Width of the note list in pixels (0: default)</label>
+      <default>0</default>
     </entry>
     <entry name="storage" type="Path" key="storage">
       <default code="true">QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u'/' + QStringLiteral("Notes")</default>

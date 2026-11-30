@@ -114,6 +114,8 @@ Controls.MenuBar {
     Controls.Menu {
         title: KI18n.i18nc("@title:menu", "&View")
 
+        Controls.MenuItem { action: root.actions.showNotebooks }
+        Controls.MenuItem { action: root.actions.showNoteList }
         Controls.MenuItem { action: root.actions.showSidebar }
         Controls.MenuItem { action: root.actions.showFilterBar }
         Controls.MenuSeparator {}

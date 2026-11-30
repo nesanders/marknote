@@ -101,7 +101,7 @@ BlockTemplate {
                 return;
             }
             for (const r of node.rows ?? []) {
-                out.push({ kind: "row", depth: depth, row: r });
+                out.push({ kind: "row", depth: depth, row: r, prefill: prefill });
             }
             if (depth > 0) {
                 out.push({ kind: "add", depth: depth, prefill: prefill });
@@ -109,6 +109,74 @@ BlockTemplate {
         };
         walk(root.result, 0, "", {});
         return out;
+    }
+
+    // --- Moving between cells, copy and paste ----------------------------
+
+    /// Row numbers (file order) in the order they are shown.
+    readonly property var displayRows: root.lines.filter(l => l.kind === "row").map(l => l.row)
+    /// The values a new row in @p row's group starts with.
+    function rowPrefill(row: int): var {
+        const l = root.lines.find(x => x.kind === "row" && x.row === row);
+        return l ? l.prefill : ({});
+    }
+
+    // Cells by "row:column", and the one to focus once it exists (edits rebuild the rows).
+    property var cellMap: ({})
+    property var pendingFocus: null
+    function focusCell(row: int, col: string): void {
+        root.pendingFocus = { row: row, col: col };
+        Qt.callLater(root.applyFocus);
+    }
+    function applyFocus(): void {
+        const p = root.pendingFocus;
+        const c = p ? root.cellMap[p.row + ":" + p.col] : null;
+        if (c) {
+            root.pendingFocus = null;
+            c.takeFocus();
+        }
+    }
+
+    /// Enter: the same column one row down; on the last row, a new row (in the same group).
+    function moveDown(row: int, col: string): void {
+        const i = root.displayRows.indexOf(row);
+        if (i >= 0 && i + 1 < root.displayRows.length) {
+            root.focusCell(root.displayRows[i + 1], col);
+            return;
+        }
+        const added = root.rows.length;
+        root.commit(DatabaseHelper.addRow(root.dbMd, root.rowPrefill(row)));
+        root.focusCell(added, col);
+    }
+
+    /// Pastes clipboard @p text at @p cell: one value, or a block of rows and columns.
+    function pasteAt(row: int, col: string, text: string): void {
+        root.commit(DatabaseHelper.pasteRange(root.dbMd, root.displayRows, root.displayRows.indexOf(row), col, text, root.rowPrefill(row)));
+        root.focusCell(row, col);
+    }
+
+    /// Key handling shared by every cell editor; @p field is the text field, if the cell has one.
+    function cellShortcut(event: var): void {
+        event.accepted = event.matches(StandardKey.Copy) || event.matches(StandardKey.Paste);
+    }
+    function cellKey(cell: var, event: var, field: var): void {
+        if (event.matches(StandardKey.Copy)) {
+            if (field && field.selectedText.length > 0) {
+                return; // the selected text, as usual
+            }
+            DatabaseHelper.copyText(cell.value);
+            event.accepted = true;
+        } else if (event.matches(StandardKey.Paste)) {
+            const text = DatabaseHelper.clipboardText();
+            if (field && !DatabaseHelper.isMultiCell(text)) {
+                return; // into the text, as usual
+            }
+            event.accepted = true;
+            root.pasteAt(cell.row, cell.col.name, text);
+        } else if (!field && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            event.accepted = true;
+            root.moveDown(cell.row, cell.col.name);
+        }
     }
 
     // --- The view --------------------------------------------------------
@@ -606,6 +674,17 @@ BlockTemplate {
         function set(v: var): void {
             root.commit(DatabaseHelper.setCell(root.dbMd, cell.row, cell.col.name, v));
         }
+        function takeFocus(): void {
+            (editor.item?.focusTarget ?? editor.item)?.forceActiveFocus();
+        }
+        readonly property string key: cell.row + ":" + cell.col.name
+        Component.onCompleted: {
+            root.cellMap[cell.key] = cell;
+            if (root.pendingFocus) {
+                Qt.callLater(root.applyFocus);
+            }
+        }
+        Component.onDestruction: if (root.cellMap[cell.key] === cell) delete root.cellMap[cell.key]
 
         implicitWidth: root.columnWidth(cell.col.type)
         implicitHeight: root.rowHeight
@@ -618,6 +697,7 @@ BlockTemplate {
         }
 
         Loader {
+            id: editor
             anchors.fill: parent
             anchors.margins: 1
             sourceComponent: cell.col.type === "checkbox" ? checkCell
@@ -644,15 +724,30 @@ BlockTemplate {
                     border.color: Kirigami.Theme.highlightColor
                 }
                 onEditingFinished: if (text !== cell.value) cell.set(text)
+                onAccepted: {
+                    // Enter: keep the text, then the next row (a new one at the end).
+                    const row = cell.row;
+                    const col = cell.col.name;
+                    if (text !== cell.value) {
+                        cell.set(text);
+                    }
+                    root.moveDown(row, col);
+                }
+                Keys.onShortcutOverride: (event) => root.cellShortcut(event)
+                Keys.onPressed: (event) => root.cellKey(cell, event, this)
             }
         }
         Component {
             id: checkCell
             Item {
+                readonly property Item focusTarget: box
                 QQC2.CheckBox {
+                    id: box
                     anchors.centerIn: parent
                     checked: DatabaseHelper.isChecked(cell.value)
                     onToggled: cell.set(checked)
+                    Keys.onShortcutOverride: (event) => root.cellShortcut(event)
+                    Keys.onPressed: (event) => root.cellKey(cell, event, null)
                 }
             }
         }
@@ -672,6 +767,8 @@ BlockTemplate {
                 model: choices.map(c => c === "" ? "—" : c)
                 currentIndex: choices.indexOf(cell.value)
                 onActivated: (index) => cell.set(choices[index])
+                Keys.onShortcutOverride: (event) => root.cellShortcut(event)
+                Keys.onPressed: (event) => root.cellKey(cell, event, null)
             }
         }
         Component {
@@ -687,6 +784,8 @@ BlockTemplate {
                     dateDialog.onDate = (d) => cell.set(d);
                     dateDialog.openAt(dateButton, cell.value);
                 }
+                Keys.onShortcutOverride: (event) => root.cellShortcut(event)
+                Keys.onPressed: (event) => root.cellKey(cell, event, null)
             }
         }
     }

@@ -180,6 +180,24 @@ QtObject {
         onTriggered: root.toggleConfig("expandedSidebar")
     }
 
+    property Kirigami.Action showNotebooks: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Show Notebooks")
+        icon.name: "sidebar-show-symbolic"
+        checkable: true
+        checked: Config.showNotebooks
+        shortcut: "F9"
+        onTriggered: root.toggleConfig("showNotebooks")
+    }
+
+    property Kirigami.Action showNoteList: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Show Note List")
+        icon.name: "view-list-text"
+        checkable: true
+        checked: Config.showNoteList
+        shortcut: "Shift+F9"
+        onTriggered: root.toggleConfig("showNoteList")
+    }
+
     property Kirigami.Action showFilterBar: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Show Filter Bar")
         icon.name: "view-filter"
