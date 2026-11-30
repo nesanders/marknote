@@ -71,6 +71,12 @@ nothing is saved).
   struck through, commented text highlighted. All of it is stored in the note itself,
   as CriticMarkup markers and one hidden line at the end, so it syncs and works the
   same on the desktop (see [docs/review.md](../docs/review.md)). Set your name in Settings.
+- **Share as Google Doc** (in the comments panel): publishes the note as a Google Doc
+  and keeps them in sync while the note is open. Text edits go both ways, and
+  comments, replies, resolving and suggested edits made in Google Docs show up here
+  (accept or reject them from either side). Needs the Google Docs API enabled in your
+  Google Cloud project; notes in encrypted notebooks cannot be published
+  (see [docs/gdocs.md](../docs/gdocs.md)).
 - **Show in Google Drive** on notes, folders and notebooks opens them on drive.google.com,
   to share them with Google's own Share dialog.
 - New note / folder, rename, move, delete (to the Drive trash), set icon, edit tags,

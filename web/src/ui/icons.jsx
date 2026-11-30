@@ -27,6 +27,7 @@ const paths = {
     check: 'M5 12.5l4.5 4.5L19 7.5',
     close: 'M6 6l12 12M18 6L6 18',
     comment: 'M5 5h14v10H10l-4 4v-4H5z',
+    gdoc: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 15h6M9 18h4',
     suggest: 'M4 20h4L19 9l-4-4L4 16zM15 19h5',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',

@@ -741,3 +741,24 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 @media (max-width: 760px) {
     .review-panel { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 55vh; z-index: 50; border-left: none; border-top: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 12px 12px 0 0; }
 }
+.rv-gdoc { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding: 0.3rem 0.4rem 0.3rem 0.6rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+.rv-gdoc .spacer { flex: 1; }
+.rv-gdoc .text-button, .rv-gdoc-menu .text-button { display: inline-flex; align-items: center; gap: 0.3rem; background: none; border: none; color: var(--text); font-size: 0.85rem; padding: 0.25rem 0.5rem; min-height: 1.9rem; border-radius: var(--radius); cursor: pointer; text-decoration: none; }
+.rv-gdoc .text-button:hover:not(:disabled), .rv-gdoc-menu .text-button:hover { background: var(--hover); }
+.rv-gdoc-link { display: inline-flex; align-items: center; gap: 0.3rem; font-weight: 600; color: var(--text); text-decoration: none; }
+.rv-gdoc-link:hover { text-decoration: underline; }
+.rv-gdoc-state { color: var(--muted); font-size: 0.8rem; }
+.rv-gdoc-state.error { color: var(--del); }
+.rv-gdoc-error { flex-basis: 100%; color: var(--del); font-size: 0.8rem; }
+.rv-gdoc .icon-button { min-height: 1.9rem; min-width: 1.9rem; }
+.rv-gdoc-menu { flex-direction: column; align-items: stretch; }
+.rv-gdoc .menu-anchor { display: inline-flex; position: relative; }
+.rv-gdoc .spacer { min-width: 0; }
+.rv-gdoc-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.rv-gdoc.linked { flex-wrap: nowrap; border-bottom: none; }
+.rv-gdoc-box { border-bottom: 1px solid var(--border); }
+.rv-gdoc-box .rv-gdoc-error { padding: 0 0.6rem 0.4rem; }
+.rv-gdoc .icon-button { width: 2rem; height: 2rem; min-width: 0; }
+.rv-gdoc-link { flex: none; }
+.rv-empty svg { display: inline; vertical-align: -2px; }

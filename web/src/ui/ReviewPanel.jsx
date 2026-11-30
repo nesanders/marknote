@@ -117,7 +117,7 @@ function Suggestion({ s, active, onOp, onShow }) {
  * operation; onShow(ref) scrolls the note to a thread; composer: {kind,
  * from, to, quote} while writing a new comment/suggestion.
  */
-export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, onCancelCompose, name, setName, active }) {
+export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, onCancelCompose, name, setName, active, gdocs = null }) {
     const [showResolved, setShowResolved] = useState(false);
     const o = Review.overview(text);
     const author = () => name || 'Anonymous';
@@ -142,6 +142,7 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                 <span class="spacer" />
                 <button class="icon-button" aria-label="Close the comments" title="Close" onClick={onClose}><Icon name="close" /></button>
             </div>
+            {gdocs && <GoogleDocRow g={gdocs} />}
             <div class="rv-list" ref={listRef}>
                 {composer && (
                     <Composer composer={composer} name={name} setName={setName} onCancel={onCancelCompose}
@@ -158,6 +159,44 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                 <label class="rv-foot"><input type="checkbox" checked={showResolved} onChange={(e) => setShowResolved(e.target.checked)} /> Show resolved ({resolvedCount})</label>
             )}
         </aside>
+    );
+}
+
+const STATUS = { syncing: 'Syncing…', synced: 'Synced', pending: 'Waiting for the Doc', error: 'Not synced', offline: 'Offline' };
+
+/** The Google Docs link (docs/gdocs.md): publish, or its sync state and actions. */
+function GoogleDocRow({ g }) {
+    const [menu, setMenu] = useState(false);
+    if (!g.linked) {
+        return (
+            <div class="rv-gdoc">
+                <button class="text-button" disabled={g.busy || g.disabled} title={g.disabled || 'Publish this note as a Google Doc; comments and suggested edits sync both ways'} onClick={g.onPublish}>
+                    <Icon name="gdoc" size={16} /> {g.busy ? 'Publishing…' : 'Share as Google Doc'}
+                </button>
+                {g.error && <div class="rv-gdoc-error">{g.error}</div>}
+            </div>
+        );
+    }
+    const when = g.at ? relativeTime(g.at.toISOString()) : '';
+    return (
+        <div class="rv-gdoc-box">
+        <div class="rv-gdoc linked">
+            <a class="rv-gdoc-link" href={g.url} target="_blank" rel="noopener noreferrer" title="Open in Google Docs"><Icon name="gdoc" size={16} /> Google Doc</a>
+            <span class={'rv-gdoc-state ' + g.status} title={g.error || ''}>{STATUS[g.status] ?? ''}{g.status === 'synced' && when ? ` ${when}` : ''}</span>
+            <span class="spacer" />
+            <button class="icon-button" aria-label="Sync now" title="Sync now" disabled={g.status === 'syncing'} onClick={g.onSync}><Icon name="refresh" size={16} /></button>
+            <span class="menu-anchor">
+                <button class="icon-button" aria-label="Google Doc actions" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" size={16} /></button>
+                {menu && (
+                    <div class="mini-popover rv-gdoc-menu" role="menu" onClick={() => setMenu(false)}>
+                        <a class="text-button" role="menuitem" href={g.url} target="_blank" rel="noopener noreferrer">Open in Google Docs</a>
+                        <button class="text-button" role="menuitem" onClick={g.onUnlink}>Stop syncing</button>
+                    </div>
+                )}
+            </span>
+        </div>
+        {g.error && <div class="rv-gdoc-error">{g.error}</div>}
+        </div>
     );
 }
 

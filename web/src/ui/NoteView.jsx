@@ -19,6 +19,7 @@ import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
 import { findRef } from './reviewedit.js';
 import { dispatchBody } from './todoedit.js';
+import { publish, syncNote, unlink, linkOf, docUrl } from '../gdocs/sync.js';
 
 const SAVE_DELAY = 1200;
 
@@ -485,6 +486,79 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         }, 0);
     };
 
+    // ---- Google Docs link (docs/gdocs.md) ----
+    const link = useMemo(() => linkOf(reviewText), [reviewText]);
+    const [gstate, setGstate] = useState({ status: 'idle', at: null, error: '', busy: false });
+    const syncing = useRef(false);
+    const syncAgain = useRef(null);
+    const currentBody = () => (editing && viewRef.current ? viewRef.current.state.doc.toString() : bodyRef.current);
+    /** Puts a body from the sync in place, unless the note changed meanwhile (then the next sync merges). */
+    const adopt = (input, next) => {
+        if (next === input) return true;
+        if (currentBody() !== input) return false;
+        if (editing && viewRef.current) dispatchBody(viewRef.current, next);
+        else saveBody(next);
+        return true;
+    };
+    const runSync = async (how = (input) => syncNote(input, library.docs)) => {
+        if (!library.docs || syncing.current) return;
+        syncing.current = true;
+        setGstate((g) => ({ ...g, status: 'syncing', error: '' }));
+        const input = currentBody();
+        try {
+            const r = await how(input);
+            const placed = r.noteChanged ? adopt(input, r.text) : true;
+            setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
+            if (!placed || r.status === 'pending') schedule(1500);
+        } catch (e) {
+            const offline = e?.name === 'OfflineError' || /offline/i.test(e?.message ?? '');
+            setGstate((g) => ({ ...g, status: offline ? 'offline' : 'error', error: offline ? '' : e.message, busy: false }));
+        } finally {
+            syncing.current = false;
+        }
+    };
+    const schedule = (ms) => {
+        clearTimeout(syncAgain.current);
+        syncAgain.current = setTimeout(() => runSync(), ms);
+    };
+    // While a linked note is open: now, then every 10 s (when the page is visible), and soon after edits.
+    useEffect(() => {
+        if (!link || !library.docs || library.isLockedNote?.(item.id)) return undefined;
+        runSync();
+        const t = setInterval(() => document.visibilityState !== 'hidden' && runSync(), 10000);
+        return () => {
+            clearInterval(t);
+            clearTimeout(syncAgain.current);
+        };
+    }, [link?.docId, item.id, editing]);
+    useEffect(() => {
+        if (link) schedule(2500);
+    }, [reviewText]);
+    const gdocs = !library.docs ? null : link ? {
+        linked: true,
+        url: docUrl(link.docId),
+        status: gstate.status === 'idle' ? 'syncing' : gstate.status,
+        at: gstate.at,
+        error: gstate.error,
+        onSync: () => runSync(),
+        onUnlink: () => {
+            if (!confirm('Stop syncing this note with its Google Doc? The Doc stays as it is.')) return;
+            const input = currentBody();
+            adopt(input, unlink(input));
+            setGstate({ status: 'idle', at: null, error: '', busy: false });
+        },
+    } : {
+        linked: false,
+        busy: gstate.busy,
+        error: gstate.error,
+        disabled: library.vault ? 'Notes in encrypted notebooks cannot be published: the Doc would hold their text unencrypted.' : '',
+        onPublish: async () => {
+            if (library.vault) return;
+            setGstate({ status: 'syncing', at: null, error: '', busy: true });
+            await runSync((input) => publish(input, item.title, library.docs));
+        },
+    };
+
     const onNoteKey = (e) => {
         if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') {
             e.preventDefault();
@@ -654,7 +728,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             {reviewOpen && (
                 <ReviewPanel text={reviewText} onOp={applyReview} onShow={showRef} active={activeRef}
                     onClose={toggleReview} composer={composer} onCompose={submitCompose} onCancelCompose={() => setComposer(null)}
-                    name={reviewName} setName={setReviewName} />
+                    name={reviewName} setName={setReviewName} gdocs={gdocs} />
             )}
             </div>}
             <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"

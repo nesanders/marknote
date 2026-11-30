@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as Auth from '../auth.js';
 import { DriveApi } from '../drive.js';
 import { FakeDrive, seedDemo, seedEncryptedDemo } from '../fakedrive.js';
+import { FakeDocs } from '../gdocs/fakedocs.js';
+import { DocsApi } from '../gdocs/docsapi.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
@@ -914,14 +916,19 @@ export function App() {
                 drive.ready = null;
             });
             drive.latency = 120;
-            return new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
+            const lib = new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
+            lib.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
+            window.marknoteDemo = { drive, docs: lib.docs }; // for the end-to-end tests
+            return lib;
         }
-        return new Library({
+        const lib = new Library({
             drive: new DriveApi(() => Auth.token()),
             store: createStore(),
             rootPath: settings.rootPath,
             extraNotebooks: settings.extraNotebooks,
         });
+        lib.docs = new DocsApi(() => Auth.token());
+        return lib;
     }, [phase === 'ready']);
 
     useEffect(() => {

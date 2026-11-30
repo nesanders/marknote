@@ -777,6 +777,84 @@ async function demoReview(browser, errors) {
     await ctx.close();
 }
 
+async function demoGoogleDoc(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Shared plan');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n');
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered p');
+    // Publish from the comments panel.
+    await page.click('.rv-toggle');
+    await page.click('.rv-gdoc button:has-text("Share as Google Doc")');
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    const docId = await page.evaluate(() => [...window.marknoteDemo.docs.docs.keys()][0]);
+    const docText = () => page.evaluate((id) => window.marknoteDemo.docs.text(id), docId);
+    assert.equal(await docText(), 'Shared plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\n');
+    assert.match(await page.getAttribute('.rv-gdoc-link', 'href'), new RegExp(`/document/d/${docId}/edit`));
+
+    // Ben, in Google Docs: a comment, a suggested replacement, and a typed edit.
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        await docs.as('Ben', async () => {
+            let at = docs.indexOf(id, '40k');
+            await docs.batchUpdate(id, [{ insertComment: { content: 'Is this confirmed?', range: { startIndex: at, endIndex: at + 3 } } }]);
+            at = docs.indexOf(id, 'Friday');
+            await docs.batchUpdate(id, [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 6 } } }], { writeMode: 'SUGGEST' });
+            await docs.batchUpdate(id, [{ insertText: { location: { index: at }, text: 'Monday' } }], { writeMode: 'SUGGEST' });
+            at = docs.indexOf(id, 'lunch') + 5;
+            await docs.batchUpdate(id, [{ insertText: { location: { index: at }, text: ' for 12' } }]);
+        });
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForSelector('.rv-thread .rv-author:has-text("Ben")');
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 2);
+    await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Order lunch for 12'));
+    assert.equal(await page.textContent('.rendered mark.rv-anchor'), '40k');
+    await shot(page, 'gdoc-panel');
+
+    // In Marknote: reply, accept both suggestions; they reach the Doc.
+    await page.fill('.rv-thread .rv-reply input', 'Yes, signed off.');
+    await page.press('.rv-thread .rv-reply input', 'Enter');
+    await page.getByRole('button', { name: 'Accept all' }).click();
+    await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForFunction(async (id) => {
+        const d = window.marknoteDemo.docs;
+        const j = await d.get(id);
+        return d.committedText(id).includes('on Monday and') && j.comments[0]?.replies?.some((r) => r.content === 'Yes, signed off.');
+    }, docId);
+    // Ben resolves the thread in Google Docs: resolved here.
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        const j = await docs.get(id);
+        await docs.as('Ben', () => docs.batchUpdate(id, [{ addCommentReply: { commentId: j.comments[0].commentId, post: { content: 'Great', commentAction: 'RESOLVE' } } }]));
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForSelector('.rendered mark.rv-anchor.rv-resolved');
+
+    // Typing in Marknote reaches the Doc on its own (the sync after edits).
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-live');
+    await page.locator('.cm-line', { hasText: 'Book the room' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' at noon');
+    await page.waitForFunction(async (id) => window.marknoteDemo.docs.committedText(id).includes('Book the room at noon'), docId, { timeout: 15000 });
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Book the room at noon'));
+    await page.waitForTimeout(3000); // a sync after leaving the editor keeps it
+    assert.match(await page.textContent('.rendered'), /Book the room at noon/);
+    await shot(page, 'gdoc-synced');
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1194,7 +1272,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo google doc', demoGoogleDoc], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
