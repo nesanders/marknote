@@ -51,16 +51,16 @@ function Cell({ db, col, k, row, line, onOp }) {
     const key = `${row}:${k}`;
     const commit = (v) => v !== value && onOp({ type: 'cell', row, col: col.name, value: v });
     const blur = (e) => {
-        if (e.target.value === value) return;
+        // (Also fired when the note re-renders and the field goes: keep the place being moved to.)
+        if (e.target.value === value || !e.relatedTarget) {
+            if (e.target.value !== value) commit(e.target.value);
+            return;
+        }
         remember(line, e.relatedTarget);
         commit(e.target.value);
     };
     const enter = (e) => {
-        if (e.key === 'Enter' && !e.isComposing) {
-            e.preventDefault();
-            remember(line, e.target);
-            commit(e.target.value);
-        } else if (e.key === 'Escape') {
+        if (e.key === 'Escape') {
             e.target.value = value;
             e.target.blur();
         }
@@ -96,6 +96,91 @@ function Cell({ db, col, k, row, line, onOp }) {
     default:
         return <input type="text" class="db-input" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
     }
+}
+
+const cellAt = (el) => {
+    const m = /^(\d+):(\d+)$/.exec(el?.dataset?.key ?? '');
+    return m ? { row: Number(m[1]), k: Number(m[2]) } : null;
+};
+
+/** The value a cell's editor holds now (typed text may not be saved yet). */
+function editorValue(el, db, at) {
+    if (el.type === 'checkbox') return el.checked ? '[x]' : '[ ]';
+    return 'value' in el ? el.value : db.rows[at.row][at.k];
+}
+
+/**
+ * Enter: on to the same column in the next row shown, or a new row after the
+ * last one (with the values of its groups). Ctrl/Cmd+C on a cell with no text
+ * selected copies the whole value.
+ */
+function onTableKey(e, db, order, groupOf, line, onOp) {
+    const at = cellAt(e.target);
+    if (!at) return;
+    if ((e.ctrlKey || e.metaKey) && e.key === 'c' && !e.shiftKey) {
+        const el = e.target;
+        const selected = typeof el.selectionStart === 'number' && el.selectionStart !== el.selectionEnd;
+        if (!selected) {
+            e.preventDefault();
+            navigator.clipboard?.writeText(Database.normalizeCell(db.columns[at.k].type, editorValue(el, db, at)));
+        }
+        return;
+    }
+    if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.target.tagName === 'SELECT') return;
+    e.preventDefault();
+    const ops = [];
+    const col = db.columns[at.k];
+    const now = editorValue(e.target, db, at);
+    if (col.type !== 'checkbox' && now !== db.rows[at.row][at.k]) ops.push({ type: 'cell', row: at.row, col: col.name, value: now });
+    const i = order.indexOf(at.row);
+    let next = i >= 0 && i + 1 < order.length ? order[i + 1] : null;
+    if (next === null) {
+        ops.push({ type: 'addRow', values: groupOf.get(at.row) ?? {} });
+        next = db.rows.length;
+    }
+    pendingFocus = { line, key: `${next}:${at.k}`, sel: null };
+    if (ops.length) onOp(ops);
+    else document.querySelector(`.db-block [data-key="${next}:${at.k}"]`)?.focus();
+}
+
+/** Splits pasted text into rows of cells (tabs between cells, as spreadsheets and Notion copy them). */
+export function parseCells(text) {
+    const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+    return lines.map((l) => l.split('\t'));
+}
+
+/**
+ * Pasting several cells (or into a cell that is not a text field) fills the
+ * table from the focused cell: right across the columns, down the rows shown,
+ * adding rows past the end. One undo step.
+ */
+function onTablePaste(e, db, order, groupOf, line, onOp) {
+    const at = cellAt(e.target);
+    if (!at) return;
+    const text = e.clipboardData?.getData('text/plain') ?? '';
+    const grid = parseCells(text);
+    const single = grid.length === 1 && grid[0].length === 1;
+    const textField = e.target.tagName === 'INPUT' && e.target.type === 'text';
+    if (single && textField) return; // typed into the field as usual
+    e.preventDefault();
+    const ops = [];
+    let start = order.indexOf(at.row);
+    if (start < 0) start = order.length;
+    let added = 0;
+    grid.forEach((cells, i) => {
+        let row = order[start + i];
+        if (row === undefined) {
+            ops.push({ type: 'addRow', values: groupOf.get(order[order.length - 1]) ?? {} });
+            row = db.rows.length + added;
+            added += 1;
+        }
+        cells.forEach((v, j) => {
+            const col = db.columns[at.k + j];
+            if (col) ops.push({ type: 'cell', row, col: col.name, value: v.trim() });
+        });
+    });
+    pendingFocus = { line, key: `${at.row}:${at.k}`, sel: null };
+    onOp(ops);
 }
 
 /** The menu of a column header: rename, type, choices, move, delete. */
@@ -285,9 +370,15 @@ export function DatabaseView({ markdown, line, onOp }) {
         </tr>
     );
     const body = [];
+    const order = []; // rows in the order shown
+    const groupOf = new Map(); // row -> values of its groups (for a new row next to it)
     const walk = (node, depth, path, values) => {
         if (node.rows) {
-            node.rows.forEach((r) => body.push(rowEl(r, depth)));
+            node.rows.forEach((r) => {
+                order.push(r);
+                groupOf.set(r, values);
+                body.push(rowEl(r, depth));
+            });
             return;
         }
         for (const g of node.groups) {
@@ -345,7 +436,7 @@ export function DatabaseView({ markdown, line, onOp }) {
             )}
             {typeof panel?.col === 'number' && db.columns[panel.col] && <ColumnMenu key={panel.col} db={db} k={panel.col} onOp={onOp} close={() => setPanel(null)} />}
             <div class="db-scroll">
-                <table class="db-table">
+                <table class="db-table" onKeyDown={(e) => onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
                     <thead>
                         <tr>
                             {db.columns.map((c, k) => (
@@ -371,6 +462,19 @@ export function DatabaseView({ markdown, line, onOp }) {
     );
 }
 
+/** Applies one op or a list of ops (as one change) to the block at `line`. */
+export function applyOps(body, ops, line) {
+    let out = body;
+    let changed = false;
+    for (const op of Array.isArray(ops) ? ops : [ops]) {
+        const next = Database.apply(out, { ...op, line });
+        if (next === null) continue;
+        out = next;
+        changed = true;
+    }
+    return changed ? out : null;
+}
+
 /**
  * Mounts the interactive view into each `.db-block` placeholder under `root`.
  * `body()` gives the note's current body and `save(body)` stores a new one.
@@ -385,7 +489,7 @@ export function mountDatabases(root, body, save) {
         const markdown = Database.serialize(db).join('\n');
         el.textContent = '';
         render(<DatabaseView markdown={markdown} line={line} onOp={(op) => {
-            const next = Database.apply(body(), { ...op, line });
+            const next = applyOps(body(), op, line);
             if (next !== null) save(next);
         }} />, el);
     }

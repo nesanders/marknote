@@ -107,6 +107,25 @@ private Q_SLOTS:
         QCOMPARE(DatabaseBlock::stringify(QJsonValue(u"\x01"_s)), u"\"\\u0001\""_s);
     }
 
+    void pasteRangeFillsAndAddsRows()
+    {
+        const QString md = u"<!-- marknote-db {\"columns\":{\"Done\":{\"type\":\"checkbox\"},\"Due\":{\"type\":\"date\"},\"Name\":{\"type\":\"text\"}},\"view\":{}} -->\n"
+                                "| Name | Due | Done |\n| --- | --- | --- |\n| a |  | [ ] |\n| b |  | [ ] |"_s;
+        // Shown in the order b, a: the paste follows the display, then adds a row (with the prefill).
+        const auto out = DatabaseBlock::pasteRange(md, 0, {1, 0}, 0, u"Due"_s, u"2026/12/01\tx\r\nDec 2, 2026\tno\n2026-12-03\tyes\textra\n"_s,
+                                                   QJsonObject{{u"Name"_s, u"new"_s}});
+        QVERIFY(out);
+        QCOMPARE(out->section(u'\n', 3),
+                 u"| a | 2026-12-02 | [ ] |\n| b | 2026-12-01 | [x] |\n| new | 2026-12-03 | [x] |"_s);
+        // One value: just that cell.
+        DatabaseHelper helper;
+        QVERIFY(helper.pasteRange(md, {0, 1}, 1, u"Name"_s, u"B"_s, {}).contains(u"| B |  | [ ] |"_s));
+        QVERIFY(helper.isMultiCell(u"a\tb"_s));
+        QVERIFY(helper.isMultiCell(u"a\nb\n"_s));
+        QVERIFY(!helper.isMultiCell(u"one value\n"_s));
+        QVERIFY(!DatabaseBlock::pasteRange(md, 0, {0}, 0, u"Nope"_s, u"x"_s));
+    }
+
     void helperEdits()
     {
         DatabaseHelper helper;

@@ -18,6 +18,11 @@ export const defaults = {
     lastNote: '',
     expanded: {},
     editorMode: 'live', // live | source
+    sidebarWidth: 240, // wide layout: the notebooks sidebar and the note list (px), and whether they show
+    treeWidth: 384,
+    showSidebar: true,
+    showTree: true,
+    focusMode: false, // the note alone (both panels hidden), like the desktop's Focus Mode
     autoLockMinutes: 15, // encrypted notebooks: lock after this idle time (0: never)
 };
 

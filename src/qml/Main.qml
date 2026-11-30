@@ -23,7 +23,7 @@ StatetfulApp.StatefulWindow {
     property double maximalColumWidthPercentage: 0.45
     property int minimalColumnWidth: (minWideScreenWidth * maximalColumWidthPercentage) - (Kirigami.Units.gridUnit * 2)
     property bool columnModeDelayed: false
-    property int currentWidth: normalColumnWidth
+    property int currentWidth: Config.columnWidth > 0 ? Config.columnWidth : normalColumnWidth
     property var currentDocument: null
 
     minimumWidth: Kirigami.Settings.isMobile ? Kirigami.Units.gridUnit * 10 : Kirigami.Units.gridUnit * 22
@@ -42,7 +42,36 @@ StatetfulApp.StatefulWindow {
         : Kirigami.Theme.backgroundColor
     }
 
-    onIsWideScreenChanged: Kirigami.Settings.isMobile ? drawer.close() : (!isWideScreen ? drawer.close() : drawer.open())
+    onIsWideScreenChanged: Kirigami.Settings.isMobile ? drawer.close() : (!isWideScreen || !Config.showNotebooks ? drawer.close() : drawer.open())
+
+    // After switching to one column (the column view settles first), show the editor.
+    Timer {
+        id: showEditorTimer
+        interval: Kirigami.Units.longDuration + 50
+        onTriggered: {
+            if (root.pageStack.depth >= 2) {
+                root.pageStack.currentIndex = root.pageStack.depth - 1;
+            }
+        }
+    }
+
+    // View › Show Notebooks / Show Note List.
+    Connections {
+        target: Config
+        function onShowNoteListChanged(): void {
+            // One column left: the editor, not the list.
+            if (!Config.showNoteList) {
+                showEditorTimer.restart();
+            }
+        }
+        function onShowNotebooksChanged(): void {
+            if (Config.showNotebooks && root.isWideScreen && !Kirigami.Settings.isMobile) {
+                drawer.open();
+            } else {
+                drawer.close();
+            }
+        }
+    }
     onWidthChanged: pageStack.defaultColumnWidth = Math.max(Math.min(root.width * maximalColumWidthPercentage, pageStack.defaultColumnWidth), minimalColumnWidth)
     onCurrentWidthChanged: pageStack.defaultColumnWidth = root.currentWidth
 
@@ -83,8 +112,41 @@ StatetfulApp.StatefulWindow {
             showNavigationButtons: Config.fillWindow ? Kirigami.ApplicationHeaderStyle.None : Kirigami.ApplicationHeaderStyle.ShowBackButton
         }
         columnView {
-            columnResizeMode: (root.isWideScreen || (!drawer.opened && drawer.position > 0)) && pageStack.depth >= 2 ?
+            // Without the note list (View › Show Note List), only the editor is shown.
+            columnResizeMode: (root.isWideScreen || (!drawer.opened && drawer.position > 0)) && pageStack.depth >= 2 && Config.showNoteList ?
             Kirigami.ColumnView.FixedColumns : Kirigami.ColumnView.SingleColumn
+        }
+    }
+
+    // The notebooks sidebar's right edge: drag to resize it.
+    MouseArea {
+        id: sidebarResizeArea
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        parent: root.overlay
+        visible: drawer.opened && drawer.position >= 1 && Config.expandedSidebar && !Kirigami.Settings.isMobile && root.isWideScreen
+        x: drawer.width - width / 2
+        width: Kirigami.Units.smallSpacing * 2
+        z: root.z + 1
+        cursorShape: Qt.SplitHCursor
+        property real startX: 0
+        property real startWidth: 0
+        onPressed: mouse => {
+            startX = mapToItem(null, mouse.x, 0).x;
+            startWidth = drawer.expandedWidth;
+        }
+        onPositionChanged: mouse => {
+            if (pressed) {
+                Config.sidebarWidth = Math.round(startWidth + mapToItem(null, mouse.x, 0).x - startX);
+            }
+        }
+        onReleased: {
+            Config.sidebarWidth = Math.round(drawer.expandedWidth);
+            Config.save();
+        }
+        onDoubleClicked: {
+            Config.sidebarWidth = 0; // back to the default width
+            Config.save();
         }
     }
 
@@ -111,6 +173,10 @@ StatetfulApp.StatefulWindow {
                 if (tmpWidth > minimalColumnWidth && tmpWidth < root.width * maximalColumWidthPercentage) // Changed here
                     root.currentWidth = tmpWidth;
             }
+        }
+        onReleased: {
+            Config.columnWidth = root.currentWidth;
+            Config.save();
         }
     }
 
@@ -409,13 +475,14 @@ StatetfulApp.StatefulWindow {
         id: drawer
 
         Behavior on width {
+            enabled: !sidebarResizeArea.pressed
             NumberAnimation {
                 duration: Kirigami.Units.longDuration * 2
                 easing.type: Easing.InOutQuart
             }
         }
 
-        Component.onCompleted: if (Config.fillWindow === true || Kirigami.Settings.isMobile === true) { drawer.close() }
+        Component.onCompleted: if (Config.fillWindow === true || Kirigami.Settings.isMobile === true || !Config.showNotebooks) { drawer.close() }
 
         NoteBooksModel {
             id: noteBooksModel
@@ -429,7 +496,10 @@ StatetfulApp.StatefulWindow {
 
         Kirigami.Theme.colorSet: Kirigami.Theme.Window
         modal: Kirigami.Settings.isMobile
-        property double expandedWidth: 13 * Kirigami.Units.gridUnit
+        // Drag the right edge to resize (View › Show Notebook Names collapses it to icons).
+        property double expandedWidth: Config.sidebarWidth > 0
+            ? Math.max(9 * Kirigami.Units.gridUnit, Math.min(Config.sidebarWidth, 24 * Kirigami.Units.gridUnit))
+            : 13 * Kirigami.Units.gridUnit
         property double normalWidth: 80
         width: Config.expandedSidebar ? expandedWidth : normalWidth
         leftPadding: 0

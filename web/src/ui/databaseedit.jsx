@@ -8,7 +8,7 @@ import { render } from 'preact';
 import { Prec, RangeSetBuilder, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import * as Database from '../database.js';
-import { DatabaseView } from './DatabaseView.jsx';
+import { DatabaseView, applyOps } from './DatabaseView.jsx';
 import { dispatchBody } from './todoedit.js';
 
 class DatabaseWidget extends WidgetType {
@@ -26,7 +26,7 @@ class DatabaseWidget extends WidgetType {
         const onOp = (op) => {
             // The block's line now (the note may have changed above it).
             const line = view.state.doc.lineAt(view.posAtDOM(el)).number - 1;
-            const body = Database.apply(view.state.doc.toString(), { ...op, line });
+            const body = applyOps(view.state.doc.toString(), op, line);
             if (body !== null) dispatchBody(view, body);
         };
         render(<DatabaseView markdown={this.markdown} line={this.line} onOp={onOp} />, el);

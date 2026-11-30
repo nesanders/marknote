@@ -4,6 +4,9 @@
 #include "databaseblock.h"
 
 #include <KLocalizedString>
+#include <QClipboard>
+#include <QDate>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
@@ -1157,4 +1160,111 @@ int DatabaseHelper::conditionCount(const QVariant &filter) const
 QString DatabaseHelper::newBlock() const
 {
     return DatabaseBlock::newBlock();
+}
+
+namespace DatabaseBlock
+{
+QString pastedDate(const QString &value)
+{
+    const QString v = value.trimmed();
+    static const QStringList formats{u"yyyy-MM-dd"_s, u"yyyy/MM/dd"_s, u"yyyy.MM.dd"_s, u"M/d/yyyy"_s, u"d.M.yyyy"_s,
+                                     u"MMM d, yyyy"_s, u"MMMM d, yyyy"_s, u"d MMM yyyy"_s, u"d MMMM yyyy"_s};
+    for (const QString &f : formats) {
+        const QDate d = QDate::fromString(v, f);
+        if (d.isValid()) {
+            return d.toString(u"yyyy-MM-dd"_s);
+        }
+    }
+    return v;
+}
+
+std::optional<QString> pasteRange(const QString &body, int line, const QList<int> &displayedRows, int start, const QString &col, const QString &text,
+                                  const QJsonObject &prefill)
+{
+    const auto located = locate(body, line);
+    if (!located) {
+        return std::nullopt;
+    }
+    QStringList columns;
+    QStringList types;
+    for (const Column &c : located->columns) {
+        columns << c.name;
+        types << c.type;
+    }
+    const int firstCol = columns.indexOf(col);
+    if (firstCol < 0 || start < 0) {
+        return std::nullopt;
+    }
+    QString t = text;
+    t.replace(u"\r\n"_s, u"\n"_s);
+    while (t.endsWith(u'\n')) {
+        t.chop(1);
+    }
+    const QStringList lines = t.split(u'\n');
+    QString out = body;
+    int rowCount = located->rows.size();
+    for (int i = 0; i < lines.size(); ++i) {
+        int row;
+        if (start + i < displayedRows.size()) {
+            row = displayedRows[start + i];
+        } else {
+            QJsonObject add{{u"type"_s, u"addRow"_s}, {u"line"_s, line}, {u"values"_s, prefill}};
+            const auto added = apply(out, add);
+            if (!added) {
+                return std::nullopt;
+            }
+            out = *added;
+            row = rowCount++;
+        }
+        const QStringList values = lines[i].split(u'\t');
+        for (int j = 0; j < values.size() && firstCol + j < columns.size(); ++j) {
+            const int k = firstCol + j;
+            static const QRegularExpression tickRe(u"^(\\[[xX]\\]|x|yes|y|true|1|done|✓|✔)$"_s, QRegularExpression::CaseInsensitiveOption);
+            QString value = values[j].trimmed();
+            if (types[k] == u"date"_s) {
+                value = pastedDate(value);
+            } else if (types[k] == u"checkbox"_s) {
+                value = tickRe.match(value).hasMatch() ? u"[x]"_s : u"[ ]"_s;
+            }
+            QJsonObject op{{u"type"_s, u"cell"_s}, {u"line"_s, line}, {u"row"_s, row}, {u"col"_s, columns[k]}, {u"value"_s, value}};
+            if (const auto next = apply(out, op)) {
+                out = *next;
+            }
+        }
+    }
+    return out;
+}
+}
+
+QString DatabaseHelper::pasteRange(const QString &markdown, const QVariantList &displayedRows, int start, const QString &col, const QString &text,
+                                   const QVariantMap &prefill) const
+{
+    const auto db = DatabaseBlock::parse(markdown);
+    if (!db) {
+        return markdown;
+    }
+    QList<int> rows;
+    for (const QVariant &r : displayedRows) {
+        rows << r.toInt();
+    }
+    return DatabaseBlock::pasteRange(markdown, db->start, rows, start, col, text, QJsonObject::fromVariantMap(prefill)).value_or(markdown);
+}
+
+bool DatabaseHelper::isMultiCell(const QString &text) const
+{
+    QString t = text;
+    while (t.endsWith(u'\n') || t.endsWith(u'\r')) {
+        t.chop(1);
+    }
+    return t.contains(u'\t') || t.contains(u'\n');
+}
+
+QString DatabaseHelper::clipboardText() const
+{
+    return QGuiApplication::clipboard()->text();
+}
+
+void DatabaseHelper::copyText(const QString &text) const
+{
+    QGuiApplication::clipboard()->setText(text);
 }

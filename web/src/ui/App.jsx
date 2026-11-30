@@ -13,6 +13,36 @@ import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
 import { Tree } from './Tree.jsx';
 
+/** A drag handle between two panes that sets the width of the one on its left. */
+function Splitter({ width, min, max, onWidth, label }) {
+    const down = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        const start = e.clientX;
+        const pane = e.currentTarget.previousElementSibling;
+        let w = width;
+        const move = (ev) => {
+            w = Math.max(min, Math.min(max, width + ev.clientX - start));
+            if (pane) pane.style.width = `${w}px`;
+        };
+        const up = () => {
+            removeEventListener('pointermove', move);
+            removeEventListener('pointerup', up);
+            document.body.classList.remove('resizing');
+            onWidth(Math.round(w));
+        };
+        document.body.classList.add('resizing');
+        addEventListener('pointermove', move);
+        addEventListener('pointerup', up);
+    };
+    const key = (e) => {
+        const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+        if (step) onWidth(Math.max(min, Math.min(max, width + step)));
+    };
+    return <div class="splitter" role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0} aria-valuenow={width}
+        aria-valuemin={min} aria-valuemax={max} onPointerDown={down} onKeyDown={key} onDblClick={() => onWidth(min === 170 ? 240 : 384)} />;
+}
+
 /** Like the desktop app, the open notebook's colour is the accent (selection, bullets, quotes). */
 function accentStyle(color) {
     if (!color || !/^#[0-9a-f]{3,8}$|^[a-z]+$/i.test(color)) return undefined;
@@ -550,6 +580,14 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         setEditing(false);
     };
 
+    // Wide layout: either panel can be hidden; Focus Mode hides both.
+    const showSidebar = settings.showSidebar && !settings.focusMode;
+    const showTree = settings.showTree && !settings.focusMode;
+    const togglePanel = (which) => setSettings((x) => (x.focusMode
+        ? { ...x, focusMode: false, showSidebar: which === 'showSidebar' ? true : x.showSidebar, showTree: which === 'showTree' ? true : x.showTree }
+        : { ...x, [which]: !x[which] }));
+    const toggleFocus = () => setSettings((x) => ({ ...x, focusMode: !x.focusMode }));
+
     // Keyboard shortcuts (desktop browsers).
     useEffect(() => {
         const key = (e) => {
@@ -564,6 +602,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             } else if (mod && e.shiftKey && e.key.toLowerCase() === 'l') {
                 e.preventDefault();
                 lockNow();
+            } else if (e.key === 'F9' && wide && !mod) {
+                e.preventDefault();
+                togglePanel(e.shiftKey ? 'showTree' : 'showSidebar');
             } else if (e.key === 'Escape' && editing) {
                 setEditing(false);
             }
@@ -688,6 +729,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         <nav class="sidebar" aria-label="Notebooks">
             <header class="toolbar">
                 <h1 class="app-title">Marknote</h1>
+                {wide && <button class="icon-button" aria-label="Hide notebooks" title="Hide notebooks (F9)" onClick={() => togglePanel('showSidebar')}><Icon name="sidebar" /></button>}
                 <button class="icon-button" aria-label="New notebook" title="New notebook" disabled={!library.online} onClick={() => setDialog(
                     <PromptDialog title="New Notebook" label="Name" okText="Create" hint={`Created in “${settings.rootPath}” on Google Drive.`}
                         onOk={async (name) => {
@@ -750,25 +792,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                     onClick={() => newNote(null)}><Icon name="plus" /></button>
                 <button class="icon-button" aria-label="New folder" title="New folder" disabled={!library.online} onClick={() => newFolder(null)}><Icon name="folderNew" /></button>
                 <button class="icon-button" aria-label="Notebook actions" onClick={notebookMenu}><Icon name="menu" /></button>
+                {wide && <button class="icon-button" aria-label="Hide note list" title="Hide note list (Shift+F9)" onClick={() => togglePanel('showTree')}><Icon name="sidebar" /></button>}
             </header>
-            <div class="filter-bar" role="search">
-                <div class="filter-input">
-                    <Icon name="search" size={18} />
-                    <input ref={filterRef} type="search" placeholder="Filter by name, or tag:name…" value={filterText}
-                        onInput={(e) => setFilterText(e.target.value)} aria-label="Filter notes" />
-                </div>
-                <button class={'toggle' + (settings.searchContents ? ' on' : '')} aria-pressed={settings.searchContents}
-                    title="Also search inside notes" onClick={() => setSettings((s) => ({ ...s, searchContents: !s.searchContents }))}>Contents</button>
-                {filterTags.length > 0 && (
-                    <div class="filter-tags">
-                        {filterTags.map((t) => <span class="chip">{t}<button aria-label={`Remove ${t}`} onClick={() => toggleTag(t)}><Icon name="close" size={14} /></button></span>)}
-                        {filterTags.length > 1 && (
-                            <button class={'toggle small' + (settings.tagAny ? ' on' : '')} aria-pressed={settings.tagAny}
-                                onClick={() => setSettings((s) => ({ ...s, tagAny: !s.tagAny }))}>{settings.tagAny ? 'Any tag' : 'All tags'}</button>
-                        )}
-                    </div>
-                )}
-            </div>
             {loading && !library.items.size ? <p class="hint pad">Loading…</p> : (
                 <Tree library={library} visible={visible} selectedId={noteId} settings={settings} setSettings={setSettings}
                     onOpen={openNote} onMenu={itemMenu}
@@ -793,6 +818,34 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                     }} />
             )}
             <footer class="tree-footer">{counts.folders} folders, {counts.notes} notes{loading && library.items.size ? ' · updating…' : ''}</footer>
+            <div class="filter-bar" role="search">
+                {filterTags.length > 0 && (
+                    <div class="filter-tags">
+                        {filterTags.map((t) => <span class="chip">{t}<button aria-label={`Remove ${t}`} onClick={() => toggleTag(t)}><Icon name="close" size={14} /></button></span>)}
+                        {filterTags.length > 1 && (
+                            <button class={'toggle small' + (settings.tagAny ? ' on' : '')} aria-pressed={settings.tagAny}
+                                onClick={() => setSettings((s) => ({ ...s, tagAny: !s.tagAny }))}>{settings.tagAny ? 'Any tag' : 'All tags'}</button>
+                        )}
+                    </div>
+                )}
+                <div class="filter-input">
+                    <Icon name="search" size={18} />
+                    <input ref={filterRef} type="search" placeholder="Filter by name, or tag:name…" value={filterText}
+                        onInput={(e) => setFilterText(e.target.value)} aria-label="Filter notes" />
+                </div>
+                <button class={'toggle' + (settings.searchContents ? ' on' : '')} aria-pressed={settings.searchContents}
+                    title="Also search inside notes" onClick={() => setSettings((s) => ({ ...s, searchContents: !s.searchContents }))}><Icon name="note" size={16} /> Contents</button>
+                <button class={'toggle' + (filterTags.length ? ' on' : '')} title="Filter by tag" disabled={!tags.length} onClick={() => setDialog(
+                    <Menu title="Filter by tag" onClose={() => setDialog(null)} items={tags.map(({ name: t, count: n }) => ({
+                        label: `${filterTags.includes(t) ? '✓ ' : ''}${t} (${n})`, icon: 'tag', action: () => toggleTag(t),
+                    }))} />)}><Icon name="tag" size={16} /> Tags</button>
+                {(filterText || filterTags.length > 0) && (
+                    <button class="icon-button" aria-label="Clear filter" title="Clear filter" onClick={() => {
+                        setFilterText('');
+                        setFilterTags([]);
+                    }}><Icon name="close" size={18} /></button>
+                )}
+            </div>
         </section>
     );
 
@@ -800,13 +853,15 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} revision={rev}
             live={settings.editorMode !== 'source'} setLive={(on) => setSettings((s) => ({ ...s, editorMode: on ? 'live' : 'source' }))}
             showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath}
-            onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)} />
+            onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}
+            panels={wide ? { sidebar: showSidebar, tree: showTree, focus: settings.focusMode, toggle: togglePanel, toggleFocus } : null}
+            fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))} />
     ) : (
         <section class="note-panel empty"><p class="hint">{notebook ? 'Choose a note, or create one with +.' : 'Choose a notebook.'}</p></section>
     );
 
     return (
-        <div class={'app ' + (wide ? 'wide' : 'narrow screen-' + screen)} style={accentStyle(notebook?.dir?.['X-MarkNote-Color'])}>
+        <div class={'app ' + (wide ? 'wide' : 'narrow screen-' + screen)} style={{ ...accentStyle(notebook?.dir?.['X-MarkNote-Color']), '--sidebar-w': `${settings.sidebarWidth}px`, '--tree-w': `${settings.treeWidth}px` }}>
             {(authNeeded || status) && (
                 <div class={'banner' + (authNeeded ? ' warn' : '')} role="status">
                     {authNeeded ? (
@@ -818,8 +873,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                 </div>
             )}
             <div class="panes">
-                {(wide || screen === 'notebooks') && sidebar}
-                {(wide || screen === 'tree') && (treePanel || <section class="tree-panel empty"><p class="hint pad">Choose a notebook.</p></section>)}
+                {(wide ? showSidebar : screen === 'notebooks') && sidebar}
+                {wide && showSidebar && <Splitter width={settings.sidebarWidth} min={170} max={420} onWidth={(w) => setSettings((x) => ({ ...x, sidebarWidth: w }))} label="Resize the notebooks panel" />}
+                {(wide ? showTree : screen === 'tree') && (treePanel || <section class="tree-panel empty"><p class="hint pad">Choose a notebook.</p></section>)}
+                {wide && showTree && <Splitter width={settings.treeWidth} min={220} max={640} onWidth={(w) => setSettings((x) => ({ ...x, treeWidth: w }))} label="Resize the note list" />}
                 {(wide || screen === 'note') && notePanel}
             </div>
             {dialog}

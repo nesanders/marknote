@@ -84,7 +84,7 @@ Item {
             if ("cursorRectangle" in activeItem) {
                 ensureVisible(activeItem, activeItem.cursorRectangle.y, activeItem.cursorRectangle.height);
             } else {
-                ensureVisible(activeItem, 0, activeItem.height);
+                ensureVisible(activeItem, 0, activeItem.height, true);
             }
         }
     }
@@ -99,7 +99,8 @@ Item {
         }
     }
 
-    function ensureVisible(item, itemY, itemHeight) {
+    /// Scrolls so the cursor (or, with @p wholeItem, any part of the item) is in view.
+    function ensureVisible(item, itemY, itemHeight, wholeItem = false) {
         if (!item || !blockListView.contentItem) return;
         
         let ancestorNode = item;
@@ -125,7 +126,15 @@ Item {
         let bottomPadding = Kirigami.Units.gridUnit * 6;
         
         let minContentY = blockListView.originY;
-        
+
+        // Already in view: leave the scroll position alone (a click must not move
+        // the note). The bottom band under the floating toolbar does not count.
+        const visibleBottom = viewBottom - Kirigami.Units.gridUnit * 3;
+        if (wholeItem ? (itemBottom > viewTop && itemTop < visibleBottom)
+                      : (itemTop >= viewTop && itemBottom <= visibleBottom)) {
+            return;
+        }
+
         if (itemBottom + bottomPadding > viewBottom) {
             blockListView.contentY = (itemBottom + bottomPadding) - blockListView.height;
         } else if (itemTop - topPadding < viewTop) {

@@ -7,7 +7,8 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { indentWithTab } from '@codemirror/commands';
+import { indentWithTab, undo, redo } from '@codemirror/commands';
+import { openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { livePreview } from './livepreview.js';
@@ -82,6 +83,11 @@ export const actions = {
         v.dispatch({ changes: { from, to, insert: pre + text }, selection: { anchor: from + pre.length + text.length } });
         v.focus();
     },
+    strike: (v) => wrap(v, '~~'),
+    numbered: (v) => prefixLines(v, '1. '),
+    undo: (v) => (undo(v), v.focus()),
+    redo: (v) => (redo(v), v.focus()),
+    find: (v) => openSearchPanel(v),
     heading: (v) => prefixLines(v, '## '),
     bullet: (v) => prefixLines(v, '- '),
     task: (v) => prefixLines(v, '- [ ] '),

@@ -68,6 +68,18 @@ QString newBlock();
 /// block containing op.line. Returns the new body, or nothing when it does not apply.
 std::optional<QString> apply(const QString &body, const QJsonObject &op);
 
+/// Pastes @p text (tab-separated columns, one row per line, as copied from a
+/// spreadsheet) into the block starting on @p line: the first value goes to
+/// row @p displayedRows[@p start], column @p col; further lines go to the next
+/// displayed rows (new rows, with @p prefill, past the end) and further values
+/// to the columns on the right (extra ones are dropped). Dates in other common
+/// forms are written as YYYY-MM-DD. Returns the new body, or nullopt.
+std::optional<QString> pasteRange(const QString &body, int line, const QList<int> &displayedRows, int start, const QString &col, const QString &text,
+                                  const QJsonObject &prefill = {});
+
+/// A pasted date as YYYY-MM-DD when it is one (also "2026/12/01", "12/1/2026", "Dec 1, 2026"…), else as given.
+QString pastedDate(const QString &value);
+
 /// Whether a row passes a filter tree.
 bool matches(const Database &db, const QStringList &row, const QJsonValue &filter);
 /// Runs a view: {rows: [...]} or {groups: [{col, value, count, rows | groups}]}.
@@ -109,6 +121,14 @@ public:
     Q_INVOKABLE QString setColumnType(const QString &markdown, const QString &col, const QString &type) const;
     Q_INVOKABLE QString setOptions(const QString &markdown, const QString &col, const QStringList &options) const;
     Q_INVOKABLE QString setView(const QString &markdown, const QVariantMap &view) const;
+    /// Pastes tab/newline-separated @p text from displayed row @p start, column @p col (see DatabaseBlock::pasteRange).
+    Q_INVOKABLE QString pasteRange(const QString &markdown, const QVariantList &displayedRows, int start, const QString &col, const QString &text,
+                                   const QVariantMap &prefill) const;
+    /// Whether @p text holds more than one cell (a tab or a line break).
+    Q_INVOKABLE bool isMultiCell(const QString &text) const;
+    /// The clipboard's text, and copying text to it.
+    Q_INVOKABLE QString clipboardText() const;
+    Q_INVOKABLE void copyText(const QString &text) const;
 
     Q_INVOKABLE QStringList types() const;
     Q_INVOKABLE QString typeLabel(const QString &type) const;

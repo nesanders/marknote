@@ -206,7 +206,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .account { margin-top: auto; padding: 0.6rem 0.9rem; color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tree-panel { background: var(--view-bg); display: flex; flex-direction: column; min-height: 0; }
-.filter-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); align-items: center; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.45rem 0.6rem calc(0.45rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); align-items: center; flex: none; }
+.filter-bar .toggle { display: inline-flex; align-items: center; gap: 0.3em; }
 .filter-input { position: relative; flex: 1; min-width: 10rem; display: flex; align-items: center; }
 .filter-input .icon { position: absolute; left: 0.55rem; color: var(--muted); }
 .filter-input input { padding-left: 2rem; }
@@ -305,7 +306,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .editor { flex: 1; min-height: 0; overflow: hidden; }
 .editor .cm-editor { height: 100%; }
 .format-bar {
-    display: flex; gap: 0.1rem; justify-content: center; flex-wrap: nowrap; overflow-x: auto;
+    display: flex; gap: 0.1rem; justify-content: safe center; flex-wrap: nowrap; overflow-x: auto;
     border-top: 1px solid var(--border); padding: 0.2rem 0.4rem calc(0.2rem + env(safe-area-inset-bottom));
     background: var(--panel); flex: none;
 }
@@ -352,8 +353,14 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .toast.error { background: var(--danger); }
 
 /* ---- Wide: three panes ---- */
-.app.wide .sidebar { width: 15rem; border-right: 1px solid var(--border); flex: none; }
-.app.wide .tree-panel { width: 24rem; border-right: 1px solid var(--border); flex: none; }
+.app.wide .sidebar { width: var(--sidebar-w, 15rem); flex: none; }
+.app.wide .tree-panel { width: var(--tree-w, 24rem); flex: none; }
+.splitter { flex: none; width: 5px; margin: 0 -2px; z-index: 5; cursor: col-resize; position: relative; touch-action: none; }
+.splitter::after { content: ""; position: absolute; inset: 0 2px; background: var(--border); }
+.splitter:hover::after, .splitter:focus-visible::after, body.resizing .splitter::after { inset: 0 1px; background: var(--accent); }
+.splitter:focus { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe { pointer-events: none; }
 
 /* ---- Narrow: one pane at a time ---- */
 .app.narrow .panes > * { flex: 1; width: 100%; }
@@ -657,3 +664,23 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .db-colmenu label { display: grid; gap: 0.15rem; font-size: 0.78rem; color: var(--muted); }
 .db-colmenu .db-row-buttons { grid-column: 1 / -1; }
 .db-static { opacity: 0.6; }
+
+/* The icon of a note without one: a plain grey box (like the desktop). */
+.note-box { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.note-box::before { content: ""; width: var(--box); height: var(--box); border-radius: 3px; background: color-mix(in srgb, var(--muted) 22%, transparent); border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); box-sizing: border-box; }
+
+.format-sep { width: 1px; align-self: stretch; margin: 0.45rem 0.15rem; background: var(--border); flex: none; }
+.menu-anchor { position: relative; display: inline-flex; }
+.mini-popover { position: absolute; top: 100%; right: 0; z-index: 40; display: flex; align-items: center; gap: 0.2rem; padding: 0.3rem; background: var(--view-bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); white-space: nowrap; }
+.mini-popover .text-button { background: none; border: none; font: inherit; font-size: 0.85rem; color: var(--text); min-width: 3.2rem; cursor: pointer; min-height: 0; }
+
+/* Search in note (CodeMirror's panel): one compact row. */
+.cm-panels.cm-panels-bottom { border-top: 1px solid var(--border); background: var(--panel); }
+.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding: 0.35rem 2rem 0.35rem 0.6rem !important; font-family: var(--sans); font-size: 0.85rem; position: relative; }
+.cm-search br { display: none; }
+.cm-search input.cm-textfield { width: auto; flex: 1 1 9rem; min-width: 7rem; min-height: 0; padding: 0.2rem 0.45rem; font: inherit; border: 1px solid var(--border); border-radius: 4px; background: var(--view-bg); color: var(--text); margin: 0; }
+.cm-search button.cm-button { width: auto; min-height: 0; padding: 0.2rem 0.55rem; font: inherit; border: 1px solid var(--border); border-radius: 4px; background: var(--view-bg); color: var(--text); background-image: none; margin: 0; text-transform: capitalize; }
+.cm-search button.cm-button:hover { background: var(--hover); }
+.cm-search label { display: inline-flex; align-items: center; gap: 0.2rem; color: var(--muted); font-size: 0.8rem; margin: 0; }
+.cm-search label input[type=checkbox] { width: auto; height: auto; margin: 0; }
+.cm-search button[name=close] { position: absolute; top: 0.3rem; right: 0.4rem; width: auto; min-height: 0; background: none; border: none; color: var(--muted); font-size: 1.2rem; cursor: pointer; padding: 0 0.3rem; }
