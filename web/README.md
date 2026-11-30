@@ -64,6 +64,13 @@ nothing is saved).
   (and/or groups), multi-level sorts and nested group-bys. Stored as a plain
   Markdown table plus a comment with the types and view
   (see [docs/database.md](../docs/database.md)).
+- **Comments and suggested edits**: select text, then Comment or Suggest (in the
+  bubble beside the selection, the editor's format bar, or Ctrl+Alt+M). The panel
+  beside the note lists threads and suggestions in order: reply, resolve, delete,
+  accept or reject (one by one or all at once). Insertions show underlined, deletions
+  struck through, commented text highlighted. All of it is stored in the note itself,
+  as CriticMarkup markers and one hidden line at the end, so it syncs and works the
+  same on the desktop (see [docs/review.md](../docs/review.md)). Set your name in Settings.
 - **Show in Google Drive** on notes, folders and notebooks opens them on drive.google.com,
   to share them with Google's own Share dialog.
 - New note / folder, rename, move, delete (to the Drive trash), set icon, edit tags,

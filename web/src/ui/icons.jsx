@@ -26,6 +26,8 @@ const paths = {
     edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     check: 'M5 12.5l4.5 4.5L19 7.5',
     close: 'M6 6l12 12M18 6L6 18',
+    comment: 'M5 5h14v10H10l-4 4v-4H5z',
+    suggest: 'M4 20h4L19 9l-4-4L4 16zM15 19h5',
     trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
     refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
     offline: 'M3 3l18 18M8.5 8.6A6 6 0 0 0 6 13.5 4 4 0 0 0 6.5 21H17M12.4 6.1A6 6 0 0 1 18 11a4.5 4.5 0 0 1 2.7 7.9',

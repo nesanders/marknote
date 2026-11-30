@@ -22,6 +22,15 @@ md.validateLink = (url) => {
     return true;
 };
 
+// Source lines of text blocks ("first,end" in the body), so a selection in the
+// rendered note can be found in the Markdown (comments, suggested edits).
+md.core.ruler.push('marknote_source_lines', (state) => {
+    const off = state.env?.lineOffset ?? 0;
+    for (const t of state.tokens) {
+        if (t.map && t.nesting === 1 && /^(paragraph|heading|th|td)_open$/.test(t.type)) t.attrSet('data-sl', `${t.map[0] + off},${t.map[1] + off}`);
+    }
+});
+
 md.core.ruler.after('inline', 'marknote_tasks', (state) => {
     const tokens = state.tokens;
     for (let i = 2; i < tokens.length; ++i) {
@@ -265,7 +274,7 @@ export function renderMarkdown(body) {
         });
         hooked = true;
     }
-    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-rv', 'data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
+    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-rv', 'data-sl', 'data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
 }
 
 /** Toggle the checkbox of the list item starting at a body line. */
