@@ -563,12 +563,15 @@ async function demoDatabase(browser, errors) {
     await page.keyboard.press('Tab');
     await page.waitForFunction(() => document.activeElement?.dataset.key === '0:1');
     await rows.first().locator('select').selectOption('Doing');
-    for (const title of ['Foundation', 'Hyperion']) {
-        await page.click('.rendered .db-new');
-        await page.waitForFunction((n) => document.querySelectorAll('.rendered .db-row').length === n, title === 'Foundation' ? 2 : 3);
-        await page.keyboard.type(title);
-        await page.keyboard.press('Enter');
-    }
+    await page.click('.rendered .db-new');
+    await page.waitForFunction(() => document.querySelectorAll('.rendered .db-row').length === 2);
+    await page.keyboard.type('Foundation');
+    await page.keyboard.press('Enter'); // the last row: a new one, focused
+    await page.waitForFunction(() => document.querySelectorAll('.rendered .db-row').length === 3 && document.activeElement?.dataset.key === '2:0');
+    await page.keyboard.type('Hyperion');
+    await page.keyboard.press('Tab');
+    const hasValue = (v) => page.waitForFunction((t) => [...document.querySelectorAll('.rendered .db-row input')].some((i) => i.value === t), v);
+    await hasValue('Hyperion');
     await rows.nth(2).locator('select').selectOption('Done');
     await rows.nth(2).locator('input[type=date]').fill('2026-12-24');
     // A number column, from the + header.
@@ -614,6 +617,37 @@ async function demoDatabase(browser, errors) {
     assert.deepEqual(await page.locator('.rendered .db-row td.type-text input').evaluateAll((els) => els.map((e) => e.value)), ['Dune', 'Hyperion']);
     const text = await source();
     assert.match(text, /"view":\{"filter":\{"or":\[\{"col":"Pages","op":"gt","value":"300"\},\{"and":\[\{"col":"Status","op":"is","value":"Done"\}\]\}\]\},"group":\["Status"\],"sort":\[\{"col":"Name","dir":"asc"\}\]\}/);
+    // Enter on the last row shown adds a row (in its group) and moves there.
+    await page.click('.rendered .db-tool:has-text("Filter")');
+    await page.locator('.db-panel > .db-fgroup > .db-cond .db-x').click();
+    await page.locator('.db-panel .db-fgroup.nested .db-fgroup-head .db-x').click();
+    await page.waitForSelector('.db-shown:has-text("3 rows")');
+    const textCell = (v) => page.locator('.rendered .db-row td.type-text input').nth(0).evaluate(() => 0).then(async () => {
+        const i = await page.locator('.rendered .db-row td.type-text input').evaluateAll((els, t) => els.findIndex((e) => e.value === t), v);
+        return page.locator('.rendered .db-row td.type-text input').nth(i);
+    });
+    await (await textCell('Hyperion')).click();
+    await page.keyboard.press('Enter'); // the next row shown (the next group)
+    await page.waitForFunction(() => document.activeElement?.dataset.key === '1:0'); // Foundation
+    await page.keyboard.press('Enter'); // past the last row shown: a new row in its group
+    await page.waitForFunction(() => document.querySelectorAll('.rendered .db-row').length === 4);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.key), '3:0');
+    await page.keyboard.type('Ubik');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.rendered .db-row').length === 5);
+    assert.match(await source(), /\| Ubik \|  \|  \|  \|\n\|  \|  \|  \|  \|/);
+    // Pasting cells copied from a spreadsheet fills across and down.
+    await (await textCell('Dune')).click();
+    await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'Dune Messiah\tDoing\n2026-01-02\t\nChildren\tDone\n');
+        document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await hasValue('Dune Messiah');
+    const text2 = await source();
+    assert.match(text2, /\| Dune Messiah \| Doing \|/);
+    assert.match(text2, /\| Children \| Done \|/);
+
     // Renaming a column follows into the view.
     await page.click('.rendered .db-colhead:has-text("Status")');
     await page.locator('.db-colmenu input').fill('State');

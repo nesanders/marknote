@@ -36,13 +36,23 @@ export function formatCreated(date) {
  * One note: metadata strip, rendered Markdown, or the source editor.
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
-export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive }) {
+export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
     const pending = useRef(null); // body waiting to be saved
     const timer = useRef(null);
     const viewRef = useRef(null);
+    const pendingFind = useRef(false); // Search pressed while reading: open it once the editor is there
+    const [styleOpen, setStyleOpen] = useState(false);
+    useEffect(() => {
+        if (!editing || !pendingFind.current) return;
+        const t = setTimeout(() => {
+            if (viewRef.current) actions.find(viewRef.current);
+            pendingFind.current = false;
+        }, 50);
+        return () => clearTimeout(t);
+    }, [editing]);
     const articleRef = useRef(null);
     const fileInput = useRef(null);
     const attachInput = useRef(null);
@@ -325,11 +335,42 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         <section class="note-panel" aria-label={item.title}>
             <header class="toolbar">
                 {showBack && <button class="icon-button" onClick={onBack} aria-label="Back to notes"><Icon name="back" /></button>}
+                {panels && (!panels.sidebar || !panels.tree) && (
+                    <button class="icon-button" aria-label="Show the panels" title={panels.focus ? 'Leave Focus Mode' : 'Show the hidden panels (F9, Shift+F9)'}
+                        onClick={() => (panels.focus ? panels.toggleFocus() : (!panels.sidebar && panels.toggle('showSidebar'), !panels.tree && panels.toggle('showTree')))}><Icon name="sidebar" /></button>
+                )}
+                {editing && (
+                    <>
+                        <button class="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.undo(viewRef.current)}><Icon name="undo" /></button>
+                        <button class="icon-button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.redo(viewRef.current)}><Icon name="redo" /></button>
+                    </>
+                )}
                 <h1 class="note-title">{item.title}</h1>
                 <span class="save-status" aria-live="polite">{uploading ? 'Uploading…' : status}</span>
+                <button class="icon-button" aria-label="Search in note" title="Search in note (Ctrl+F)" disabled={locked} onClick={() => {
+                    if (viewRef.current) return actions.find(viewRef.current);
+                    pendingFind.current = true;
+                    setEditing(true);
+                }}><Icon name="search" /></button>
+                {setFontScale && (
+                    <span class="menu-anchor">
+                        <button class={'icon-button' + (styleOpen ? ' active' : '')} aria-label="Note style" title="Text size" aria-expanded={styleOpen} onClick={() => setStyleOpen(!styleOpen)}><Icon name="font" /></button>
+                        {styleOpen && (
+                            <div class="mini-popover" role="dialog" aria-label="Text size">
+                                <button class="icon-button" aria-label="Smaller" onClick={() => setFontScale(Math.max(70, fontScale - 10))}>A−</button>
+                                <button class="text-button" title="Reset" onClick={() => setFontScale(100)}>{fontScale}%</button>
+                                <button class="icon-button" aria-label="Larger" onClick={() => setFontScale(Math.min(160, fontScale + 10))}>A+</button>
+                            </div>
+                        )}
+                    </span>
+                )}
+                {panels && (
+                    <button class={'icon-button' + (panels.focus ? ' active' : '')} aria-pressed={panels.focus} aria-label="Focus Mode" title="Focus Mode: the note alone"
+                        onClick={panels.toggleFocus}><Icon name="focus" /></button>
+                )}
                 {editing && setLive && (
-                    <button class={'toggle small' + (live ? '' : ' on')} aria-pressed={!live} title="Show the Markdown source"
-                        onClick={() => setLive(!live)}>Source</button>
+                    <button class={'icon-button' + (live ? '' : ' active')} aria-pressed={!live} aria-label="Source" title="Show the Markdown source"
+                        onClick={() => setLive(!live)}><Icon name="braces" /></button>
                 )}
                 <button class={'icon-button' + (editing ? ' active' : '')} onClick={() => setEditing(!editing)} disabled={locked}
                     aria-label={editing ? 'Done editing' : 'Edit note'} title={editing ? 'Done (Esc)' : 'Edit'}>
@@ -395,12 +436,17 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                             onClick={() => setBlockMenu(blockMenu ? null : { current: viewRef.current ? currentBlockType(viewRef.current.state) : null })}>
                             <Icon name="plus" />
                         </button>
-                        {[['bold', 'Bold'], ['italic', 'Italic'], ['heading', 'Heading'], ['bullet', 'List', 'list'], ['task', 'Checklist', 'checklist'], ['quote', 'Quote'], ['code', 'Code'], ['link', 'Link'], ['image', 'Image', 'image']].map(([a, label, icon]) => (
-                            <button class="icon-button" aria-label={label} title={label} onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => (a === 'image' ? fileInput.current?.click() : viewRef.current && actions[a](viewRef.current))}>
-                                <Icon name={icon ?? a} />
+                        {/* The desktop's formatting bar, in its order: text style, lists, insert. */}
+                        {[['bold', 'Bold (Ctrl+B)'], ['italic', 'Italic (Ctrl+I)'], ['strike', 'Strikethrough'], ['code', 'Code'], '|',
+                            ['heading', 'Heading'], ['bullet', 'Bulleted list', 'list'], ['numbered', 'Numbered list'], ['task', 'Checklist', 'checklist'], ['quote', 'Quote'], '|',
+                            ['link', 'Link'], ['image', 'Image'], ['table', 'Table']].map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : (
+                            <button class="icon-button" aria-label={b[1].replace(/ \(.*/, '')} title={b[1]} onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => (b[0] === 'image' ? fileInput.current?.click()
+                                    : b[0] === 'table' ? viewRef.current && applyBlockType(viewRef.current, 'Table')
+                                        : viewRef.current && actions[b[0]](viewRef.current))}>
+                                <Icon name={b[2] ?? b[0]} />
                             </button>
-                        ))}
+                        )))}
                     </div>
                 </>
             ) : (

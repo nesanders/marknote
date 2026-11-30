@@ -11,6 +11,15 @@ const paths = {
     back: 'M15 6l-6 6 6 6',
     menu: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
     hamburger: 'M4 7h16M4 12h16M4 17h16',
+    sidebar: 'M4 4h16v16H4zM9.5 4v16M6 8h1.5M6 11h1.5',
+    focus: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+    redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    braces: 'M8 4c-2 0-2.5 1-2.5 3v2c0 1.5-1 2.5-2.5 3 1.5.5 2.5 1.5 2.5 3v2c0 2 .5 3 2.5 3M16 4c2 0 2.5 1 2.5 3v2c0 1.5 1 2.5 2.5 3-1.5.5-2.5 1.5-2.5 3v2c0 2-.5 3-2.5 3',
+    font: 'M5 20 12 4l7 16M8 13.5h8',
+    strike: 'M5 12h14M16 6.5C15 5 13.6 4.5 12 4.5c-2.5 0-4.5 1.3-4.5 3.5 0 1.3.7 2.3 2 3M8 17.5c1 1.5 2.4 2 4 2 2.5 0 4.5-1.3 4.5-3.5 0-.7-.2-1.3-.5-1.8',
+    numbered: 'M10 6h10M10 12h10M10 18h10M4 4.5h1.5V9M4 9h3M4 14.5c.5-.7 1.2-1 2-1 1 0 1.5.6 1.5 1.3 0 1.2-3.5 2.2-3.5 4.2h3.5',
+    table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14',
     search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM20 20l-4.8-4.8',
     tag: 'M3 12.2V4.5A1.5 1.5 0 0 1 4.5 3h7.7l8.8 8.8-9.2 9.2zM7.5 7.5h.01',
     gear: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
@@ -59,5 +68,8 @@ export function ItemIcon({ item, size = 18 }) {
     if (icon && !/^[a-z0-9-]+$/i.test(icon)) {
         return <span class="emoji" style={{ fontSize: `${size * 0.95}px`, width: `${size}px` }} aria-hidden="true">{icon}</span>;
     }
-    return <Icon name={item.isFolder ? 'folder' : 'note'} size={size} />;
+    if (item.isFolder) return <Icon name="folder" size={size} />;
+    // A note without an icon: a plain grey box, as on the desktop.
+    const box = Math.round(size * 0.72);
+    return <span class="note-box" style={{ width: `${size}px`, height: `${size}px`, '--box': `${box}px` }} aria-hidden="true" />;
 }
