@@ -131,8 +131,9 @@ follow these rules (`suggestEdit` in the shared code, cases under `edits` in
   the next character that can be deleted.
 - **Replacing a selection** gives a deletion and an insertion with the same id.
 - **Merging:** the author's adjacent markers of the same kind merge into the
-  one that was there first. A suggestion already linked to a Google Doc is
-  never merged into.
+  one that was there first. Typing on in a suggestion already linked to a
+  Google Doc changes it, and the next sync replaces the Doc's copy
+  (docs/gdocs.md); two suggestions that are both in the Doc are never merged.
 - **Not tracked:** line breaks (typed directly; deleting one does nothing) and
   text in code, which is edited directly.
 

@@ -698,16 +698,19 @@ export function suggestEdit(text, from, to, insert, opts) {
 
 /** Merges adjacent markers of the same kind by the same author (the later one into the earlier). */
 function mergeOwn(body, data, author, newId) {
-    // Never into a suggestion already sent to a Google Doc (docs/gdocs.md).
-    const ownId = (m) => m.id && (data.suggestions?.[m.id]?.author ?? '') === author && !data.suggestions?.[m.id]?.google?.length;
+    // A suggestion already sent to a Google Doc can grow (the sync sends it again,
+    // docs/gdocs.md), but two that are both in the Doc stay apart.
+    const ownId = (m) => m.id && (data.suggestions?.[m.id]?.author ?? '') === author;
+    const linked = (m) => Boolean(data.suggestions?.[m.id]?.google?.length);
     for (let guard = 0; guard < 1000; ++guard) {
         const ms = parseMarks(body.replace(CURSOR, '')).length ? scanWithCursor(body) : [];
         let done = true;
         for (let i = 0; i + 1 < ms.length; ++i) {
             const a = ms[i];
             const b = ms[i + 1];
-            if (a.type === 'comment' || a.type !== b.type || a.end !== b.start || !ownId(a) || !ownId(b) || a.parent !== b.parent) continue;
-            const keep = a.id === newId ? b.id : a.id; // the marker that was there first
+            if (a.type === 'comment' || a.type !== b.type || a.end !== b.start || !ownId(a) || !ownId(b) || a.parent !== b.parent || (linked(a) && linked(b))) continue;
+            // The linked one, else the one that was there first.
+            const keep = linked(a) ? a.id : linked(b) ? b.id : a.id === newId ? b.id : a.id;
             const [open, close] = a.type === 'insert' ? ['{++', '++}'] : ['{--', '--}'];
             body = body.slice(0, a.start) + open + body.slice(a.from, a.to) + body.slice(b.from, b.to) + close + `{#${keep}}` + body.slice(b.end);
             done = false;

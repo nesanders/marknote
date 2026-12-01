@@ -934,7 +934,7 @@
       }
     },
     {
-      "name": "never merges into a suggestion linked to Google Docs",
+      "name": "merges into a suggestion linked to Google Docs (the sync sends it again)",
       "input": "Hello world{--.--}{#s1}\n\n<!-- marknote-review {\"google\":{\"docId\":\"d\"},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"google\":[\"g\"],\"time\":\"t\"}}} -->\n",
       "from": 10,
       "to": 11,
@@ -946,7 +946,7 @@
         "dir": "backward"
       },
       "expected": {
-        "text": "Hello worl{--d--}{#s9}{--.--}{#s1}\n\n<!-- marknote-review {\"google\":{\"docId\":\"d\"},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"google\":[\"g\"],\"time\":\"t\"},\"s9\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "text": "Hello worl{--d.--}{#s1}\n\n<!-- marknote-review {\"google\":{\"docId\":\"d\"},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"google\":[\"g\"],\"time\":\"t\"}}} -->\n",
         "cursor": 10
       }
     }

@@ -144,7 +144,8 @@ export async function syncNote(text, api, opts = {}) {
         p = project(body);
         pc = committed(p);
     }
-    const ours = diff(doc.committed, pc.text);
+    // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
+    const ours = diff(doc.committed.slice(0, -1), pc.text.slice(0, -1));
     if (ours.length) {
         await api.batchUpdate(docId, textRequests(doc, ours), { targetRevisionId: doc.revisionId });
         docChanged = true;
@@ -166,6 +167,47 @@ export async function syncNote(text, api, opts = {}) {
 
     // 4. Suggestions.
     inDoc = suggestionsOf(doc);
+    // A linked suggestion changed on one side since the last sync (typing on in
+    // a suggested insertion, say): the other side's copy is replaced.
+    p = project(body);
+    let replaced = false;
+    for (const [id, entry] of Object.entries(data.suggestions ?? {})) {
+        const gids = entry.google ?? [];
+        if (!gids.length || !gids.every((g) => inDoc.has(g))) continue;
+        const mine = noteSig(p, id);
+        if (mine === null) continue;
+        const theirs = docSig(inDoc, gids);
+        if (mine === theirs) {
+            if (entry.sig !== mine) data = { ...data, suggestions: { ...data.suggestions, [id]: { ...entry, sig: mine } } };
+            continue;
+        }
+        if (entry.sig !== undefined && theirs !== entry.sig) {
+            // Changed in the Doc: drop the note's copy; it comes back below, as the Doc has it.
+            const t = Review.apply(Review.join(body, data), { type: 'reject', id, quiet: true });
+            if (t !== null) {
+                ({ body, data } = Review.split(t));
+                p = project(body);
+            }
+            continue;
+        }
+        // Changed in the note: withdraw the Doc's copy; the note's is sent below.
+        for (const gid of gids) {
+            try {
+                await api.batchUpdate(docId, [{ rejectSuggestion: { suggestionId: gid } }]);
+            } catch (err) {
+                if (!requestError(err)) throw err;
+            }
+        }
+        const rest = { ...entry, google: [] };
+        delete rest.sig;
+        data = { ...data, suggestions: { ...data.suggestions, [id]: rest } };
+        replaced = true;
+    }
+    if (replaced) {
+        docChanged = true;
+        doc = await fetch();
+        inDoc = suggestionsOf(doc);
+    }
     const linkedG = new Set(Object.values(data.suggestions ?? {}).flatMap((s) => s.google ?? []));
     const taken = (id) => Boolean(data.suggestions?.[id] || data.comments?.[id]) || Review.parseMarks(body).some((m) => m.id === id);
     for (const [gid, s] of inDoc) {
@@ -190,6 +232,18 @@ export async function syncNote(text, api, opts = {}) {
         const gids = (r.suggestionResponses ?? []).flatMap((x) => x.createdSuggestionIds ?? []);
         data = { ...data, suggestions: { ...data.suggestions, [id]: { ...(entry ?? { author: '', time: now() }), google: gids } } };
         doc = await fetch();
+    }
+
+    // What each linked suggestion is now, on both sides (to tell later which side changed it).
+    p = project(body);
+    inDoc = suggestionsOf(doc);
+    for (const [id, entry] of Object.entries(data.suggestions ?? {})) {
+        const gids = entry.google ?? [];
+        if (!gids.length || !gids.every((g) => inDoc.has(g))) continue;
+        const mine = noteSig(p, id);
+        if (mine !== null && mine === docSig(inDoc, gids) && entry.sig !== mine) {
+            data = { ...data, suggestions: { ...data.suggestions, [id]: { ...entry, sig: mine } } };
+        }
     }
 
     // 5. Comment threads.
@@ -280,6 +334,50 @@ export async function syncNote(text, api, opts = {}) {
         const out = Review.join(body, { ...data, google: g });
         return { text: out, status, noteChanged: stripSynced(out) !== stripSynced(text), docChanged };
     }
+}
+
+/**
+ * A suggestion's content, comparable between the note and the Doc: its
+ * inserted texts (line breaks as spaces) and how many characters it deletes.
+ */
+function sigOf(inserts, deleted) {
+    return JSON.stringify([inserts.map((t) => t.replace(/[\n\u000b]/g, ' ').replace(/\uFFFC/g, '')), deleted]);
+}
+
+/** The note's side of sigOf for suggestion id (null when the note has no markers for it). */
+function noteSig(p, id) {
+    const inserts = [];
+    let deleted = 0;
+    let found = false;
+    let prev = null;
+    for (let i = 0; i < p.text.length; ++i) {
+        const s = p.sugg[i];
+        if (!s || s.id !== id) {
+            prev = null;
+            continue;
+        }
+        found = true;
+        if (s.type === 'insert') {
+            if (prev === 'insert') inserts[inserts.length - 1] += p.text[i];
+            else inserts.push(p.text[i]);
+        } else {
+            ++deleted;
+        }
+        prev = s.type;
+    }
+    return found ? sigOf(inserts, deleted) : null;
+}
+
+/** The Doc's side of sigOf for these suggestion ids. */
+function docSig(inDoc, gids) {
+    const ins = [];
+    let deleted = 0;
+    for (const g of gids) {
+        const s = inDoc.get(g);
+        ins.push(...s.inserts);
+        for (const [a, b] of s.deletes) deleted += b - a;
+    }
+    return sigOf(ins.sort((a, b) => a.pos - b.pos).map((x) => x.text), deleted);
 }
 
 /** The note text without the parts every sync rewrites (for "did anything change"). */
