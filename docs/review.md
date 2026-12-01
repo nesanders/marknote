@@ -136,6 +136,12 @@ follow these rules (`suggestEdit` in the shared code, cases under `edits` in
   (docs/gdocs.md); two suggestions that are both in the Doc are never merged.
 - **Not tracked:** line breaks (typed directly; deleting one does nothing) and
   text in code, which is edited directly.
+- **Line breaks never split a marker** (`lineBreakAt` in the shared code,
+  cases under `breaks`). A break typed inside a marker's text closes the
+  marker before it and reopens it after it, with the same id; at the edge of
+  its text or in its syntax, the break goes just outside the marker. This holds
+  for Enter (a new block or paragraph) and for line breaks in pasted text, in
+  either mode.
 
 ## Display
 

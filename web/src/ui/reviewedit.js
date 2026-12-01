@@ -99,13 +99,39 @@ function changesBetween(a, b) {
 }
 
 /**
+ * Enter (and list continuation), which passes through: its line break never
+ * splits a marker (markers are one line). One the caret is inside (as it is
+ * after typing a suggestion) is closed before the break and reopened after it,
+ * or the break moves just outside it (Review.lineBreakAt).
+ */
+function lineBreak(tr) {
+    const ranges = [];
+    tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
+    if (ranges.length !== 1 || ranges[0].fromA !== ranges[0].toA || !ranges[0].text.includes('\n')) return tr;
+    const { fromA, text: ins } = ranges[0];
+    const old = tr.startState.doc.toString();
+    const br = Review.lineBreakAt(old, fromA);
+    if (br.text === old && br.at === fromA) return tr;
+    const text = br.text.slice(0, br.at) + ins + br.text.slice(br.at);
+    const after = tr.newSelection.main.head - (fromA + ins.length); // the caret, from the end of the break
+    return {
+        changes: changesBetween(old, text),
+        selection: { anchor: Math.max(0, Math.min(br.at + ins.length + after, text.length)) },
+        annotations: [fromSuggesting.of(true), Transaction.userEvent.of(tr.annotation(Transaction.userEvent) ?? 'input')],
+        scrollIntoView: true,
+    };
+}
+
+/**
  * Suggesting mode: typing, deleting and pasting become suggestions by
  * `author()`. Other changes (to-do ticks, widgets, undo) pass through.
  */
 export function suggestingMode(author) {
     return [suggestingOn.of(true), EditorState.transactionFilter.of((tr) => {
         if (!tr.docChanged || tr.annotation(fromSuggesting)) return tr;
-        if (!(tr.isUserEvent('input.type') || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop') || tr.isUserEvent('delete'))) return tr;
+        if (!(tr.isUserEvent('input.type') || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop') || tr.isUserEvent('delete'))) {
+            return tr.isUserEvent('input') ? lineBreak(tr) : tr;
+        }
         const ranges = [];
         tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
         let text = tr.startState.doc.toString();

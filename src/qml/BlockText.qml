@@ -431,13 +431,30 @@ Item {
                 return;
             }
 
+            // A line break never splits a review marker (markers are one line,
+            // docs/review.md): one it falls inside is closed before it and
+            // reopened after it, or the break moves just outside it.
             if (event.modifiers & Qt.ShiftModifier) {
-                event.accepted = false;
+                if (EditorActions.suggesting) {
+                    textEdit.suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, "\n", false);
+                    event.accepted = true;
+                    return;
+                }
+                const soft = ReviewHelper.lineBreakAt(textEdit.text, textEdit.cursorPosition);
+                if (textEdit.selectedText.length > 0 || (soft.text === textEdit.text && soft.at === textEdit.cursorPosition)) {
+                    event.accepted = false;
+                    return;
+                }
+                textEdit.text = soft.text.slice(0, soft.at) + "\n" + soft.text.slice(soft.at);
+                textEdit.cursorPosition = soft.at + 1;
+                event.accepted = true;
                 return;
             }
 
             flushTimer();
-            const cursorPos = textEdit.cursorPosition;
+            const br = ReviewHelper.lineBreakAt(textEdit.text, textEdit.cursorPosition);
+            const blockText = br.text;
+            const cursorPos = br.at;
 
             if (root.block.parent.data.type === MDOptions.ElementType.ListItem) {
                 if (textEdit.text == "") {
@@ -446,16 +463,16 @@ Item {
                     }
                 } else {
                     textEdit.lastSavedTextParsed = true;
-                    CommandManager.splitListItem(root.block, textEdit.text, cursorPos);
+                    CommandManager.splitListItem(root.block, blockText, cursorPos);
                 }
             } else if (root.block.parent.data.type === MDOptions.ElementType.Blockquote) {
                 if (!textEdit.text == "" || !CommandManager.moveOutsideBlockquote(root.block, cursorPos)) {
                     textEdit.lastSavedTextParsed = true;
-                    CommandManager.splitBlock(root.block, textEdit.text, cursorPos);
+                    CommandManager.splitBlock(root.block, blockText, cursorPos);
                 }
             } else {
                 textEdit.lastSavedTextParsed = true;
-                CommandManager.splitBlock(root.block, textEdit.text, textEdit.cursorPosition);
+                CommandManager.splitBlock(root.block, blockText, cursorPos);
             }
 
             root.editing = false;

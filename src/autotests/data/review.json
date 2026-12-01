@@ -949,6 +949,140 @@
         "text": "Hello worl{--d.--}{#s1}\n\n<!-- marknote-review {\"google\":{\"docId\":\"d\"},\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"google\":[\"g\"],\"time\":\"t\"}}} -->\n",
         "cursor": 10
       }
+    },
+    {
+      "name": "a line break typed inside one's insertion splits it (one marker per line, same id)",
+      "input": "Hello{++ big++}{#s1} world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "from": 10,
+      "to": 10,
+      "insert": "\n",
+      "opts": {
+        "author": "Ann",
+        "time": "t",
+        "id": "s9",
+        "dir": "backward"
+      },
+      "expected": {
+        "text": "Hello{++ b++}{#s1}\n{++ig++}{#s1} world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "cursor": 19
+      }
+    },
+    {
+      "name": "a line break typed at the end of one's insertion goes after it",
+      "input": "Hello{++ big++}{#s1} world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "from": 12,
+      "to": 12,
+      "insert": "\n",
+      "opts": {
+        "author": "Ann",
+        "time": "t",
+        "id": "s9",
+        "dir": "backward"
+      },
+      "expected": {
+        "text": "Hello{++ big++}{#s1}\n world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "cursor": 21
+      }
+    },
+    {
+      "name": "pasting lines inside one's insertion",
+      "input": "Hello{++ big++}{#s1} world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "from": 10,
+      "to": 10,
+      "insert": "X\nY",
+      "opts": {
+        "author": "Ann",
+        "time": "t",
+        "id": "s9",
+        "dir": "backward"
+      },
+      "expected": {
+        "text": "Hello{++ bX++}{#s1}\n{++Yig++}{#s1} world.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "cursor": 24
+      }
+    }
+  ],
+  "breaks": [
+    {
+      "name": "outside markers: where it was",
+      "body": "Hello world.",
+      "pos": 5,
+      "expected": {
+        "text": "Hello world.",
+        "at": 5
+      }
+    },
+    {
+      "name": "inside a marker's text: closed and reopened with the same id",
+      "body": "a{++bc++}{#s1}d",
+      "pos": 5,
+      "expected": {
+        "text": "a{++b++}{#s1}{++c++}{#s1}d",
+        "at": 13
+      }
+    },
+    {
+      "name": "at the start of a marker's text: before the marker",
+      "body": "a{++bc++}{#s1}d",
+      "pos": 4,
+      "expected": {
+        "text": "a{++bc++}{#s1}d",
+        "at": 1
+      }
+    },
+    {
+      "name": "in a marker's opening syntax: before the marker",
+      "body": "a{++bc++}{#s1}d",
+      "pos": 3,
+      "expected": {
+        "text": "a{++bc++}{#s1}d",
+        "at": 1
+      }
+    },
+    {
+      "name": "at the end of a marker's text: after the marker",
+      "body": "a{++bc++}{#s1}d",
+      "pos": 6,
+      "expected": {
+        "text": "a{++bc++}{#s1}d",
+        "at": 14
+      }
+    },
+    {
+      "name": "in a marker's id: after the marker",
+      "body": "a{++bc++}{#s1}d",
+      "pos": 11,
+      "expected": {
+        "text": "a{++bc++}{#s1}d",
+        "at": 14
+      }
+    },
+    {
+      "name": "a marker without an id",
+      "body": "a{--bc--}d",
+      "pos": 5,
+      "expected": {
+        "text": "a{--b--}{--c--}d",
+        "at": 8
+      }
+    },
+    {
+      "name": "an anchor",
+      "body": "a{==bc==}{#c1}d",
+      "pos": 5,
+      "expected": {
+        "text": "a{==b==}{#c1}{==c==}{#c1}d",
+        "at": 13
+      }
+    },
+    {
+      "name": "a suggestion inside an anchor: both split",
+      "body": "a{==b{--cd--}{#s2}e==}{#c1}f",
+      "pos": 9,
+      "expected": {
+        "text": "a{==b{--c--}{#s2}==}{#c1}{=={--d--}{#s2}e==}{#c1}f",
+        "at": 25
+      }
     }
   ]
 }

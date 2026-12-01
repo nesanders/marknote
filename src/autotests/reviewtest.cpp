@@ -103,6 +103,25 @@ private Q_SLOTS:
         QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
     }
 
+    void lineBreaks_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"breaks"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void lineBreaks()
+    {
+        QFETCH(QJsonObject, testCase);
+        const Review::LineBreak r = Review::lineBreakAt(testCase[u"body"_s].toString(), testCase[u"pos"_s].toInt());
+        const QJsonObject expected = testCase[u"expected"_s].toObject();
+        QCOMPARE(r.text, expected[u"text"_s].toString());
+        QCOMPARE(r.at, expected[u"at"_s].toInt());
+    }
+
     void marks_data()
     {
         QTest::addColumn<QJsonObject>("testCase");
