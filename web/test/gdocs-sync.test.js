@@ -245,3 +245,9 @@ test('random edits on both sides converge', async () => {
         assert.equal(api.committedText(docId), committed(project(Review.split(t).body)).text, `round ${round}`);
     }
 });
+
+test('a deleted Doc gives a clear error and leaves the note alone', async () => {
+    const { api, docId, text } = await setup();
+    api.docs.delete(docId);
+    await assert.rejects(syncNote(text, api, opts), /linked Google Doc was not found.*Stop syncing/);
+});

@@ -181,7 +181,7 @@ function GoogleDocRow({ g }) {
     return (
         <div class="rv-gdoc-box">
         <div class="rv-gdoc linked">
-            <a class="rv-gdoc-link" href={g.url} target="_blank" rel="noopener noreferrer" title="Open in Google Docs"><Icon name="gdoc" size={16} /> Google Doc</a>
+            <a class="rv-gdoc-link" href={g.url} target="_blank" rel="noopener noreferrer" title="Open the linked Google Doc (a formatted copy of this note, kept in sync)"><Icon name="gdoc" size={16} /> Google Doc</a>
             <span class={'rv-gdoc-state ' + g.status} title={g.error || ''}>{STATUS[g.status] ?? ''}{g.status === 'synced' && when ? ` ${when}` : ''}</span>
             <span class="spacer" />
             <button class="icon-button" aria-label="Sync now" title="Sync now" disabled={g.status === 'syncing'} onClick={g.onSync}><Icon name="refresh" size={16} /></button>
@@ -189,7 +189,7 @@ function GoogleDocRow({ g }) {
                 <button class="icon-button" aria-label="Google Doc actions" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" size={16} /></button>
                 {menu && (
                     <div class="mini-popover rv-gdoc-menu" role="menu" onClick={() => setMenu(false)}>
-                        <a class="text-button" role="menuitem" href={g.url} target="_blank" rel="noopener noreferrer">Open in Google Docs</a>
+                        <a class="text-button" role="menuitem" href={g.url} target="_blank" rel="noopener noreferrer">Open Linked Google Doc</a>
                         <button class="text-button" role="menuitem" onClick={g.onUnlink}>Stop syncing</button>
                     </div>
                 )}

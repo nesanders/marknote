@@ -3,6 +3,8 @@
 
 #include "reviewblock.h"
 #include "databaseblock.h"
+#include "crypto/vaults.h"
+#include "gdocs/gdocssync.h"
 
 #include <marknotesettings.h>
 
@@ -982,6 +984,20 @@ QString ReviewHelper::newId(const QString &prefix) const
 QString ReviewHelper::now() const
 {
     return Review::now();
+}
+
+QString ReviewHelper::googleDocUrl(const QString &notePath) const
+{
+    QString path = notePath;
+    if (path.startsWith(u"file://"_s)) {
+        path = QUrl(path).toLocalFile();
+    }
+    const QString text = NoteIO::readText(path);
+    if (!text.contains(u"marknote-review"_s)) {
+        return {};
+    }
+    const QString docId = GDocs::linkOf(text).value(u"docId"_s).toString();
+    return docId.isEmpty() ? QString() : GDocs::docUrl(docId);
 }
 
 QString ReviewHelper::authorName() const

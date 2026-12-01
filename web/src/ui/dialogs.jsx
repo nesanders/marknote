@@ -98,7 +98,7 @@ export function Menu({ title, items, onClose }) {
                             onClose();
                             it.action();
                         }}>
-                        <Icon name={it.icon ?? 'note'} /> <span>{it.label}</span>
+                        <Icon name={it.icon ?? 'note'} /> <span class="sheet-label">{it.label}{it.hint && <small class="sheet-hint">{it.hint}</small>}</span>
                     </button>
                 ))}
                 <button class="sheet-item sheet-cancel" onClick={onClose}>Cancel</button>

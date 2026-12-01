@@ -14,6 +14,7 @@ import { diff, theirsOnto } from './diff.js';
 const MONO = { fontFamily: 'Roboto Mono', weight: 400 };
 const PRESETS = { bullet: 'BULLET_DISC_CIRCLE_SQUARE', number: 'NUMBERED_DECIMAL_ALPHA_ROMAN', check: 'BULLET_CHECKBOX' };
 const RESET_FIELDS = 'bold,italic,strikethrough,link,weightedFontFamily';
+export const MISSING = 'The linked Google Doc was not found: it may have been deleted, or you no longer have access to it. Use Stop syncing to unlink this note (it keeps its text).';
 
 /** A note id for a Google id: "g" and the id when it fits the marker id rules. */
 function idFor(googleId, prefix, taken) {
@@ -78,7 +79,14 @@ export async function syncNote(text, api, opts = {}) {
     if (!link?.docId) return { text, status: 'unlinked', noteChanged: false, docChanged: false };
     const docId = link.docId;
     let docChanged = false;
-    const fetch = async () => readDoc(await api.get(docId));
+    const fetch = async () => {
+        try {
+            return readDoc(await api.get(docId));
+        } catch (e) {
+            if (e?.status === 404) throw Object.assign(new Error(MISSING), { status: 404 });
+            throw e;
+        }
+    };
     let doc = await fetch();
 
     // 1. The outbox.

@@ -119,6 +119,8 @@ public:
     Q_INVOKABLE bool hasMarkers(const QString &text) const;
     Q_INVOKABLE QString newId(const QString &prefix) const;
     Q_INVOKABLE QString now() const;
+    /// The URL of the Google Doc a note file is linked to (docs/gdocs.md), or empty.
+    Q_INVOKABLE QString googleDocUrl(const QString &notePath) const;
     /// The name posts are signed with: the setting, else the system user's full name, else the login name.
     Q_INVOKABLE QString authorName() const;
     /// "5 minutes ago", "Yesterday at 14:02"… for a post time.

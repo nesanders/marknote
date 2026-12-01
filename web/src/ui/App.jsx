@@ -665,8 +665,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
 
     // The file on drive.google.com, where Google's own Share dialog is.
     const driveUrl = (id, isFolder) => (isFolder ? `https://drive.google.com/drive/folders/${id}` : `https://drive.google.com/file/d/${id}/view`);
+    // A note's own Markdown file on Drive, unlike its Google Doc (googleDocItem).
     const showInDrive = (id, isFolder) => ({
-        label: 'Show in Google Drive', icon: 'drive', hidden: DEMO, disabled: id.startsWith('local-') || !library.online,
+        label: isFolder ? 'Show in Google Drive' : 'Show Markdown File in Google Drive', icon: 'drive',
+        hint: isFolder ? undefined : 'The note itself: its .md file, as Marknote stores it', hidden: DEMO, disabled: id.startsWith('local-') || !library.online,
         action: () => window.open(driveUrl(id, isFolder), '_blank', 'noopener'),
     });
 
@@ -674,11 +676,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [gdocRequest, setGdocRequest] = useState(null);
     const googleDocItem = (item) => {
         const link = linkOf(library.text(item.id) ?? '');
-        if (link) return { label: 'Open in Google Docs', icon: 'gdoc', action: () => window.open(docUrl(link.docId), '_blank', 'noopener') };
+        if (link) return { label: 'Open Linked Google Doc', icon: 'gdoc', hint: 'The formatted copy that syncs with this note', action: () => window.open(docUrl(link.docId), '_blank', 'noopener') };
         const why = !library.docs ? 'Not available' : library.vault ? 'Notes in encrypted notebooks cannot be published' : '';
         return {
             label: 'Share as Google Doc…',
             icon: 'gdoc',
+            hint: 'Publish a formatted copy others can comment on; it stays in sync',
             disabled: Boolean(why) || !library.online || library.isLockedNote(item.id) || item.pending,
             action: () => setDialog(
                 <ConfirmDialog title="Share as Google Doc" okText="Share"

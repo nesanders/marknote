@@ -870,7 +870,8 @@ async function demoGoogleDocMenu(browser, errors) {
     assert.match(await page.textContent('.note-title'), /Recipes/);
     // Linked: the note's ⋮ now offers to open it.
     await page.click('.note-panel .toolbar [aria-label="Note actions"]');
-    await page.waitForSelector('[role="menuitem"]:has-text("Open in Google Docs")');
+    await page.waitForSelector('[role="menuitem"]:has-text("Open Linked Google Doc")');
+    assert.equal(await page.locator('[role="menuitem"]:has-text("Show Markdown File in Google Drive")').count(), 0); // hidden in the demo
     assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
     await ctx.close();
 }

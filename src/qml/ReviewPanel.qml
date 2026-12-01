@@ -247,7 +247,7 @@ QQC2.Pane {
                     icon.name: "text-x-generic"
                     text: KI18n.i18nc("@action:button a linked Google Doc", "Google Doc")
                     font.bold: true
-                    QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Open in Google Docs")
+                    QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Open the linked Google Doc (a formatted copy of this note, kept in sync)")
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     onClicked: Qt.openUrlExternally(root.docLink.url)
@@ -292,7 +292,7 @@ QQC2.Pane {
                     QQC2.Menu {
                         id: docMenu
                         QQC2.MenuItem {
-                            text: KI18n.i18nc("@action:inmenu", "Open in Google Docs")
+                            text: KI18n.i18nc("@action:inmenu", "Open Linked Google Doc")
                             icon.name: "internet-services"
                             onTriggered: Qt.openUrlExternally(root.docLink.url)
                         }

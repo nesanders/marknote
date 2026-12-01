@@ -762,3 +762,6 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 .rv-gdoc .icon-button { width: 2rem; height: 2rem; min-width: 0; }
 .rv-gdoc-link { flex: none; }
 .rv-empty svg { display: inline; vertical-align: -2px; }
+
+.sheet-label { display: flex; flex-direction: column; min-width: 0; }
+.sheet-hint { color: var(--muted); font-size: 0.78rem; line-height: 1.3; }

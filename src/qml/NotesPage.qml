@@ -948,17 +948,30 @@ Kirigami.ScrollablePage {
             Kirigami.Action { separator: true }
 
             Kirigami.Action {
-                text: KI18n.i18nc("@action:inmenu", "Show in Google Drive")
+                // The note's own .md file on Drive (not its Google Doc, below).
+                text: menu.delegateItem && menu.delegateItem.isFolder ? KI18n.i18nc("@action:inmenu", "Show in Google Drive") : KI18n.i18nc("@action:inmenu", "Show Markdown File in Google Drive")
+                tooltip: KI18n.i18nc("@info:tooltip", "The note itself: its .md file, as Marknote stores it")
                 icon.name: "folder-gdrive"
                 visible: menu.delegateItem ? SyncManager.syncsToGoogle(menu.delegateItem.normPath) : false
                 onTriggered: root.showInGoogleDrive(menu.delegateItem.normPath)
             }
 
             Kirigami.Action {
+                // A linked note: its Google Doc (read from the note file when the menu opens).
+                readonly property string url: menu.delegateItem && !menu.delegateItem.isFolder ? ReviewHelper.googleDocUrl(menu.delegateItem.normPath) : ""
+                text: KI18n.i18nc("@action:inmenu", "Open Linked Google Doc")
+                tooltip: KI18n.i18nc("@info:tooltip", "The formatted copy that syncs with this note")
+                icon.name: "internet-services"
+                visible: url.length > 0
+                onTriggered: Qt.openUrlExternally(url)
+            }
+
+            Kirigami.Action {
                 // Opens the note; it publishes once loaded (RichEditPage.takeGoogleShare).
                 text: KI18n.i18nc("@action:inmenu", "Share as Google Doc…")
+                tooltip: KI18n.i18nc("@info:tooltip", "Publish a formatted copy others can comment on; it stays in sync")
                 icon.name: "document-share"
-                visible: menu.delegateItem ? !menu.delegateItem.isFolder : false
+                visible: menu.delegateItem ? !menu.delegateItem.isFolder && ReviewHelper.googleDocUrl(menu.delegateItem.normPath).length === 0 : false
                 onTriggered: {
                     const path = menu.delegateItem.normPath;
                     EditorActions.pendingGoogleShare = path;

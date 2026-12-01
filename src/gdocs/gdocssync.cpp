@@ -732,6 +732,9 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     const auto fetch = [&]() -> bool {
         const auto j = api.get(docId, &err);
         if (!j) {
+            if (err.status == 404) {
+                err.message = QStringLiteral("The linked Google Doc was not found: it may have been deleted, or you no longer have access to it. Use Stop syncing to unlink this note (it keeps its text).");
+            }
             return false;
         }
         doc = readDoc(*j);
