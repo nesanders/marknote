@@ -13,7 +13,7 @@ import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm, NoteLinkPicker } from './dialogs.jsx';
+import { UnlockForm, NoteLinkPicker, ShareDocDialog } from './dialogs.jsx';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
@@ -522,6 +522,8 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         else saveBody(next);
         return true;
     };
+    // The Doc's link and sharing, after publishing or from the panel (ShareDocDialog).
+    const [shareUrl, setShareUrl] = useState('');
     const runSync = async (how = (input) => syncNote(input, library.docs)) => {
         if (!library.docs || syncing.current) return;
         syncing.current = true;
@@ -532,6 +534,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             const placed = r.noteChanged ? adopt(input, r.text) : true;
             setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
             if (!placed || r.status === 'pending') schedule(1500);
+            return r;
         } catch (e) {
             const offline = e?.name === 'OfflineError' || /offline/i.test(e?.message ?? '');
             setGstate((g) => ({ ...g, status: offline ? 'offline' : 'error', error: offline ? '' : e.message, busy: false }));
@@ -563,6 +566,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         at: gstate.at,
         error: gstate.error,
         onSync: () => runSync(),
+        onShare: () => setShareUrl(docUrl(link.docId)),
         onUnlink: () => {
             if (!confirm('Stop syncing this note with its Google Doc? The Doc stays as it is.')) return;
             const input = currentBody();
@@ -577,7 +581,9 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         onPublish: async () => {
             if (library.vault) return;
             setGstate({ status: 'syncing', at: null, error: '', busy: true });
-            await runSync((input) => publish(input, item.title, library.docs));
+            const r = await runSync((input) => publish(input, item.title, library.docs));
+            const made = r && linkOf(r.text);
+            if (made) setShareUrl(docUrl(made.docId));
         },
     };
 
@@ -836,6 +842,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                     name={reviewName} setName={setReviewName} gdocs={gdocs} onStart={startCompose} />
             )}
             </div>}
+            {shareUrl && <ShareDocDialog url={shareUrl} onClose={() => setShareUrl('')} />}
             <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"
                 onChange={(e) => {
                     addFiles([...e.target.files]);

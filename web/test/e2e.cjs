@@ -798,6 +798,12 @@ async function demoGoogleDoc(browser, errors) {
     await page.click('.rv-gdoc button:has-text("Share as Google Doc")');
     await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
     const docId = await page.evaluate(() => [...window.marknoteDemo.docs.docs.keys()][0]);
+    // Published: the Doc's link and its sharing settings.
+    await page.waitForSelector('.dialog .share-doc-url');
+    assert.match(await page.inputValue('.share-doc-url'), new RegExp(`/document/d/${docId}/edit`));
+    await shot(page, 'gdoc-share-dialog');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.waitForSelector('.dialog', { state: 'detached' });
     const docText = () => page.evaluate((id) => window.marknoteDemo.docs.text(id), docId);
     assert.equal(await docText(), 'Shared plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\n');
     assert.match(await page.getAttribute('.rv-gdoc-link', 'href'), new RegExp(`/document/d/${docId}/edit`));
@@ -870,11 +876,25 @@ async function demoGoogleDocMenu(browser, errors) {
     await page.getByRole('button', { name: 'Share', exact: true }).click();
     await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
     assert.match(await page.textContent('.note-title'), /Recipes/);
-    // Linked: the note's ⋮ now offers to open it.
+    // Published: a dialog with the link and a button to the sharing settings.
+    await page.waitForSelector('.dialog .share-doc-url');
+    const url = await page.inputValue('.share-doc-url');
+    assert.match(url, /\/document\/d\/.+\/edit/);
+    await ctx.route('https://docs.google.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Doc</title>' }));
+    const popup = ctx.waitForEvent('page');
+    await page.getByRole('button', { name: 'Open Sharing Settings' }).click();
+    const tab = await popup;
+    await tab.waitForLoadState();
+    assert.equal(tab.url(), url);
+    await tab.close();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    // Linked: the note's ⋮ now shows the same dialog.
     await page.click('.note-panel .toolbar [aria-label="Note actions"]');
-    await page.waitForSelector('[role="menuitem"]:has-text("Open Linked Google Doc")');
+    await page.waitForSelector('[role="menuitem"]:has-text("Share Linked Google Doc")');
     assert.equal(await page.locator('[role="menuitem"]:has-text("Show Markdown File in Google Drive")').count(), 0); // hidden in the demo
     assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
+    await page.getByRole('menuitem', { name: /Share Linked Google Doc/ }).click();
+    assert.equal(await page.inputValue('.share-doc-url'), url);
     await ctx.close();
 }
 

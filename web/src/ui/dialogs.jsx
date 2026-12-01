@@ -87,6 +87,41 @@ export function ConfirmDialog({ title, message, okText = 'OK', danger, onOk, onC
     );
 }
 
+/**
+ * A note's Google Doc (docs/gdocs.md): its link to copy, and a button to its
+ * sharing settings. No link opens Google's Share dialog by itself, so that
+ * button opens the Doc, where Share is at the top right.
+ */
+export function ShareDocDialog({ url, onClose }) {
+    const [copied, setCopied] = useState(false);
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(url);
+            setCopied(true);
+        } catch {
+            document.querySelector('.share-doc-url')?.select();
+        }
+    };
+    return (
+        <Dialog title="Google Doc" onClose={onClose}
+            footer={<>
+                <button onClick={onClose}>Done</button>
+                <button class="primary" onClick={() => window.open(url, '_blank', 'noopener')}
+                    title="Opens the Doc in Google Docs; choose Share at the top right">Open Sharing Settings</button>
+            </>}>
+            <p>This note is shared as a Google Doc. Comments and suggested edits made there sync back here.</p>
+            <label class="field">
+                <span>Link</span>
+                <div class="share-doc-row">
+                    <input class="share-doc-url" value={url} readonly onFocus={(e) => e.target.select()} aria-label="Google Doc link" />
+                    <button onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+                </div>
+            </label>
+            <p class="hint">Only you can open the Doc until you share it. Open Sharing Settings opens the Doc in Google Docs: choose <strong>Share</strong> at the top right to add people or let anyone with the link comment.</p>
+        </Dialog>
+    );
+}
+
 /** A menu: a popover on wide screens, an action sheet on phones. */
 export function Menu({ title, items, onClose }) {
     return (

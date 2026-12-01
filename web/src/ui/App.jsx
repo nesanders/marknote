@@ -11,7 +11,7 @@ import { linkOf, docUrl } from '../gdocs/sync.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
-import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog } from './dialogs.jsx';
+import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog, ShareDocDialog } from './dialogs.jsx';
 import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
 import { Tree } from './Tree.jsx';
@@ -676,7 +676,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [gdocRequest, setGdocRequest] = useState(null);
     const googleDocItem = (item) => {
         const link = linkOf(library.text(item.id) ?? '');
-        if (link) return { label: 'Open Linked Google Doc', icon: 'gdoc', hint: 'The formatted copy that syncs with this note', action: () => window.open(docUrl(link.docId), '_blank', 'noopener') };
+        if (link) return { label: 'Share Linked Google Doc…', icon: 'gdoc', hint: 'Its link, and Google’s sharing settings', action: () => setDialog(<ShareDocDialog url={docUrl(link.docId)} onClose={() => setDialog(null)} />) };
         const why = !library.docs ? 'Not available' : library.vault ? 'Notes in encrypted notebooks cannot be published' : '';
         return {
             label: 'Share as Google Doc…',
