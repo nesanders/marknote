@@ -342,4 +342,8 @@ void GoogleDocLink::finished()
     m_syncedAt = QDateTime::currentDateTimeUtc();
     refresh();
     setState(status, {});
+    if (m_publishing && m_linked) {
+        m_publishing = false;
+        Q_EMIT published(url());
+    }
 }

@@ -47,6 +47,8 @@ EditPage {
         notePath: root.noteFullPath
         title: root.noteName
         active: !root.noteLocked && root.noteFullPath.toString().length > 0
+        // Just published: its link, and how to share it.
+        onPublished: (url) => applicationWindow().openGoogleDocShare(url)
     }
     readonly property alias googleDocLink: googleDocLink
 

@@ -132,7 +132,7 @@ QtObject {
         onTriggered: root.notesPage()?.copyNote(root.noteUrl)
     }
 
-    // The note's own .md file on Drive (not its Google Doc: shareGoogleDoc, openGoogleDoc).
+    // The note's own .md file on Drive (not its Google Doc: shareGoogleDoc, shareLinkedGoogleDoc).
     property Kirigami.Action showInGoogleDrive: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Show Markdown File in Google Drive")
         tooltip: KI18n.i18nc("@info:tooltip", "The note itself: its .md file, as Marknote stores it")
@@ -160,13 +160,13 @@ QtObject {
         }
     }
 
-    property Kirigami.Action openGoogleDoc: Kirigami.Action {
-        text: KI18n.i18nc("@action:inmenu", "Open Linked Google Doc")
-        tooltip: KI18n.i18nc("@info:tooltip", "The formatted copy that syncs with this note")
-        icon.name: "internet-services"
+    property Kirigami.Action shareLinkedGoogleDoc: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Share Linked Google Doc…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Its link, and Google's sharing settings")
+        icon.name: "document-share"
         visible: root.hasNote && root.docLink !== null && root.docLink.linked
         enabled: visible
-        onTriggered: Qt.openUrlExternally(root.docLink.url)
+        onTriggered: root.window.openGoogleDocShare(root.docLink.url)
     }
 
     property Kirigami.Action stopGoogleDoc: Kirigami.Action {

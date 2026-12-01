@@ -47,6 +47,7 @@ ecm_add_qml_module(marknote_static
         qml/TagChip.qml
         qml/IconPickerDialog.qml
         qml/TagEditorDialog.qml
+        qml/GoogleDocShareDialog.qml
         qml/NoteMetaStrip.qml
         qml/NotebookSyncDialog.qml
         qml/SyncStatusButton.qml

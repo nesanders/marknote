@@ -221,7 +221,7 @@ Controls.MenuBar {
             height: visible ? implicitHeight : 0
         }
         Controls.MenuItem {
-            action: root.actions.openGoogleDoc
+            action: root.actions.shareLinkedGoogleDoc
             visible: action.visible
             height: visible ? implicitHeight : 0
         }

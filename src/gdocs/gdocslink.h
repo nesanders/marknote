@@ -87,6 +87,8 @@ Q_SIGNALS:
     void notePathChanged();
     void activeChanged();
     void stateChanged();
+    /// "Share as Google Doc" published the note: the Doc's link (to show it and how to share it).
+    void published(const QString &url);
 
 private:
     void start(bool publishing);

@@ -256,6 +256,19 @@ StatetfulApp.StatefulWindow {
         component.createObject(root, { notebookPath: path, notebookName: name }).open();
     }
 
+    /// The link of a note's Google Doc and how to share it (GoogleDocShareDialog).
+    function openGoogleDocShare(docUrl: string): void {
+        if (!docUrl) {
+            return;
+        }
+        const component = Qt.createComponent("org.kde.marknote", "GoogleDocShareDialog");
+        if (component.status !== Component.Ready) {
+            console.error(component.errorString());
+            return;
+        }
+        component.createObject(root, { url: docUrl }).open();
+    }
+
     function openTagEditor(url: url, name: string): void {
         const component = Qt.createComponent("org.kde.marknote", "TagEditorDialog");
         if (component.status !== Component.Ready) {

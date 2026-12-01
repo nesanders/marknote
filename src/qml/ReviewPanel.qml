@@ -337,6 +337,11 @@ QQC2.Pane {
                             onTriggered: Qt.openUrlExternally(root.docLink.url)
                         }
                         QQC2.MenuItem {
+                            text: KI18n.i18nc("@action:inmenu", "Link and Sharing…")
+                            icon.name: "document-share"
+                            onTriggered: applicationWindow().openGoogleDocShare(root.docLink.url)
+                        }
+                        QQC2.MenuItem {
                             text: KI18n.i18nc("@action:inmenu", "Stop Syncing…")
                             icon.name: "edit-delete-remove"
                             onTriggered: stopDialog.open()
