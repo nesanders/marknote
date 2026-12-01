@@ -954,6 +954,20 @@ Kirigami.ScrollablePage {
                 onTriggered: root.showInGoogleDrive(menu.delegateItem.normPath)
             }
 
+            Kirigami.Action {
+                // Opens the note; it publishes once loaded (RichEditPage.takeGoogleShare).
+                text: KI18n.i18nc("@action:inmenu", "Share as Google Doc…")
+                icon.name: "document-share"
+                visible: menu.delegateItem ? !menu.delegateItem.isFolder : false
+                onTriggered: {
+                    const path = menu.delegateItem.normPath;
+                    EditorActions.pendingGoogleShare = path;
+                    let rPath = root.normRoot;
+                    if (!rPath.endsWith("/")) rPath += "/";
+                    if (path.startsWith(rPath)) NavigationController.notePath = path.substring(rPath.length);
+                }
+            }
+
             Kirigami.Action { separator: true }
 
             Kirigami.Action {

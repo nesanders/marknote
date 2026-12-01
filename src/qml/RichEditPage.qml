@@ -50,6 +50,26 @@ EditPage {
     }
     readonly property alias googleDocLink: googleDocLink
 
+    // "Share as Google Doc…" from the note list: publish once this note has loaded.
+    function takeGoogleShare(): void {
+        const want = EditorActions.pendingGoogleShare;
+        if (!want) return;
+        let mine = root.noteFullPath.toString();
+        if (mine.startsWith("file://")) mine = mine.substring(7);
+        if (mine !== want) return;
+        EditorActions.pendingGoogleShare = "";
+        if (!Config.showReview) {
+            Config.showReview = true;
+            Config.save();
+        }
+        googleDocLink.publishWhenLoaded();
+    }
+    onNoteFullPathChanged: Qt.callLater(root.takeGoogleShare)
+    Connections {
+        target: EditorActions
+        function onPendingGoogleShareChanged() { Qt.callLater(root.takeGoogleShare) }
+    }
+
     document: RichDocumentHandler {
         id: richdochandler
 

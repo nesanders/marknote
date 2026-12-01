@@ -855,6 +855,26 @@ async function demoGoogleDoc(browser, errors) {
     await ctx.close();
 }
 
+async function demoGoogleDocMenu(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    // From the note list's ⋮ (the note is not open yet).
+    await page.locator('.row', { hasText: 'Recipes' }).hover();
+    await page.click('[aria-label="Actions for Recipes"]');
+    await page.getByRole('menuitem', { name: 'Share as Google Doc…' }).click();
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    assert.match(await page.textContent('.note-title'), /Recipes/);
+    // Linked: the note's ⋮ now offers to open it.
+    await page.click('.note-panel .toolbar [aria-label="Note actions"]');
+    await page.waitForSelector('[role="menuitem"]:has-text("Open in Google Docs")');
+    assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1272,7 +1292,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo google doc', demoGoogleDoc], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

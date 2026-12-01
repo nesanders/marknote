@@ -44,6 +44,8 @@ public:
 
     void markDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight);
     void setDocument(const QSharedPointer<MD::Document> &document);
+    /// Whether a document was set (an async load has finished).
+    bool isLoaded() const { return m_loaded; }
     bool isEmpty() const;
 
 public:
@@ -133,6 +135,7 @@ Q_SIGNALS:
     void reviewSelectionFlushRequested();
 
 private:
+    bool m_loaded = false;
     std::unique_ptr<TreeItem> m_rootItem;
     TreeItem *m_focusedBlock = nullptr;
     int m_focusedBlockCursorPos = -1;

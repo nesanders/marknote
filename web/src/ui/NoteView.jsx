@@ -48,7 +48,7 @@ export function formatCreated(date) {
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
 export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
-    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {} }) {
+    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {} }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
@@ -558,6 +558,15 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             await runSync((input) => publish(input, item.title, library.docs));
         },
     };
+
+    // "Share as Google Doc…" from a menu: once the note is loaded, show the panel and publish.
+    useEffect(() => {
+        if (!gdocRequest || text === undefined || !gdocs) return;
+        onGdocRequestDone();
+        setShowReview(true);
+        setPanelWanted(true);
+        if (!gdocs.linked && !gdocs.disabled) gdocs.onPublish();
+    }, [gdocRequest, text === undefined]);
 
     const onNoteKey = (e) => {
         if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') {

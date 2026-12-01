@@ -59,6 +59,8 @@ Item {
 
     /// The rich editor page, for comments and suggested edits (docs/review.md).
     property var reviewPage: null
+    // A note to publish as a Google Doc once it is open (from the note list's menu): its path.
+    property string pendingGoogleShare: ""
     /// Starts a comment ("comment") or a suggested edit ("suggest") on the last selection.
     function startReview(kind: string): void {
         if (reviewPage) {

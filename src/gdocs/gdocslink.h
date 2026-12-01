@@ -65,6 +65,8 @@ public:
     QString publishBlocked() const;
 
     Q_INVOKABLE void publish();
+    /// Publishes once the note's text has loaded (a note opened from a menu).
+    Q_INVOKABLE void publishWhenLoaded();
     Q_INVOKABLE void syncNow();
     Q_INVOKABLE void unlink();
     /// The note changed: sync soon.
@@ -99,6 +101,7 @@ private:
     QDateTime m_syncedAt;
     bool m_busy = false;
     bool m_publishing = false;
+    bool m_publishWhenLoaded = false;
     QString m_input;
     QTimer m_poll;
     QTimer m_soon;

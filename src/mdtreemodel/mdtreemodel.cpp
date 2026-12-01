@@ -132,6 +132,7 @@ QHash<int, QByteArray> MDTreeModel::roleNames() const
 
 void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
 {
+    m_loaded = true;
     beginResetModel();
 
     if (document) {

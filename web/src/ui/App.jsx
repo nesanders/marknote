@@ -7,6 +7,7 @@ import { DriveApi } from '../drive.js';
 import { FakeDrive, seedDemo, seedEncryptedDemo } from '../fakedrive.js';
 import { FakeDocs } from '../gdocs/fakedocs.js';
 import { DocsApi } from '../gdocs/docsapi.js';
+import { linkOf, docUrl } from '../gdocs/sync.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
@@ -669,6 +670,27 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         action: () => window.open(driveUrl(id, isFolder), '_blank', 'noopener'),
     });
 
+    // Share as Google Doc (docs/gdocs.md): opens the note, which publishes it.
+    const [gdocRequest, setGdocRequest] = useState(null);
+    const googleDocItem = (item) => {
+        const link = linkOf(library.text(item.id) ?? '');
+        if (link) return { label: 'Open in Google Docs', icon: 'gdoc', action: () => window.open(docUrl(link.docId), '_blank', 'noopener') };
+        const why = !library.docs ? 'Not available' : library.vault ? 'Notes in encrypted notebooks cannot be published' : '';
+        return {
+            label: 'Share as Google Doc…',
+            icon: 'gdoc',
+            disabled: Boolean(why) || !library.online || library.isLockedNote(item.id) || item.pending,
+            action: () => setDialog(
+                <ConfirmDialog title="Share as Google Doc" okText="Share"
+                    message={`Publish “${item.title}” as a Google Doc in your Google Drive? Text, comments and suggested edits stay in sync both ways while the note is open in Marknote.`}
+                    onOk={() => {
+                        openNote(item);
+                        setGdocRequest({ id: item.id, at: Date.now() });
+                    }} onClose={() => setDialog(null)} />,
+            ),
+        };
+    };
+
     const itemMenu = (item) => setDialog(
         <Menu title={item.title} onClose={() => setDialog(null)} items={item.isFolder ? [
             { label: 'New Note Here…', icon: 'plus', action: () => newNote(item.id) },
@@ -688,6 +710,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             { label: 'Edit Tags…', icon: 'tag', action: () => editTags(item) },
             { label: 'Copy Link', icon: 'link', action: () => copyLink(item), disabled: library.isLockedNote(item.id) },
             showInDrive(item.id, false),
+            googleDocItem(item),
             { separator: true },
             { label: 'Delete Note…', icon: 'trash', danger: true, action: () => remove(item), disabled: !library.online && !item.id.startsWith('local-') },
         ]} />,
@@ -862,7 +885,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             panels={wide ? { sidebar: showSidebar, tree: showTree, focus: settings.focusMode, toggle: togglePanel, toggleFocus } : null}
             fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))}
             reviewName={settings.reviewName ?? ''} setReviewName={(v) => setSettings((x) => ({ ...x, reviewName: v }))}
-            showReview={settings.showReview} setShowReview={(v) => setSettings((x) => ({ ...x, showReview: v }))} />
+            showReview={settings.showReview} setShowReview={(v) => setSettings((x) => ({ ...x, showReview: v }))}
+            gdocRequest={gdocRequest?.id === note.id ? gdocRequest : null} onGdocRequestDone={() => setGdocRequest(null)} />
     ) : (
         <section class="note-panel empty"><p class="hint">{notebook ? 'Choose a note, or create one with +.' : 'Choose a notebook.'}</p></section>
     );

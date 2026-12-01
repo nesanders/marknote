@@ -101,6 +101,7 @@ void GoogleDocLink::setNotePath(const QString &path)
         return;
     }
     m_notePath = path;
+    m_publishWhenLoaded = false;
     m_status = u"idle"_s;
     m_error.clear();
     m_syncedAt = {};
@@ -186,8 +187,22 @@ QString GoogleDocLink::noteText() const
     return m_model ? m_model->toMarkdown() : QString();
 }
 
+void GoogleDocLink::publishWhenLoaded()
+{
+    if (m_model && m_model->isLoaded()) {
+        m_publishWhenLoaded = false;
+        publish();
+    } else {
+        m_publishWhenLoaded = true;
+    }
+}
+
 void GoogleDocLink::refresh()
 {
+    if (m_publishWhenLoaded && m_model && m_model->isLoaded()) {
+        m_publishWhenLoaded = false;
+        QTimer::singleShot(0, this, &GoogleDocLink::publish);
+    }
     const QJsonObject link = m_model ? GDocs::linkOf(noteText()) : QJsonObject();
     const QString docId = link.value(u"docId"_s).toString();
     const bool wasLinked = m_linked;
