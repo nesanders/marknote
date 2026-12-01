@@ -766,7 +766,8 @@ async function demoReview(browser, errors) {
     await page.locator('.cm-line', { hasText: 'Ship the' }).click();
     await page.keyboard.press('Home');
     for (let i = 0; i < 4; ++i) await page.keyboard.press('Shift+ArrowRight');
-    await page.click('.format-bar [aria-label="Comment on the selection"]');
+    await page.click('.format-tab:has-text("Review")');
+    await page.click('.format-bar .text-tool:has-text("Comment")');
     await page.fill('.rv-composer textarea', 'Who ships it?');
     await page.keyboard.press('Control+Enter');
     await page.waitForSelector('.cm-rv-anchor');
@@ -890,7 +891,8 @@ async function demoSuggesting(browser, errors) {
     await page.keyboard.insertText('\nThe launch is on Friday at noon.\n');
     const source = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'));
     // Suggesting on: select "Friday", type "Monday"; Backspace twice; type more.
-    await page.click('.mode-toggle');
+    await page.click('.format-tab:has-text("Review")');
+    await page.click('.format-bar .text-tool:has-text("Suggesting")');
     await page.waitForSelector('.suggesting-banner');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.locator('.cm-line', { hasText: 'Friday' }).click();
@@ -918,7 +920,7 @@ async function demoSuggesting(browser, errors) {
     text = await source();
     assert.match(text, /The launch is on Monday at noo!/);
     // Back to editing: typing is plain again.
-    await page.click('.mode-toggle');
+    await page.click('.format-bar .text-tool:has-text("Suggesting")');
     await page.locator('.cm-line', { hasText: 'Monday' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' OK');

@@ -117,7 +117,7 @@ function Suggestion({ s, active, onOp, onShow }) {
  * operation; onShow(ref) scrolls the note to a thread; composer: {kind,
  * from, to, quote} while writing a new comment/suggestion.
  */
-export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, onCancelCompose, name, setName, active, gdocs = null }) {
+export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, onCancelCompose, name, setName, active, gdocs = null, onStart = null }) {
     const [showResolved, setShowResolved] = useState(false);
     const o = Review.overview(text);
     const author = () => name || 'Anonymous';
@@ -140,6 +140,8 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                     </>
                 )}
                 <span class="spacer" />
+                {onStart && <button class="icon-button" aria-label="Comment" title="Comment on the selected text (Ctrl+Alt+M)" onMouseDown={(e) => e.preventDefault()} onClick={() => onStart('comment')}><Icon name="comment" /></button>}
+                {onStart && <button class="icon-button" aria-label="Suggest Edit" title="Suggest a change to the selected text" onMouseDown={(e) => e.preventDefault()} onClick={() => onStart('suggest')}><Icon name="suggest" /></button>}
                 <button class="icon-button" aria-label="Close the comments" title="Close" onClick={onClose}><Icon name="close" /></button>
             </div>
             {gdocs && <GoogleDocRow g={gdocs} />}
@@ -149,7 +151,12 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                         onSubmit={(value, who) => onCompose(value, who || 'Anonymous')} />
                 )}
                 {!composer && !items.length && (
-                    <p class="hint rv-empty">No comments or suggested edits. Select some text, then choose <Icon name="comment" size={14} /> Comment or <Icon name="suggest" size={14} /> Suggest.</p>
+                    <div class="rv-empty">
+                        <Icon name="comment" size={56} />
+                        <strong>No comments</strong>
+                        <p>To comment, select text and choose Comment (Ctrl+Alt+M).</p>
+                        <p>To suggest a change, select the text and choose Suggest Edit, or turn on Suggesting in the toolbar's Review tab: the change shows for others to accept or reject.</p>
+                    </div>
                 )}
                 {items.map((it) => (it.c
                     ? <Thread c={it.c} active={active === it.c.ref} onOp={onOp} onShow={onShow} name={name} author={author} />

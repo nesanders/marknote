@@ -11,9 +11,9 @@ import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
 import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
-import { Editor, actions } from './Editor.jsx';
+import { Editor, actions, headingLevel } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm } from './dialogs.jsx';
+import { UnlockForm, NoteLinkPicker } from './dialogs.jsx';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
@@ -22,6 +22,8 @@ import { dispatchBody } from './todoedit.js';
 import { publish, syncNote, unlink, linkOf, docUrl } from '../gdocs/sync.js';
 
 const SAVE_DELAY = 1200;
+
+const TABS = { format: 'Format', lists: 'Lists', insert: 'Insert', review: 'Review' };
 
 const countOf = (hay, needle) => {
     let n = 0;
@@ -576,6 +578,47 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         }
     };
 
+    // ---- The formatting toolbar's groups (as on the desktop) ----
+    const [tab, setTab] = useState('format');
+    const [notePicker, setNotePicker] = useState(false);
+    const [, setCaret] = useState(0); // re-render the toolbar's ¶/H state as the caret moves
+    const run = (name, ...args) => () => viewRef.current && actions[name](viewRef.current, ...args);
+    const level = editing && viewRef.current ? headingLevel(viewRef.current.state) : -1;
+    const GROUPS = {
+        format: [
+            { icon: 'bold', title: 'Bold (Ctrl+B)', run: run('bold') },
+            { icon: 'italic', title: 'Italic (Ctrl+I)', run: run('italic') },
+            { icon: 'strike', title: 'Strikethrough', run: run('strike') },
+            { icon: 'code', title: 'Code', run: run('code') },
+            '|',
+            { label: '¶', title: 'Paragraph', run: run('setHeading', 0), on: () => level === 0 },
+            ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `H${n}`, title: `Heading ${n}`, run: run('setHeading', n), on: () => level === n })),
+            '|',
+            { icon: 'quote', title: 'Quote', run: run('quote') },
+        ],
+        lists: [
+            { icon: 'outdent', title: 'Decrease indent (Shift+Tab)', run: run('outdent') },
+            { icon: 'indent', title: 'Increase indent (Tab)', run: run('indent') },
+            '|',
+            { icon: 'list', title: 'Bulleted list', run: run('bullet') },
+            { icon: 'numbered', title: 'Numbered list', run: run('numbered') },
+            { icon: 'checklist', title: 'Checklist', run: run('task') },
+        ],
+        insert: [
+            { icon: 'link', title: 'Insert link', run: run('link') },
+            { icon: 'noteLink', title: 'Insert note link', run: () => setNotePicker(true) },
+            { icon: 'image', title: 'Insert image', run: () => fileInput.current?.click() },
+            { icon: 'attach', title: 'Attach a file', run: () => chooseFile() },
+            { icon: 'table', title: 'Insert table', run: () => viewRef.current && applyBlockType(viewRef.current, 'Table') },
+        ],
+        review: [
+            { icon: 'comment', text: 'Comment', title: 'Comment on the selected text (Ctrl+Alt+M)', run: () => startCompose('comment') },
+            { icon: 'suggest', text: 'Suggest Edit', title: 'Suggest a change to the selected text, for someone to accept or reject', run: () => startCompose('suggest') },
+            { icon: suggesting ? 'suggest' : 'edit', text: 'Suggesting', title: suggesting ? 'Suggesting: your edits become suggestions. Click to edit directly.' : 'Turn on suggesting: your edits become suggestions others can accept or reject', run: () => setSuggesting(!suggesting), on: () => suggesting },
+            { icon: 'comment', text: reviewCount ? String(reviewCount) : '', title: 'Comments and suggested edits', run: toggleReview, on: () => reviewOpen },
+        ],
+    };
+
     const locked = text === undefined && library.locked;
     const meta = FM.parse(split.raw);
     const created = meta.created ?? item.created;
@@ -587,12 +630,6 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                 {panels && (!panels.sidebar || !panels.tree) && (
                     <button class="icon-button" aria-label="Show the panels" title={panels.focus ? 'Leave Focus Mode' : 'Show the hidden panels (F9, Shift+F9)'}
                         onClick={() => (panels.focus ? panels.toggleFocus() : (!panels.sidebar && panels.toggle('showSidebar'), !panels.tree && panels.toggle('showTree')))}><Icon name="sidebar" /></button>
-                )}
-                {editing && (
-                    <>
-                        <button class="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.undo(viewRef.current)}><Icon name="undo" /></button>
-                        <button class="icon-button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.redo(viewRef.current)}><Icon name="redo" /></button>
-                    </>
                 )}
                 <h1 class="note-title">{item.title}</h1>
                 <span class="save-status" aria-live="polite">{uploading ? 'Uploading…' : status}</span>
@@ -659,7 +696,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             {editing ? (
                 <>
                     {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => setSuggesting(false)}>Back to editing</button></div>}
-                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live} suggesting={suggesting} author={reviewName}
+                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onImageFiles={addImages}
                         onAttachFiles={(files, pos) => addFiles(files, { pos })} />
@@ -688,32 +725,45 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                             </div>
                         </div>
                     )}
+                    {notePicker && (
+                        <NoteLinkPicker library={library} from={item} onClose={() => setNotePicker(false)}
+                            onPick={(md) => {
+                                setNotePicker(false);
+                                if (viewRef.current) actions.insert(viewRef.current, md);
+                            }} />
+                    )}
+                    {/* The desktop's formatting toolbar: tabs (Format, Lists, Insert, Review), one group at a time, undo/redo on the right. */}
                     <div class="format-bar" role="toolbar" aria-label="Formatting">
-                        <button class={'icon-button block-type' + (blockMenu ? ' active' : '')} aria-label="Block type" title="Block type: change this block or insert one"
-                            aria-haspopup="menu" aria-expanded={!!blockMenu} onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => setBlockMenu(blockMenu ? null : { current: viewRef.current ? currentBlockType(viewRef.current.state) : null })}>
-                            <Icon name="plus" />
-                        </button>
-                        {/* The desktop's formatting bar, in its order: text style, lists, insert. */}
-                        {[['bold', 'Bold (Ctrl+B)'], ['italic', 'Italic (Ctrl+I)'], ['strike', 'Strikethrough'], ['code', 'Code'], '|',
-                            ['heading', 'Heading'], ['bullet', 'Bulleted list', 'list'], ['numbered', 'Numbered list'], ['task', 'Checklist', 'checklist'], ['quote', 'Quote'], '|',
-                            ['link', 'Link'], ['image', 'Image'], ['table', 'Table'], '|',
-                            ['comment', 'Comment on the selection (Ctrl+Alt+M)'], ['suggest', 'Suggest an edit to the selection']].map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : (
-                            <button class="icon-button" aria-label={b[1].replace(/ \(.*/, '')} title={b[1]} onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => (b[0] === 'comment' || b[0] === 'suggest' ? startCompose(b[0])
-                                    : b[0] === 'image' ? fileInput.current?.click()
-                                    : b[0] === 'table' ? viewRef.current && applyBlockType(viewRef.current, 'Table')
-                                        : viewRef.current && actions[b[0]](viewRef.current))}>
-                                <Icon name={b[2] ?? b[0]} />
+                        <div class="format-row">
+                            <button class={'icon-button block-type' + (blockMenu ? ' active' : '')} aria-label="Block type" title="Block type: change this block or insert one"
+                                aria-haspopup="menu" aria-expanded={!!blockMenu} onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => setBlockMenu(blockMenu ? null : { current: viewRef.current ? currentBlockType(viewRef.current.state) : null })}>
+                                <Icon name="plus" />
                             </button>
-                        )))}
-                        <span class="format-sep" aria-hidden="true" />
-                        {/* Editing / Suggesting, like Google Docs (docs/review.md). */}
-                        <button class={'mode-toggle' + (suggesting ? ' on' : '')} aria-pressed={suggesting}
-                            title={suggesting ? 'Suggesting: your edits become suggestions others can accept or reject. Click to edit directly.' : 'Editing: click to suggest edits instead (they can be accepted or rejected)'}
-                            onMouseDown={(e) => e.preventDefault()} onClick={() => setSuggesting(!suggesting)}>
-                            <Icon name={suggesting ? 'suggest' : 'edit'} size={16} /> {suggesting ? 'Suggesting' : 'Editing'}
-                        </button>
+                            <div class="format-group" role="group" aria-label={TABS[tab]}>
+                                {(GROUPS[tab]).map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : b.text ? (
+                                    <button class={'text-tool' + (b.on?.() ? ' on' : '')} aria-pressed={b.on ? b.on() : undefined} title={b.title}
+                                        onMouseDown={(e) => e.preventDefault()} onClick={b.run}>
+                                        {b.icon && <Icon name={b.icon} size={16} />} {b.text}
+                                    </button>
+                                ) : (
+                                    <button class={'icon-button' + (b.on?.() ? ' active' : '')} aria-label={b.title.replace(/ \(.*/, '')} title={b.title}
+                                        onMouseDown={(e) => e.preventDefault()} onClick={b.run}>
+                                        {b.icon ? <Icon name={b.icon} /> : <span class="tool-label">{b.label}</span>}
+                                    </button>
+                                )))}
+                            </div>
+                            <span class="format-end">
+                                <span class="format-sep" aria-hidden="true" />
+                                <button class="icon-button" aria-label="Undo" title="Undo (Ctrl+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.undo(viewRef.current)}><Icon name="undo" /></button>
+                                <button class="icon-button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" onMouseDown={(e) => e.preventDefault()} onClick={() => viewRef.current && actions.redo(viewRef.current)}><Icon name="redo" /></button>
+                            </span>
+                        </div>
+                        <div class="format-tabs" role="tablist" aria-label="Toolbar">
+                            {Object.entries(TABS).map(([k, label]) => (
+                                <button role="tab" aria-selected={tab === k} class={'format-tab' + (tab === k ? ' on' : '')} onMouseDown={(e) => e.preventDefault()} onClick={() => setTab(k)}>{label}</button>
+                            ))}
+                        </div>
                     </div>
                 </>
             ) : (
@@ -746,7 +796,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             {reviewOpen && (
                 <ReviewPanel text={reviewText} onOp={applyReview} onShow={showRef} active={activeRef}
                     onClose={toggleReview} composer={composer} onCompose={submitCompose} onCancelCompose={() => setComposer(null)}
-                    name={reviewName} setName={setReviewName} gdocs={gdocs} />
+                    name={reviewName} setName={setReviewName} gdocs={gdocs} onStart={startCompose} />
             )}
             </div>}
             <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"

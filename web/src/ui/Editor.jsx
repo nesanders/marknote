@@ -7,7 +7,7 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { indentWithTab, undo, redo } from '@codemirror/commands';
+import { indentWithTab, undo, redo, indentMore, indentLess } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -72,6 +72,25 @@ function prefixLines(view, prefix) {
     view.focus();
 }
 
+/** Sets the selected lines' heading level (0: a paragraph), like the desktop's ¶ H1–H6. */
+function setHeading(view, level) {
+    const { state } = view;
+    const { from, to } = state.selection.main;
+    const changes = [];
+    for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; ++n) {
+        const line = state.doc.line(n);
+        const had = /^#{1,6}[ \t]+/.exec(line.text)?.[0] ?? '';
+        changes.push({ from: line.from, to: line.from + had.length, insert: level ? '#'.repeat(level) + ' ' : '' });
+    }
+    view.dispatch({ changes });
+    view.focus();
+}
+
+/** The heading level of the line with the cursor (0: none). */
+export function headingLevel(state) {
+    return /^(#{1,6})[ \t]/.exec(state.doc.lineAt(state.selection.main.head).text)?.[1].length ?? 0;
+}
+
 export const actions = {
     bold: (v) => wrap(v, '**'),
     italic: (v) => wrap(v, '*'),
@@ -90,6 +109,9 @@ export const actions = {
     redo: (v) => (redo(v), v.focus()),
     find: (v) => openSearchPanel(v),
     heading: (v) => prefixLines(v, '## '),
+    setHeading,
+    indent: (v) => (indentMore(v), v.focus()),
+    outdent: (v) => (indentLess(v), v.focus()),
     bullet: (v) => prefixLines(v, '- '),
     task: (v) => prefixLines(v, '- [ ] '),
     quote: (v) => prefixLines(v, '> '),
@@ -111,8 +133,10 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
     const host = useRef(null);
+    const caretRef = useRef(onCaret);
+    caretRef.current = onCaret;
     const changeRef = useRef(onChange);
     changeRef.current = onChange;
     const imageRef = useRef(onImage);
@@ -185,6 +209,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     EditorView.contentAttributes.of({ autocapitalize: 'sentences', spellcheck: 'true', 'aria-label': 'Note text' }),
                     EditorView.updateListener.of((u) => {
                         if (u.docChanged) changeRef.current(u.state.doc.toString());
+                        if (u.selectionSet || u.docChanged) caretRef.current?.();
                     }),
                 ],
             }),

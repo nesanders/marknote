@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon, ItemIcon } from './icons.jsx';
 import { normalizeTag } from '../frontmatter.js';
 import { EMOJI } from './emoji.js';
+import { noteLinkHref } from '../notelinks.js';
 
 export function Dialog({ title, onClose, children, footer, wide }) {
     const ref = useRef(null);
@@ -279,6 +280,29 @@ export function UnlockDialog({ library, name, onClose }) {
         <Dialog title={`Unlock “${name}”`} onClose={onClose}>
             <p class="hint">This notebook is encrypted. Note titles and folders are visible; their contents need the password.</p>
             <UnlockForm library={library} onUnlocked={onClose} autoFocus />
+        </Dialog>
+    );
+}
+
+/** Insert › Note link: pick a note of this notebook; onPick gets the Markdown link. */
+export function NoteLinkPicker({ library, from, onPick, onClose }) {
+    const [q, setQ] = useState('');
+    const notes = [...library.items.values()]
+        .filter((i) => !i.isFolder && i.id !== from.id && i.path)
+        .filter((i) => !q || i.title.toLowerCase().includes(q.toLowerCase()) || i.path.toLowerCase().includes(q.toLowerCase()))
+        .sort((a, b) => a.title.localeCompare(b.title));
+    const pick = (n) => onPick(`[${n.title.replace(/[[\]]/g, '')}](${noteLinkHref(from.path ?? '', n.path)})`);
+    return (
+        <Dialog title="Insert Note Link" onClose={onClose}>
+            <input type="search" placeholder="Find a note" aria-label="Find a note" value={q} autoFocus onInput={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && notes[0] && pick(notes[0])} />
+            <div class="note-pick" role="listbox" aria-label="Notes">
+                {notes.length ? notes.slice(0, 200).map((n) => (
+                    <button role="option" class="sheet-item" onClick={() => pick(n)}>
+                        <ItemIcon item={n} /> <span class="sheet-label">{n.title}<small class="sheet-hint">{n.path.replace(/\.md$/, '')}</small></span>
+                    </button>
+                )) : <p class="hint">No notes match.</p>}
+            </div>
         </Dialog>
     );
 }
