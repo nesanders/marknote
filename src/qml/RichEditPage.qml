@@ -22,7 +22,7 @@ EditPage {
     Kirigami.Theme.highlightColor: NavigationController.notebookColor
     canFitToolbar: width >= toolBar.width + Kirigami.Units.largeSpacing * 2
 
-    mobileToolBarHidden: mobileToolBarContainer.hidden
+    mobileToolBarHidden: mobileToolBarContainer.hidden || EditorActions.viewing
     mobileToolBarHeight: mobileToolBarContainer.height
 
     supportsToc: true
@@ -1523,7 +1523,7 @@ EditPage {
         display: AbstractButton.IconOnly
         ToolTip.text: text // (the button's own tooltip reads an action it does not have)
         parent: root.Overlay.overlay
-        visible: !root.noteLocked && !root.canFitToolbar && !NavigationController.sourceMode
+        visible: !root.noteLocked && !root.canFitToolbar && !NavigationController.sourceMode && !EditorActions.viewing
         scale: mobileToolBarContainer.hidden ? 1.0 : 0.0
         property int defaultSpacing: Kirigami.Units.largeSpacing * 2
 
@@ -1550,7 +1550,7 @@ EditPage {
 
         property bool hidden: NavigationController.sourceMode
 
-        visible: !root.canFitToolbar
+        visible: !root.canFitToolbar && !EditorActions.viewing
         y: hidden ? parent.height : parent.height - mobileToolBar.height
 
         anchors {
@@ -1775,7 +1775,7 @@ EditPage {
     Components.FloatingToolBar {
         id: toolBar
 
-        visible: !root.noteLocked && root.canFitToolbar && !NavigationController.sourceMode
+        visible: !root.noteLocked && root.canFitToolbar && !NavigationController.sourceMode && !EditorActions.viewing
         z: 600000
         parent: root.overlay
         padding: Kirigami.Units.mediumSpacing
@@ -1815,7 +1815,7 @@ EditPage {
     }
 
     // Comments and suggested edits (docs/review.md). Labelled, so they are
-    // easy to find; Suggesting switches suggesting mode.
+    // easy to find (the editor's mode, Suggesting among them, is in the header).
     Component {
         id: reviewGroup
 
@@ -1841,20 +1841,6 @@ EditPage {
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: root.startReview("suggest")
-            }
-            ToolButton {
-                icon.name: "document-edit-sign"
-                text: KI18n.i18nc("@action:button suggesting mode", "Suggesting")
-                checkable: true
-                checked: EditorActions.suggesting
-                display: AbstractButton.TextBesideIcon
-                focusPolicy: Qt.NoFocus
-                ToolTip.text: EditorActions.suggesting
-                    ? KI18n.i18nc("@info:tooltip", "Suggesting: your edits become suggestions others can accept or reject. Click to edit directly (Ctrl+Alt+Shift+S)")
-                    : KI18n.i18nc("@info:tooltip", "Suggest edits instead of making them, like Google Docs (Ctrl+Alt+Shift+S)")
-                ToolTip.visible: hovered
-                ToolTip.delay: Kirigami.Units.toolTipDelay
-                onClicked: EditorActions.suggesting = !EditorActions.suggesting
             }
             ToolButton {
                 icon.name: "dialog-messages"

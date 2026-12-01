@@ -127,6 +127,7 @@ BlockTemplate {
             TextArea {
                 id: codeText
                 text: blockData.text
+                readOnly: EditorActions.viewing
                 font.family: Kirigami.Theme.fixedWidthFont.family
                 font.pointSize: root.fontSize
                 color: Kirigami.Theme.textColor

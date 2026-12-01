@@ -246,7 +246,7 @@ QtObject {
         checked: EditorActions.suggesting
         shortcut: "Ctrl+Alt+Shift+S"
         enabled: root.hasNote && !NavigationController.sourceMode
-        onTriggered: EditorActions.suggesting = !EditorActions.suggesting
+        onTriggered: EditorActions.mode = EditorActions.suggesting ? "editing" : "suggesting"
     }
 
     property Kirigami.Action showReview: Kirigami.Action {

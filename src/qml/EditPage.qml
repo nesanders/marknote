@@ -320,6 +320,53 @@ Kirigami.Page {
             id: rightHeaderGroup
             Layout.alignment: Qt.AlignRight
 
+            // Editing, Suggesting or Viewing, like Google Docs (EditorActions.mode).
+            ToolButton {
+                id: editorModeButton
+
+                readonly property var modes: [
+                    { mode: "editing", icon: "document-edit", label: KI18n.i18nc("@item:inmenu editor mode", "Editing"),
+                      tip: KI18n.i18nc("@info:tooltip", "Editing mode"), hint: KI18n.i18nc("@info", "Edit the note directly") },
+                    { mode: "suggesting", icon: "document-edit-sign", label: KI18n.i18nc("@item:inmenu editor mode", "Suggesting"),
+                      tip: KI18n.i18nc("@info:tooltip", "Suggesting mode (Ctrl+Alt+Shift+S)"), hint: KI18n.i18nc("@info", "Edits become suggestions") },
+                    { mode: "viewing", icon: "view-visible", label: KI18n.i18nc("@item:inmenu editor mode", "Viewing"),
+                      tip: KI18n.i18nc("@info:tooltip", "Viewing mode"), hint: KI18n.i18nc("@info", "Read without changing anything") }
+                ]
+                readonly property var current: modes.find(m => m.mode === EditorActions.mode) ?? modes[0]
+
+                visible: !NavigationController.sourceMode
+                text: current.label
+                icon.name: current.icon
+                down: modeMenu.opened || pressed
+                focusPolicy: Qt.NoFocus
+                Accessible.role: Accessible.ButtonMenu
+                display: root.isWideScreen ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
+                onClicked: modeMenu.popup(editorModeButton, 0, editorModeButton.height)
+
+                ToolTip.text: current.tip
+                ToolTip.visible: hovered && !modeMenu.opened
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                Menu {
+                    id: modeMenu
+                    Repeater {
+                        model: editorModeButton.modes
+                        delegate: MenuItem {
+                            required property var modelData
+                            text: modelData.label
+                            icon.name: modelData.icon
+                            checkable: true
+                            autoExclusive: true
+                            checked: EditorActions.mode === modelData.mode
+                            ToolTip.text: modelData.hint
+                            ToolTip.visible: hovered
+                            ToolTip.delay: Kirigami.Units.toolTipDelay
+                            onTriggered: EditorActions.mode = modelData.mode
+                        }
+                    }
+                }
+            }
+
             ToolButton {
                 id: searchButton
                 icon.name: "search"
@@ -675,7 +722,7 @@ Kirigami.Page {
                 Kirigami.Action {
                     text: KI18n.i18nc("@action:button", "Back to Editing")
                     icon.name: "document-edit"
-                    onTriggered: EditorActions.suggesting = false
+                    onTriggered: EditorActions.mode = "editing"
                 }
             ]
         }

@@ -143,6 +143,15 @@ follow these rules (`suggestEdit` in the shared code, cases under `edits` in
   for Enter (a new block or paragraph) and for line breaks in pasted text, in
   either mode.
 
+## Modes and accepting several at once
+
+The desktop editor has three modes, chosen in its toolbar as in Google Docs:
+**Editing** (the default each time the app starts), **Suggesting** (above) and
+**Viewing**, where the note cannot be changed but comments can still be added
+and replied to. Selected text or blocks holding suggestions offer to accept or
+reject every suggestion whose markers the selection touches, as one undo step;
+the Comments panel can accept or reject them all.
+
 ## Display
 
 Open comment anchors are highlighted, and resolved ones are not. Insertions

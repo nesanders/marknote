@@ -189,6 +189,7 @@ QQC2.Pane {
                 icon.name: "document-edit"
                 display: QQC2.AbstractButton.IconOnly
                 text: KI18n.i18nc("@action:button", "Suggest Edit")
+                enabled: !EditorActions.viewing
                 QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Suggest a change to the selected text, for someone to accept or reject (Ctrl+Alt+E)")
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -214,13 +215,13 @@ QQC2.Pane {
                     QQC2.MenuItem {
                         text: KI18n.i18nc("@action:inmenu", "Accept All Suggestions")
                         icon.name: "dialog-ok-apply"
-                        enabled: root.overview.suggestions.length > 0
+                        enabled: root.overview.suggestions.length > 0 && !EditorActions.viewing
                         onTriggered: root.act({ type: "acceptAll" })
                     }
                     QQC2.MenuItem {
                         text: KI18n.i18nc("@action:inmenu", "Reject All Suggestions")
                         icon.name: "dialog-cancel"
-                        enabled: root.overview.suggestions.length > 0
+                        enabled: root.overview.suggestions.length > 0 && !EditorActions.viewing
                         onTriggered: root.act({ type: "rejectAll" })
                     }
                 }
@@ -552,12 +553,14 @@ QQC2.Pane {
                                 visible: !card.isComment
                                 icon.name: "dialog-ok-apply"
                                 text: KI18n.i18nc("@action:button", "Accept")
+                                enabled: !EditorActions.viewing
                                 onClicked: root.act({ type: "accept", id: card.modelData.ref })
                             }
                             QQC2.ToolButton {
                                 visible: !card.isComment
                                 icon.name: "dialog-cancel"
                                 text: KI18n.i18nc("@action:button", "Reject")
+                                enabled: !EditorActions.viewing
                                 onClicked: root.act({ type: "reject", id: card.modelData.ref })
                             }
                         }

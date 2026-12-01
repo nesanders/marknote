@@ -38,6 +38,7 @@ EditPage {
 
         T.TextArea {
             id: textArea
+            readOnly: EditorActions.viewing
 
             readonly property int marginMultiplier: 6
             readonly property bool applyWideScreenMargin: (root.isWideScreen && root.pageStack.columnView.columnResizeMode === Kirigami.ColumnView.FixedColumns) || root.singleDocumentMode

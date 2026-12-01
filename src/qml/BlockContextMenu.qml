@@ -5,6 +5,7 @@ import QtQuick
 import QtQuick.Controls as QQC2
 
 import org.kde.marknote
+import org.kde.ki18n
 
 QQC2.Menu {
     id: root
@@ -35,7 +36,11 @@ QQC2.Menu {
         root.isTask = root.inList && CommandManager.isTaskItem(b);
         const t = EditorActions.clipboardTarget;
         root.textTarget = t && b !== null && t.block === b ? t : null;
+        root.selectedSuggestions = CommandManager.suggestionsInSelection();
     }
+
+    // The suggestions whose markers the selection overlaps (refs), to accept or reject at once.
+    property var selectedSuggestions: []
 
     QQC2.MenuItem {
         text: i18nc("@action:inmenu", "Cut")
@@ -87,6 +92,26 @@ QQC2.Menu {
         text: i18nc("@action:inmenu", "Suggest Edit…")
         icon.name: "document-edit"
         onTriggered: EditorActions.startReview("suggest")
+    }
+
+    QQC2.MenuItem {
+        text: root.selectedSuggestions.length === 1 ? KI18n.i18nc("@action:inmenu", "Accept Suggestion in Selection")
+            : KI18n.i18ncp("@action:inmenu", "Accept %1 Suggestion", "Accept %1 Suggestions", root.selectedSuggestions.length)
+        icon.name: "dialog-ok-apply"
+        visible: root.selectedSuggestions.length > 0
+        height: visible ? implicitHeight : 0
+        enabled: !EditorActions.viewing
+        onTriggered: CommandManager.resolveSuggestions(root.selectedSuggestions, true)
+    }
+
+    QQC2.MenuItem {
+        text: root.selectedSuggestions.length === 1 ? KI18n.i18nc("@action:inmenu", "Reject Suggestion in Selection")
+            : KI18n.i18ncp("@action:inmenu", "Reject %1 Suggestion", "Reject %1 Suggestions", root.selectedSuggestions.length)
+        icon.name: "dialog-cancel"
+        visible: root.selectedSuggestions.length > 0
+        height: visible ? implicitHeight : 0
+        enabled: !EditorActions.viewing
+        onTriggered: CommandManager.resolveSuggestions(root.selectedSuggestions, false)
     }
 
     QQC2.MenuSeparator {}

@@ -156,6 +156,7 @@ Item {
         id: textEdit
 
         text: root.md
+        readOnly: EditorActions.viewing // Viewing mode: select and copy only
         anchors.fill: parent
         visible: root.editing
         wrapMode: root.wrapMode
@@ -178,6 +179,7 @@ Item {
             acceptedButtons: Qt.RightButton
             cursorShape: Qt.IBeamCursor
             onClicked: (mouse) => {
+                textEdit.flushTimer(); // the note as shown, for the menu's review actions
                 textEdit.reportReviewSelection(); // for Add Comment / Suggest Edit in the menu
                 let p = root;
                 while (p) {
@@ -251,6 +253,9 @@ Item {
         // Image); text pastes as usual, or as a suggestion while suggesting.
         // Ctrl+V, Edit › Paste and the global menu all come here.
         function smartPaste(): void {
+            if (EditorActions.viewing) {
+                return;
+            }
             if (NavigationController.noteFullPath.toString().length > 0) {
                 const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
                 if (images.length > 0) {
@@ -274,6 +279,10 @@ Item {
         }
         // Cut: a suggested deletion while suggesting.
         function smartCut(): void {
+            if (EditorActions.viewing) {
+                textEdit.copy();
+                return;
+            }
             if (EditorActions.suggesting) {
                 if (textEdit.selectionStart !== textEdit.selectionEnd) {
                     textEdit.copy();
@@ -426,8 +435,27 @@ Item {
             }
         }
 
+        // Viewing mode: the keys that would change the note do nothing.
+        function viewingBlocks(event): bool {
+            if (!EditorActions.viewing) {
+                return false;
+            }
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Backspace, Qt.Key_Delete, Qt.Key_Tab, Qt.Key_Backtab].includes(event.key)) {
+                return true;
+            }
+            if (event.matches(StandardKey.Paste) || event.matches(StandardKey.Cut) || event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
+                return true;
+            }
+            return !ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32;
+        }
+
         Keys.onReturnPressed: event => {
             if (EditorActions.handleKeyEvent(event)) {
+                return;
+            }
+            if (textEdit.viewingBlocks(event)) {
+                event.accepted = true;
                 return;
             }
 
@@ -481,6 +509,11 @@ Item {
 
         Keys.onPressed: (event) => {
             if (EditorActions.handleKeyEvent(event)) {
+                return;
+            }
+
+            if (textEdit.viewingBlocks(event)) {
+                event.accepted = true;
                 return;
             }
 
