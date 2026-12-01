@@ -418,6 +418,25 @@ private Q_SLOTS:
         QVERIFY(!syncNote(s.text, *s.api, opts()).docChanged);
     }
 
+    void outboxPermissionErrorFailsTheSync()
+    {
+        // A 403 that is not "not the author" (the Docs API disabled) must not be
+        // skipped as "this request failed": the sync fails, the outbox stays.
+        Setup s = setup(Note);
+        const int at = s.api->indexOf(s.docId, u"40k"_s);
+        s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"deleteContentRange"_s, QJsonObject{{u"range"_s, rng(at, at + 3)}})}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
+        SyncResult r = syncNote(s.text, *s.api, opts());
+        const QString id = overviewOf(r.text, u"suggestions"_s).at(0).toObject().value(u"id"_s).toString();
+        const QString queued = apply(r.text, QJsonObject{{u"type"_s, u"accept"_s}, {u"id"_s, id}});
+        s.api->failNextUpdate(ApiError{u"Google Docs: the Google Docs API is not enabled in your Google Cloud project."_s, 403, false, false});
+        r = syncNote(queued, *s.api, opts());
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error.status, 403);
+        QCOMPARE(r.text, queued); // nothing lost: the outbox is still there
+        // "Not the author" is still skipped (deleting someone else's thread resolves it instead).
+        QVERIFY(syncNote(queued, *s.api, opts()).ok);
+    }
+
     void unreachableLeavesNoteAlone()
     {
         Setup s = setup(Note);

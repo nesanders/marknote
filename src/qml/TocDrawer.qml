@@ -119,8 +119,9 @@ Kirigami.OverlayDrawer {
                     }
                     width: tocScrollView.width
                     height: Math.min(tocScrollView.height,tocScrollView.contentHeight + 2 * Kirigami.Units.largeSpacing)
-                    // anchors.top: parent.top
-                    anchors.horizontalCenter: tocListView.horizontalCenter
+                    // As wide as the scroll view it backs (anchoring to the list,
+                    // which is not a sibling, only produced a warning).
+                    x: 0
                 }
             }
             ListView {

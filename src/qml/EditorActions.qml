@@ -66,6 +66,12 @@ Item {
 
     /// The rich editor page, for comments and suggested edits (docs/review.md).
     property var reviewPage: null
+    // Edit › Cut/Copy/Paste and text blocks: the block being edited ends its
+    // editing when a menu takes the focus, so the menu remembers where the
+    // caret/selection was ({block, start, end}) and asks the block to take the
+    // focus back and run the action (pendingClipboard: "cut", "copy", "paste").
+    property var clipboardTarget: null
+    property string pendingClipboard: ""
     /// Suggesting mode (docs/review.md): edits in text blocks become suggestions.
     property bool suggesting: false
     // While a list item's handle is dragged sideways: levels to indent (+) or outdent (−) it by on drop.

@@ -1517,6 +1517,9 @@ EditPage {
     Components.FloatingButton {
         id: floatingEditButton
         icon.name: "document-edit"
+        text: KI18n.i18nc("@action:button", "Show Formatting Toolbar")
+        display: AbstractButton.IconOnly
+        ToolTip.text: text // (the button's own tooltip reads an action it does not have)
         parent: root.Overlay.overlay
         visible: !root.noteLocked && !root.canFitToolbar && !NavigationController.sourceMode
         scale: mobileToolBarContainer.hidden ? 1.0 : 0.0

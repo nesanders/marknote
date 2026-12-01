@@ -25,8 +25,11 @@ Item {
     onMdChanged: {
         if (textEdit) {
             if (textEdit.text !== root.md) {
+                textEdit.internalSet = true;
                 textEdit.text = root.md;
+                textEdit.internalSet = false;
             }
+            textEdit.suggestShadow = root.md;
             textEdit.lastSavedText = root.md;
         }
     }
@@ -79,7 +82,8 @@ Item {
         }
         return ReviewHelper.renderHtml(h, root.model ? (root.model.resolvedComments ?? []) : [],
                                        Kirigami.Theme.positiveTextColor.toString(),
-                                       Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString());
+                                       Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString(),
+                                       Kirigami.Theme.negativeTextColor.toString()) // deletions red, insertions green;
     }
     readonly property string styledHtml: root.reviewedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
 
@@ -211,7 +215,8 @@ Item {
             hideSyntax: EditorActions.suggesting
             insertColor: Kirigami.Theme.positiveTextColor
             deleteColor: Kirigami.Theme.negativeTextColor
-            anchorColor: Qt.rgba(0.96, 0.75, 0.15, 0.28)
+            // Opaque, as in the rendered view (a translucent background did not show while editing).
+            anchorColor: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35))
             syntaxColor: Kirigami.Theme.disabledTextColor
         }
 
@@ -222,13 +227,70 @@ Item {
             if (!r.ok) {
                 return;
             }
+            textEdit.internalSet = true;
             textEdit.text = r.text;
+            textEdit.internalSet = false;
+            textEdit.suggestShadow = r.text;
             textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
             if (r.newId.length > 0) {
                 // Who made it: in the note's data from now on (rebuilding the
                 // review block now would end this block's editing).
                 root.model.addPendingSuggestion(r.newId, r.author, r.time);
             }
+        }
+
+        // Set while the text is changed on purpose (not by typing): the
+        // suggesting safety net in onTextChanged leaves those changes alone.
+        property bool internalSet: false
+        // The text as last seen, to turn any other change made while
+        // suggesting (an input method's commit, a drop, a word deleted with
+        // Ctrl+Backspace) into a suggestion.
+        property string suggestShadow: root.md
+
+        // Paste: images on the clipboard go in as images (saved like Insert ›
+        // Image); text pastes as usual, or as a suggestion while suggesting.
+        // Ctrl+V, Edit › Paste and the global menu all come here.
+        function smartPaste(): void {
+            if (NavigationController.noteFullPath.toString().length > 0) {
+                const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
+                if (images.length > 0) {
+                    if (textEdit.selectedText.length > 0) {
+                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                    }
+                    const at = textEdit.cursorPosition;
+                    const before = at > 0 && !/\s/.test(textEdit.text.charAt(at - 1)) ? " " : "";
+                    textEdit.insert(at, before + images);
+                    textEdit.suggestShadow = textEdit.text;
+                    flushTimer();
+                    return;
+                }
+            }
+            if (EditorActions.suggesting) {
+                const t = ReviewHelper.clipboardText();
+                if (t.length > 0) suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, t, false);
+                return;
+            }
+            textEdit.paste();
+        }
+        // Cut: a suggested deletion while suggesting.
+        function smartCut(): void {
+            if (EditorActions.suggesting) {
+                if (textEdit.selectionStart !== textEdit.selectionEnd) {
+                    textEdit.copy();
+                    suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, "", false);
+                }
+                return;
+            }
+            textEdit.cut();
+        }
+        // Ctrl+Backspace / Ctrl+Delete: the word before / after the cursor.
+        function wordBefore(pos: int): int {
+            const m = /\S*\s*$/.exec(textEdit.text.slice(0, pos));
+            return Math.max(0, pos - Math.max(1, m ? m[0].length : 1));
+        }
+        function wordAfter(pos: int): int {
+            const m = /^\s*\S*/.exec(textEdit.text.slice(pos));
+            return Math.min(textEdit.length, pos + Math.max(1, m ? m[0].length : 1));
         }
 
         // The keys suggesting mode takes over; true when handled.
@@ -243,24 +305,16 @@ Item {
             const pos = textEdit.cursorPosition;
             if (event.key === Qt.Key_Backspace) {
                 if (sel) suggestReplace(a, b, "", false);
-                else if (pos > 0) suggestReplace(pos - 1, pos, "", false);
+                else if (pos > 0) suggestReplace(ctrl ? wordBefore(pos) : pos - 1, pos, "", false);
                 return true; // never merges blocks while suggesting
             }
             if (event.key === Qt.Key_Delete) {
                 if (sel) suggestReplace(a, b, "", true);
-                else if (pos < textEdit.length) suggestReplace(pos, pos + 1, "", true);
+                else if (pos < textEdit.length) suggestReplace(pos, ctrl ? wordAfter(pos) : pos + 1, "", true);
                 return true;
             }
             if (event.matches(StandardKey.Cut)) {
-                if (sel) {
-                    textEdit.copy();
-                    suggestReplace(a, b, "", false);
-                }
-                return true;
-            }
-            if (event.matches(StandardKey.Paste)) {
-                const t = ReviewHelper.clipboardText();
-                if (t.length > 0) suggestReplace(a, b, t, false);
+                smartCut();
                 return true;
             }
             // The caret steps over hidden marker syntax.
@@ -303,6 +357,25 @@ Item {
         }
 
         onTextChanged: {
+            // Suggesting: a change that did not go through suggestReplace (an
+            // input method's commit, a drop, a menu action) becomes a suggestion.
+            if (EditorActions.suggesting && root.editing && !textEdit.internalSet && textEdit.text !== textEdit.suggestShadow) {
+                const was = textEdit.suggestShadow;
+                const now = textEdit.text;
+                let pre = 0;
+                while (pre < was.length && pre < now.length && was[pre] === now[pre]) ++pre;
+                let suf = 0;
+                while (suf < was.length - pre && suf < now.length - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) ++suf;
+                textEdit.internalSet = true;
+                textEdit.text = was;
+                textEdit.internalSet = false;
+                textEdit.cursorPosition = pre;
+                textEdit.suggestReplace(pre, was.length - suf, now.slice(pre, now.length - suf), false);
+                return;
+            }
+            if (!EditorActions.suggesting || textEdit.internalSet) {
+                textEdit.suggestShadow = textEdit.text;
+            }
             if (root.editing && textEdit.text !== textEdit.lastSavedText) {
                 editTimer.restart();
             }
@@ -321,9 +394,31 @@ Item {
                 root.model.setReviewSelection(root.block, textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
             }
         }
-        onSelectionStartChanged: if (root.editing) reviewSelectionTimer.restart()
-        onSelectionEndChanged: if (root.editing) reviewSelectionTimer.restart()
-        onCursorPositionChanged: if (root.editing) reviewSelectionTimer.restart()
+        onSelectionStartChanged: textEdit.caretMoved()
+        onSelectionEndChanged: textEdit.caretMoved()
+        onCursorPositionChanged: textEdit.caretMoved()
+        function caretMoved(): void {
+            if (!root.editing) {
+                return;
+            }
+            reviewSelectionTimer.restart();
+            if (textEdit.activeFocus) {
+                EditorActions.clipboardTarget = { block: root.block, start: textEdit.selectionStart, end: textEdit.selectionEnd };
+            }
+        }
+        // Edit › Cut/Copy/Paste chosen while this block was being edited (see EditorActions.clipboardTarget).
+        function runPendingClipboard(): void {
+            const t = EditorActions.clipboardTarget;
+            const what = EditorActions.pendingClipboard;
+            if (!what || !t || t.block !== root.block) {
+                return;
+            }
+            EditorActions.pendingClipboard = "";
+            textEdit.select(Math.min(t.start, textEdit.length), Math.min(t.end, textEdit.length));
+            if (what === "paste") textEdit.smartPaste();
+            else if (what === "cut") textEdit.smartCut();
+            else textEdit.copy();
+        }
 
         Keys.onShortcutOverride: (event) => {
             if (event.key === Qt.Key_Escape) {
@@ -380,22 +475,11 @@ Item {
                 return;
             }
 
-            // Ctrl+V with an image on the clipboard (a screenshot, an image copied
-            // in a browser, image files): saved/linked like Insert › Image and
-            // inserted at the cursor, one undo step. Anything else pastes as text.
-            if (event.matches(StandardKey.Paste) && NavigationController.noteFullPath.toString().length > 0) {
-                const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
-                if (images.length > 0) {
-                    if (textEdit.selectedText.length > 0) {
-                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
-                    }
-                    const at = textEdit.cursorPosition;
-                    const before = at > 0 && !/\s/.test(textEdit.text.charAt(at - 1)) ? " " : "";
-                    textEdit.insert(at, before + images);
-                    flushTimer();
-                    event.accepted = true;
-                    return;
-                }
+            // Ctrl+V: images as images, text as text (or a suggestion); see smartPaste.
+            if (event.matches(StandardKey.Paste)) {
+                textEdit.smartPaste();
+                event.accepted = true;
+                return;
             }
 
             // Suggesting mode: text edits become suggestions (images pasted above are inserted as usual).
@@ -416,7 +500,9 @@ Item {
 
             if (event.key === Qt.Key_Space) {
                 if (CommandManager.autoTransform(root.block, textEdit.text, textEdit.cursorPosition, index)) {
+                    textEdit.internalSet = true;
                     textEdit.text = root.md;
+                    textEdit.internalSet = false;
                     event.accepted = true;
                     flushTimer();
                     return;
@@ -524,6 +610,9 @@ Item {
             } else {
                 textEdit.lastSavedCursorPos = textEdit.cursorPosition;
                 model.setFocusedBlock(root.block, textEdit.cursorPosition);
+                if (EditorActions.pendingClipboard) {
+                    Qt.callLater(textEdit.runPendingClipboard);
+                }
             }
         }
     }

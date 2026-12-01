@@ -37,6 +37,18 @@ GoogleDocLink::GoogleDocLink(QObject *parent)
     m_soon.setInterval(2500);
     connect(&m_soon, &QTimer::timeout, this, &GoogleDocLink::syncNow);
     connect(&m_watcher, &QFutureWatcher<GDocs::SyncResult>::finished, this, &GoogleDocLink::finished);
+    // Signing in to (or out of) Google changes whether a note can be
+    // published, and starts or stops the sync of a linked one.
+    if (Sync::GoogleAuth *google = Sync::SyncManager::instance()->google()) {
+        connect(google, &Sync::GoogleAuth::signedInChanged, this, &GoogleDocLink::authChanged);
+        connect(google, &Sync::GoogleAuth::configuredChanged, this, &GoogleDocLink::authChanged);
+    }
+}
+
+void GoogleDocLink::authChanged()
+{
+    refresh();
+    Q_EMIT stateChanged(); // publishBlocked
 }
 
 GoogleDocLink::~GoogleDocLink()

@@ -47,10 +47,21 @@ QString idFor(const QString &googleId, const QString &prefix, const std::functio
     return id;
 }
 
+/// Whether an error is about this one request (skip it and carry on), not
+/// about reaching the Doc at all. A 403 only when it is "not the author"
+/// (deleting someone else's thread): any other 403 (the Docs API not
+/// enabled, missing permission) must stop the sync and be shown.
 bool requestError(const ApiError &e)
 {
-    static const QRegularExpression re(u"Invalid requests|not found|not the author"_s, QRegularExpression::CaseInsensitiveOption);
-    return e.status == 400 || e.status == 404 || e.status == 403 || re.match(e.message).hasMatch();
+    static const QRegularExpression notAuthor(u"not the author"_s, QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression re(u"Invalid requests|not found"_s, QRegularExpression::CaseInsensitiveOption);
+    if (notAuthor.match(e.message).hasMatch()) {
+        return true;
+    }
+    if (e.status == 403 || e.network || e.auth) {
+        return false;
+    }
+    return e.status == 400 || e.status == 404 || re.match(e.message).hasMatch();
 }
 
 QJsonObject with(QJsonObject o, const QString &k, const QJsonValue &v)
