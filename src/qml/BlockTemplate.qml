@@ -109,7 +109,9 @@ Rectangle {
 
     HoverHandler {
         id: blockHoverHandler
-        blocking: true
+        // A list item's text lets the hover through to its item, whose handle
+        // (left of the bullet/checkbox) then shows when anywhere on the row is hovered.
+        blocking: !root.isItemText
     }
 
     Rectangle {

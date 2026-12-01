@@ -318,10 +318,24 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .editor { flex: 1; min-height: 0; overflow: hidden; }
 .editor .cm-editor { height: 100%; }
 .format-bar {
-    display: flex; gap: 0.1rem; justify-content: safe center; flex-wrap: nowrap; overflow-x: auto;
-    border-top: 1px solid var(--border); padding: 0.2rem 0.4rem calc(0.2rem + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; align-items: stretch; gap: 0.1rem;
+    border-top: 1px solid var(--border); padding: 0.2rem 0.4rem calc(0.15rem + env(safe-area-inset-bottom));
     background: var(--panel); flex: none;
 }
+/* Like the desktop's toolbar: the tab's buttons centred, undo/redo on the right, the tabs underneath. */
+.format-row { display: flex; align-items: center; gap: 0.1rem; min-width: 0; }
+.format-group { flex: 1; display: flex; align-items: center; justify-content: safe center; gap: 0.1rem; overflow-x: auto; min-width: 0; }
+.format-end { display: flex; align-items: center; gap: 0.1rem; flex: none; }
+.format-tabs { display: flex; justify-content: center; gap: 0.3rem; padding-bottom: 0.1rem; }
+.format-tab { background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.2rem 1.1rem; min-height: 1.9rem; font-size: 0.88rem; color: var(--text); cursor: pointer; }
+.format-tab:hover { background: var(--hover); }
+.format-tab.on { background: var(--chip); border-color: var(--border); }
+.tool-label { font-size: 0.85rem; font-weight: 600; }
+.format-group .icon-button.active { background: var(--chip); }
+.text-tool { display: inline-flex; align-items: center; gap: 0.35rem; background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.25rem 0.6rem; min-height: 2.2rem; font-size: 0.88rem; color: var(--text); cursor: pointer; white-space: nowrap; flex: none; }
+.text-tool:hover { background: var(--hover); }
+.text-tool.on { background: var(--ins); border-color: var(--ins); color: #fff; }
+.note-pick { display: flex; flex-direction: column; max-height: 22rem; overflow-y: auto; margin-top: 0.5rem; }
 
 /* ---- Dialogs, menus, toasts ---- */
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: grid; place-items: center; z-index: 20; padding: 1rem; }
@@ -406,7 +420,7 @@ body.resizing iframe { pointer-events: none; }
 .cm-live .cm-line.cm-codeblock { font-family: var(--mono); font-size: 0.9em; background: var(--panel); }
 .cm-inline-code { font-family: var(--mono); font-size: 0.9em; background: var(--chip); border-radius: 3px; }
 .cm-link { color: var(--accent-strong); text-decoration: underline; }
-.cm-done { color: var(--muted); text-decoration: line-through; }
+.cm-done { } /* ticked items read as written, like the desktop and the rendered view */
 .cm-bullet { display: inline-block; width: 1.1em; color: var(--muted); }
 input.cm-task { width: 1.05em; height: 1.05em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); cursor: pointer; padding: 0; }
 .cm-rendered { cursor: pointer; }
@@ -715,7 +729,10 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .rv-head { display: flex; align-items: center; gap: 0.3rem; padding: 0.3rem 0.4rem 0.3rem 0.8rem; border-bottom: 1px solid var(--border); }
 .rv-head .spacer { flex: 1; }
 .rv-list { flex: 1; overflow-y: auto; padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
-.rv-empty { padding: 0.5rem; }
+.rv-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.4rem; padding: 2.5rem 1rem; color: var(--muted); }
+.rv-empty svg { display: block; opacity: 0.7; }
+.rv-empty strong { color: var(--text); font-size: 1.05rem; }
+.rv-empty p { margin: 0; font-size: 0.85rem; }
 .rv-item, .rv-composer { background: var(--view-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.5rem 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .rv-item { cursor: pointer; }
 .rv-item.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -761,7 +778,6 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 .rv-gdoc-box .rv-gdoc-error { padding: 0 0.6rem 0.4rem; }
 .rv-gdoc .icon-button { width: 2rem; height: 2rem; min-width: 0; }
 .rv-gdoc-link { flex: none; }
-.rv-empty svg { display: inline; vertical-align: -2px; }
 
 .sheet-label { display: flex; flex-direction: column; min-width: 0; }
 .sheet-hint { color: var(--muted); font-size: 0.78rem; line-height: 1.3; }
@@ -771,3 +787,9 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 .suggesting-banner { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; padding: 0.3rem 0.9rem; background: color-mix(in srgb, var(--ins) 14%, var(--view-bg)); border-bottom: 1px solid var(--border); font-size: 0.85rem; }
 .suggesting-banner .text-button { background: none; border: none; color: var(--accent-strong); cursor: pointer; padding: 0 0.2rem; min-height: 0; font-size: 0.85rem; text-decoration: underline; }
 .cm-suggesting .cm-content { caret-color: var(--ins); }
+
+/* The note's title in the middle of its toolbar, as on the desktop. */
+.note-panel > .toolbar .note-title { text-align: center; }
+.format-group.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+.format-group.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
+.format-group.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent); }

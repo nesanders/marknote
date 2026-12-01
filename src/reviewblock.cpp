@@ -9,6 +9,7 @@
 #include <marknotesettings.h>
 
 #include <KFormat>
+#include <KLocalizedString>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <KUser>
@@ -1306,11 +1307,11 @@ QStringList ReviewHelper::resolvedIds(const QString &markdown) const
     return out;
 }
 
-QString ReviewHelper::renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor) const
+QString ReviewHelper::renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor, const QString &deleteColor) const
 {
     Review::Styles styles;
     styles.insert = u"color:"_s + suggestColor + u"; text-decoration: underline;"_s;
-    styles.remove = u"color:"_s + suggestColor + u"; text-decoration: line-through;"_s;
+    styles.remove = u"color:"_s + (deleteColor.isEmpty() ? suggestColor : deleteColor) + u"; text-decoration: line-through;"_s;
     styles.anchor = u"background-color:"_s + anchorColor + u";"_s;
     styles.resolved = QString();
     return Review::renderHtml(html, resolvedIds, styles);
@@ -1386,6 +1387,25 @@ QString ReviewHelper::authorName() const
     const KUser user;
     const QString full = user.property(KUser::FullName).toString().trimmed();
     return full.isEmpty() ? user.loginName() : full;
+}
+
+QString ReviewHelper::shortAge(const QString &time) const
+{
+    const QDateTime t = QDateTime::fromString(time, Qt::ISODate);
+    if (!t.isValid()) {
+        return QString();
+    }
+    const qint64 s = std::max<qint64>(0, t.secsTo(QDateTime::currentDateTimeUtc()));
+    if (s < 60) {
+        return i18nc("@info:status a very short age", "now");
+    }
+    if (s < 3600) {
+        return i18nc("@info:status minutes ago, short", "%1m", s / 60);
+    }
+    if (s < 86400) {
+        return i18nc("@info:status hours ago, short", "%1h", s / 3600);
+    }
+    return i18nc("@info:status days ago, short", "%1d", s / 86400);
 }
 
 QString ReviewHelper::relativeTime(const QString &time) const

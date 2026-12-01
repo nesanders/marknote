@@ -65,7 +65,8 @@ Labs.Menu {
             text: KI18n.i18nc("text editing menu action", "Cut")
             shortcut: StandardKey.Cut
             onTriggered: {
-                editMenu.field.cut()
+                if (editMenu.field.smartCut) editMenu.field.smartCut() // a text block: a suggested deletion while suggesting
+                else editMenu.field.cut()
                 editMenu.close()
             }
         },
@@ -90,13 +91,15 @@ Labs.Menu {
                     return editMenu._window.currentDocument.canPaste;
                 }
                 if (editMenu.field !== null) {
-                    return editMenu.field.canPaste;
+                    return editMenu.field.canPaste || editMenu.field.smartPaste !== undefined;
                 }
                 return false;
             }
 
             onTriggered: {
-                if (typeof editMenu._window?.currentDocument?.pasteFromClipboard === 'function') {
+                if (editMenu.field !== null && editMenu.field.smartPaste) {
+                    editMenu.field.smartPaste() // a text block: images, and suggestions while suggesting
+                } else if (typeof editMenu._window?.currentDocument?.pasteFromClipboard === 'function') {
                     editMenu._window.currentDocument.pasteFromClipboard()
                 } else if (editMenu.field !== null) {
                     editMenu.field.paste()

@@ -36,6 +36,8 @@ public:
     QStringList docIds() const;
     /// Fails the next call with this error.
     void failNext(const ApiError &error);
+    /// Fails the next batchUpdate (reads still work).
+    void failNextUpdate(const ApiError &error);
 
     struct Document;
 
@@ -52,5 +54,6 @@ private:
     qint64 m_clock;
     int m_uid = 0;
     std::optional<ApiError> m_failNext;
+    std::optional<ApiError> m_failNextUpdate;
 };
 }

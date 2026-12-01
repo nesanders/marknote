@@ -30,7 +30,7 @@ Item {
     }
 
     Shortcut {
-        sequence: StandardKey.SelectAll
+        sequences: [StandardKey.SelectAll] // all of its keys (e.g. Ctrl+C and Ctrl+Insert)
         onActivated: {
             if (richDocumentHandler && richDocumentHandler.treeModel) {
                 richDocumentHandler.treeModel.clearFocus();
@@ -51,13 +51,13 @@ Item {
     }
 
     Shortcut {
-        sequence: StandardKey.Undo
+        sequences: [StandardKey.Undo] // all of its keys (e.g. Ctrl+C and Ctrl+Insert)
         enabled: EditorActions.undoAction.enabled
         onActivated: EditorActions.undoAction.trigger()
     }
 
     Shortcut {
-        sequence: StandardKey.Redo
+        sequences: [StandardKey.Redo] // all of its keys (e.g. Ctrl+C and Ctrl+Insert)
         enabled: EditorActions.redoAction.enabled
         onActivated: EditorActions.redoAction.trigger()
     }
@@ -75,7 +75,7 @@ Item {
     }
 
     Shortcut {
-        sequence: StandardKey.Copy
+        sequences: [StandardKey.Copy] // all of its keys (e.g. Ctrl+C and Ctrl+Insert)
         enabled: EditorActions.copyAction.enabled
         onActivated: EditorActions.copyAction.trigger()
     }

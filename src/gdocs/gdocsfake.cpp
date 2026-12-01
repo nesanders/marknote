@@ -117,6 +117,12 @@ void FakeApi::failNext(const ApiError &error)
     m_failNext = error;
 }
 
+void FakeApi::failNextUpdate(const ApiError &error)
+{
+    QMutexLocker lock(&m_mutex);
+    m_failNextUpdate = error;
+}
+
 QStringList FakeApi::docIds() const
 {
     QMutexLocker lock(&m_mutex);
@@ -284,9 +290,10 @@ QJsonObject FakeApi::toJson(const Document &d) const
 std::optional<QJsonObject> FakeApi::batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error)
 {
     QMutexLocker lock(&m_mutex);
-    if (m_failNext) {
-        *error = *m_failNext;
+    if (m_failNext || m_failNextUpdate) {
+        *error = m_failNext ? *m_failNext : *m_failNextUpdate;
         m_failNext.reset();
+        m_failNextUpdate.reset();
         return std::nullopt;
     }
     if (!m_docs.contains(docId)) {

@@ -418,6 +418,39 @@ private Q_SLOTS:
         QVERIFY(!syncNote(s.text, *s.api, opts()).docChanged);
     }
 
+    void outboxPermissionErrorFailsTheSync()
+    {
+        // A 403 that is not "not the author" (the Docs API disabled) must not be
+        // skipped as "this request failed": the sync fails, the outbox stays.
+        Setup s = setup(Note);
+        const int at = s.api->indexOf(s.docId, u"40k"_s);
+        s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"deleteContentRange"_s, QJsonObject{{u"range"_s, rng(at, at + 3)}})}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
+        SyncResult r = syncNote(s.text, *s.api, opts());
+        const QString id = overviewOf(r.text, u"suggestions"_s).at(0).toObject().value(u"id"_s).toString();
+        const QString queued = apply(r.text, QJsonObject{{u"type"_s, u"accept"_s}, {u"id"_s, id}});
+        s.api->failNextUpdate(ApiError{u"Google Docs: the Google Docs API is not enabled in your Google Cloud project."_s, 403, false, false});
+        r = syncNote(queued, *s.api, opts());
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error.status, 403);
+        QCOMPARE(r.text, queued); // nothing lost: the outbox is still there
+        // "Not the author" is still skipped (deleting someone else's thread resolves it instead).
+        QVERIFY(syncNote(queued, *s.api, opts()).ok);
+    }
+
+    void deleteAny403ResolvesInstead()
+    {
+        // However Google words the 403 for deleting someone else's thread, the sync resolves it.
+        Setup s = setup(Note);
+        const int at = s.api->indexOf(s.docId, u"Launch"_s);
+        s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{req(u"insertComment"_s, QJsonObject{{u"content"_s, u"Title?"_s}, {u"range"_s, rng(at, at + 6)}})});
+        SyncResult r = syncNote(s.text, *s.api, opts());
+        const QString id = overviewOf(r.text, u"comments"_s).at(0).toObject().value(u"id"_s).toString();
+        s.api->failNextUpdate(ApiError{u"Google Docs: The caller does not have permission"_s, 403, false, false});
+        r = syncNote(apply(r.text, QJsonObject{{u"type"_s, u"deleteComment"_s}, {u"id"_s, id}}), *s.api, opts());
+        QVERIFY(r.ok);
+        QCOMPARE(json(*s.api, s.docId).value(u"comments"_s).toArray().at(0).toObject().value(u"status"_s).toString(), u"RESOLVED"_s);
+    }
+
     void unreachableLeavesNoteAlone()
     {
         Setup s = setup(Note);

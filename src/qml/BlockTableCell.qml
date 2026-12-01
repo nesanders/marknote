@@ -67,7 +67,8 @@ Item {
         text: ReviewHelper.hasMarkers(root.html ?? "")
               ? ReviewHelper.renderHtml(root.html, root.model ? (root.model.resolvedComments ?? []) : [],
                                         Kirigami.Theme.positiveTextColor.toString(),
-                                        Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString())
+                                        Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString(),
+                                       Kirigami.Theme.negativeTextColor.toString()) // deletions red, insertions green
               : root.html
         textFormat: Text.RichText
         color: root.color

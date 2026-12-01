@@ -19,11 +19,40 @@ QQC2.Menu {
     property bool inList: false
     property bool isTask: false
 
+    // The text being edited in the clicked block ({block, start, end}), for
+    // Cut/Paste: the block stops editing while the menu is open, so they take
+    // the focus back first (EditorActions.clipboardTarget).
+    property var textTarget: null
+    function textClipboard(what: string): void {
+        EditorActions.pendingClipboard = what;
+        CommandManager.model.requestFocus(root.textTarget.block, root.textTarget.start);
+    }
+
     onAboutToShow: {
         root.checklist = CommandManager.checklistForTodo(root.currentBlock);
         const b = root.currentBlock;
         root.inList = b !== null && (CommandManager.isListItem(b) || b.data.type === MDOptions.ElementType.ListItem);
         root.isTask = root.inList && CommandManager.isTaskItem(b);
+        const t = EditorActions.clipboardTarget;
+        root.textTarget = t && b !== null && t.block === b ? t : null;
+    }
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu", "Cut")
+        icon.name: "edit-cut"
+        visible: root.textTarget !== null
+        height: visible ? implicitHeight : 0
+        enabled: root.textTarget !== null && root.textTarget.start !== root.textTarget.end
+        onTriggered: root.textClipboard("cut")
+    }
+
+    QQC2.MenuItem {
+        // Text and images (like Ctrl+V), or a suggestion while suggesting.
+        text: i18nc("@action:inmenu", "Paste")
+        icon.name: "edit-paste"
+        visible: root.textTarget !== null
+        height: visible ? implicitHeight : 0
+        onTriggered: root.textClipboard("paste")
     }
 
     QQC2.MenuItem {

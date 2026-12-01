@@ -137,7 +137,8 @@ public:
     /// Ids of the resolved threads of a note.
     Q_INVOKABLE QStringList resolvedIds(const QString &markdown) const;
     /// Block HTML with its markers styled.
-    Q_INVOKABLE QString renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor) const;
+    /// deleteColor: deletions' colour (default: suggestColor), like the web app's red.
+    Q_INVOKABLE QString renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor, const QString &deleteColor = QString()) const;
     /// Whether @p html has markers worth rendering.
     Q_INVOKABLE bool hasMarkers(const QString &text) const;
     Q_INVOKABLE QString newId(const QString &prefix) const;
@@ -148,6 +149,8 @@ public:
     Q_INVOKABLE QString authorName() const;
     /// "5 minutes ago", "Yesterday at 14:02"… for a post time.
     Q_INVOKABLE QString relativeTime(const QString &time) const;
+    /// A short age for tight spaces: "now", "5m", "2h", "3d" (empty if not a time).
+    Q_INVOKABLE QString shortAge(const QString &time) const;
     /// Suggesting mode in a block being edited: the edit "replace [from, to) of
     /// the block's text with insert" as suggestions by authorName(), given the
     /// note's review data line. {ok, text, cursor, newId (a suggestion to

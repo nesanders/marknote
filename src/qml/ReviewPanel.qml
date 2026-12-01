@@ -103,6 +103,20 @@ QQC2.Pane {
         }
     }
 
+    // The suggestion as rich text: deletions struck through in red, insertions underlined in green.
+    function describeRich(s: var): string {
+        const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const del = (t) => "<font color=\"" + Kirigami.Theme.negativeTextColor + "\"><s>" + esc(t) + "</s></font>";
+        const ins = (t) => "<font color=\"" + Kirigami.Theme.positiveTextColor + "\"><u>" + esc(t) + "</u></font>";
+        if (s.deleted && s.inserted) {
+            return KI18n.i18nc("@info suggested edit, rich text", "Replace %1 with %2", del(s.deleted), ins(s.inserted));
+        }
+        if (s.inserted) {
+            return KI18n.i18nc("@info suggested edit, rich text", "Insert %1", ins(s.inserted));
+        }
+        return KI18n.i18nc("@info suggested edit, rich text", "Delete %1", del(s.deleted));
+    }
+
     function describe(s: var): string {
         if (s.deleted && s.inserted) {
             return KI18n.i18nc("@info suggested edit", "Replace “%1” with “%2”", s.deleted, s.inserted);
@@ -272,9 +286,16 @@ QQC2.Pane {
                     onClicked: Qt.openUrlExternally(root.docLink.url)
                 }
                 QQC2.Label {
+                    // Short enough for the panel's width ("Synced · 2m"); the full time in the tooltip.
                     Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont
+                    HoverHandler { id: statusHover }
+                    QQC2.ToolTip.text: root.docLink && root.docLink.syncedAt && !isNaN(root.docLink.syncedAt.getTime()) ? KI18n.i18nc("@info:tooltip", "Last synced %1", ReviewHelper.relativeTime(root.docLink.syncedAt.toISOString())) : ""
+                    QQC2.ToolTip.visible: statusHover.hovered && QQC2.ToolTip.text.length > 0
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     color: root.docLink && root.docLink.status === "error" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
                     text: {
                         if (!root.docLink) {
@@ -282,7 +303,7 @@ QQC2.Pane {
                         }
                         switch (root.docLink.status) {
                         case "syncing": return KI18n.i18nc("@info:status", "Syncing…");
-                        case "synced": return root.docLink.syncedAt ? KI18n.i18nc("@info:status", "Synced %1", ReviewHelper.relativeTime(root.docLink.syncedAt.toISOString())) : KI18n.i18nc("@info:status", "Synced");
+                        case "synced": return root.docLink.syncedAt && !isNaN(root.docLink.syncedAt.getTime()) ? KI18n.i18nc("@info:status synced, and how long ago (now, 5m, 2h)", "Synced · %1", ReviewHelper.shortAge(root.docLink.syncedAt.toISOString())) : KI18n.i18nc("@info:status", "Synced");
                         case "pending": return KI18n.i18nc("@info:status", "Waiting for the Doc");
                         case "error": return KI18n.i18nc("@info:status", "Not synced");
                         case "offline": return KI18n.i18nc("@info:status", "Offline");
@@ -450,7 +471,8 @@ QQC2.Pane {
                             }
                             QQC2.Label {
                                 Layout.fillWidth: true
-                                text: card.isComment ? (card.modelData.quote || KI18n.i18nc("@info", "(no text)")) : root.describe(card.modelData)
+                                text: card.isComment ? (card.modelData.quote || KI18n.i18nc("@info", "(no text)")) : root.describeRich(card.modelData)
+                                textFormat: card.isComment ? Text.PlainText : Text.StyledText
                                 wrapMode: Text.Wrap
                                 maximumLineCount: 3
                                 elide: Text.ElideRight

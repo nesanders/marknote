@@ -31,6 +31,7 @@ function watch(page, errors) {
     lastPage = page;
     page.on('pageerror', (e) => errors.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && !/favicon|ERR_FAILED/.test(m.text()) && errors.push(m.text()));
+    if (process.env.E2E_WARN) page.on('console', (m) => m.type() === 'warning' && console.log('WARN', m.text().slice(0, 300)));
 }
 
 /** A tiny Google Drive v3 + userinfo fake, enough for drive.js. */
@@ -766,7 +767,8 @@ async function demoReview(browser, errors) {
     await page.locator('.cm-line', { hasText: 'Ship the' }).click();
     await page.keyboard.press('Home');
     for (let i = 0; i < 4; ++i) await page.keyboard.press('Shift+ArrowRight');
-    await page.click('.format-bar [aria-label="Comment on the selection"]');
+    await page.click('.format-tab:has-text("Review")');
+    await page.click('.format-bar .text-tool:has-text("Comment")');
     await page.fill('.rv-composer textarea', 'Who ships it?');
     await page.keyboard.press('Control+Enter');
     await page.waitForSelector('.cm-rv-anchor');
@@ -890,7 +892,8 @@ async function demoSuggesting(browser, errors) {
     await page.keyboard.insertText('\nThe launch is on Friday at noon.\n');
     const source = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'));
     // Suggesting on: select "Friday", type "Monday"; Backspace twice; type more.
-    await page.click('.mode-toggle');
+    await page.click('.format-tab:has-text("Review")');
+    await page.click('.format-bar .text-tool:has-text("Suggesting")');
     await page.waitForSelector('.suggesting-banner');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.locator('.cm-line', { hasText: 'Friday' }).click();
@@ -917,12 +920,64 @@ async function demoSuggesting(browser, errors) {
     await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
     text = await source();
     assert.match(text, /The launch is on Monday at noo!/);
+    // While suggesting, formatting is refused with a hint (it cannot be a suggestion).
+    const before = await source();
+    await page.click('.format-tab:has-text("Format")');
+    await page.click('.format-bar [aria-label="Bold"]');
+    await page.waitForSelector('text=Formatting cannot be suggested');
+    assert.equal(await source(), before);
+    await page.click('.format-tab:has-text("Review")');
     // Back to editing: typing is plain again.
-    await page.click('.mode-toggle');
+    await page.click('.format-bar .text-tool:has-text("Suggesting")');
     await page.locator('.cm-line', { hasText: 'Monday' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' OK');
     assert.match(await source(), /noo! OK/);
+    // H1 on a list item makes it a heading (the list marker goes), ¶ a paragraph.
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('\n- item');
+    await page.click('.format-tab:has-text("Format")');
+    await page.click('.format-bar [aria-label="Heading 1"]');
+    assert.match(await source(), /\n# item/);
+    await page.click('.format-bar [aria-label="Paragraph"]');
+    assert.match(await source(), /\nitem$/m);
+    await ctx.close();
+}
+
+async function demoImagePaste(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Pasted');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\nShot: ');
+    // A screenshot on the clipboard (a 1×1 PNG), pasted into the editor.
+    await page.evaluate(() => {
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+        document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(() => /!\[image\]\([^)]+\.png\)/.test([...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n')), null, { timeout: 15000 });
+    await page.getByRole('button', { name: 'Done editing' }).click();
+    await page.waitForSelector('.rendered img');
+    // Leaving the editor while the upload runs: the image still lands in the note.
+    await page.getByRole('button', { name: 'Edit note' }).click();
+    await page.waitForSelector('.cm-content');
+    await page.locator('.cm-line', { hasText: 'Shot' }).click();
+    await page.evaluate(() => {
+        const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+        const dt = new DataTransfer();
+        dt.items.add(new File([bytes], 'second.png', { type: 'image/png' }));
+        document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.getByRole('button', { name: 'Done editing' }).click(); // before the upload finishes
+    await page.waitForFunction(() => document.querySelectorAll('.rendered img').length === 2, null, { timeout: 15000 });
     await ctx.close();
 }
 
@@ -1343,7 +1398,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

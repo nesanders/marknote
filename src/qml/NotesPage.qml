@@ -278,6 +278,7 @@ Kirigami.ScrollablePage {
         }
         text: KI18n.i18n("Add note")
         icon.name: "list-add"
+        ToolTip.text: text // (the button's own tooltip reads an action it does not have)
         onClicked: newNoteAction.trigger()
     }
 
@@ -1537,7 +1538,7 @@ Kirigami.ScrollablePage {
                                 required property string modelData
                                 tag: modelData
                                 small: !delegateItem.comfortable
-                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.verticalCenter: parent ? parent.verticalCenter : undefined // (no parent while it is created)
                                 selected: FilterState.tags.indexOf(modelData) !== -1
                                 onClicked: FilterState.toggleTag(modelData)
                             }

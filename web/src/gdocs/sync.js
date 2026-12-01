@@ -25,7 +25,9 @@ function idFor(googleId, prefix, taken) {
 }
 
 /** Whether an error is about this request (not reaching Google at all). */
-const requestError = (e) => e && (e.status === 400 || e.status === 404 || e.status === 403 || /Invalid requests|not found|not the author/i.test(e.message));
+// A 403 only counts when it is about this request (not the author); any
+// other 403 (the Docs API not enabled, no access) must stop the sync and show.
+const requestError = (e) => e && (e.status === 400 || e.status === 404 || /Invalid requests|not found|not the author/i.test(e.message));
 
 /** Creates the Doc for a note and links it; then syncs. Returns syncNote's result. */
 export async function publish(text, title, api, opts = {}) {
@@ -103,7 +105,9 @@ export async function syncNote(text, api, opts = {}) {
                     await api.batchUpdate(docId, [req]);
                     docChanged = true;
                 } catch (err) {
-                    if (!requestError(err)) throw err;
+                    // Deleting someone else's thread: any 403 (however Google words it)
+                    // falls back to resolving; a 403 from the resolve then fails the sync.
+                    if (!requestError(err) && !(e.type === 'deleteComment' && err.status === 403)) throw err;
                     if (e.type === 'deleteComment') {
                         // Only the author may delete a thread: resolve it instead.
                         try {

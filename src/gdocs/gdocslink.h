@@ -74,6 +74,11 @@ public:
     /// Re-reads the link from the note (after undo, a reload…).
     Q_INVOKABLE void refresh();
 
+private Q_SLOTS:
+    void authChanged();
+
+public:
+
     /// Tests and MARKNOTE_FAKE_GDOCS: use this API instead of Google (not owned).
     static void setApiOverride(GDocs::Api *api);
 

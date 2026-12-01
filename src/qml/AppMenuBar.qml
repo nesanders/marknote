@@ -75,8 +75,22 @@ Controls.MenuBar {
         AppActionItem { actionName: "file_quit"; iconName: "application-exit"; shortcutText: "Ctrl+Q" }
     }
 
+    // The text block being edited when the Edit menu opened (it stops editing
+    // once the menu has the focus): {block, start, end}, or null.
+    property var clipboardBlock: null
+    function blockClipboard(what: string): void {
+        const t = root.clipboardBlock;
+        EditorActions.pendingClipboard = what;
+        CommandManager.model.requestFocus(t.block, t.start);
+    }
+
     Controls.Menu {
         title: KI18n.i18nc("@title:menu", "&Edit")
+        onAboutToShow: {
+            const t = EditorActions.clipboardTarget;
+            const model = CommandManager.model;
+            root.clipboardBlock = t && model && model.focusedBlock() === t.block ? t : null;
+        }
 
         Controls.MenuItem { action: EditorActions.undoAction }
         Controls.MenuItem { action: EditorActions.redoAction }
@@ -84,20 +98,22 @@ Controls.MenuBar {
         Controls.MenuItem {
             text: KI18n.i18nc("@action:inmenu", "Cut")
             icon.name: "edit-cut"
-            enabled: root.field !== null && !!root.field.selectedText
-            onTriggered: root.field.cut()
+            enabled: root.clipboardBlock ? root.clipboardBlock.start !== root.clipboardBlock.end : root.field !== null && !!root.field.selectedText
+            // A text block's smartCut: a suggested deletion while suggesting.
+            onTriggered: root.clipboardBlock ? root.blockClipboard("cut") : (root.field.smartCut ? root.field.smartCut() : root.field.cut())
         }
         Controls.MenuItem {
             text: KI18n.i18nc("@action:inmenu", "Copy")
             icon.name: "edit-copy"
-            enabled: root.field !== null && !!root.field.selectedText
-            onTriggered: root.field.copy()
+            enabled: root.clipboardBlock ? root.clipboardBlock.start !== root.clipboardBlock.end : root.field !== null && !!root.field.selectedText
+            onTriggered: root.clipboardBlock ? root.blockClipboard("copy") : root.field.copy()
         }
         Controls.MenuItem {
             text: KI18n.i18nc("@action:inmenu", "Paste")
             icon.name: "edit-paste"
-            enabled: root.field !== null && root.field.canPaste
-            onTriggered: root.field.paste()
+            // A text block's smartPaste takes images (canPaste only knows text).
+            enabled: root.clipboardBlock !== null || (root.field !== null && (root.field.canPaste || root.field.smartPaste !== undefined))
+            onTriggered: root.clipboardBlock ? root.blockClipboard("paste") : (root.field.smartPaste ? root.field.smartPaste() : root.field.paste())
         }
         Controls.MenuItem {
             text: KI18n.i18nc("@action:inmenu", "Select All")

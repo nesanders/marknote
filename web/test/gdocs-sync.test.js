@@ -251,3 +251,35 @@ test('a deleted Doc gives a clear error and leaves the note alone', async () => 
     api.docs.delete(docId);
     await assert.rejects(syncNote(text, api, opts), /linked Google Doc was not found.*Stop syncing/);
 });
+
+test('an API that is not enabled stops the sync during the outbox (not skipped)', async () => {
+    const { api, text } = await setup();
+    // A linked suggestion accepted in Marknote: queued.
+    let t = text.replace('budget is 40k', 'budget is {++big ++}{#s1}40k');
+    t = Review.join(Review.split(t).body, { ...Review.readData(text).data, suggestions: { s1: { author: 'A', google: ['g1'], time: 't' } } });
+    t = Review.apply(t, { type: 'accept', id: 's1' });
+    assert.equal(Review.readData(t).data.google.outbox.length, 1);
+    const orig = api.batchUpdate.bind(api);
+    api.batchUpdate = async () => {
+        throw Object.assign(new Error('Google Docs: the Google Docs API is not enabled in your Google Cloud project.'), { status: 403 });
+    };
+    await assert.rejects(syncNote(t, api, opts), /not enabled/);
+    api.batchUpdate = orig;
+});
+
+test('deleting a thread one may not delete resolves it, whatever the 403 says', async () => {
+    const { api, docId, text } = await setup();
+    const at = api.indexOf(docId, 'Launch');
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertComment: { content: 'Title?', range: { startIndex: at, endIndex: at + 6 } } }]));
+    let r = await syncNote(text, api, opts);
+    const id = Review.overview(r.text).comments[0].id;
+    const orig = api.batchUpdate.bind(api);
+    api.batchUpdate = async (doc, reqs, wc) => {
+        if (reqs[0]?.deleteComment) throw Object.assign(new Error('Google Docs: The caller does not have permission'), { status: 403 });
+        return orig(doc, reqs, wc);
+    };
+    r = await syncNote(Review.apply(r.text, { type: 'deleteComment', id }), api, opts);
+    api.batchUpdate = orig;
+    assert.equal(r.status, 'synced');
+    assert.equal((await api.get(docId)).comments[0].status, 'RESOLVED');
+});
