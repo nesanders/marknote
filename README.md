@@ -65,6 +65,10 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   editor's format bar): threads with replies, resolve/reopen, and suggestions to
   accept or reject in a *Comments* panel (*View › Show Comments*). Stored in the note as
   CriticMarkup plus one hidden data line, ready for Google Docs: [docs/review.md](docs/review.md).
+- **Suggesting mode**, like Google Docs: what you type and delete becomes suggested edits
+  others can accept or reject (desktop: *Edit › Suggesting Mode*, Ctrl+Alt+Shift+S, or
+  *Suggesting* in the toolbar's *Review* group; web: the *Editing / Suggesting* switch in
+  the editor's format bar).
 - **Google Docs link** (desktop: *Share as Google Doc* at the top of the *Comments* panel, or
   *Note › Share as Google Doc…*; web: the comments panel): publishes a note as a Google Doc
   and keeps text, comments and suggested edits in sync both ways while it is open

@@ -134,6 +134,7 @@ QHash<int, QByteArray> MDTreeModel::roleNames() const
 void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
 {
     m_loaded = true;
+    m_pendingSuggestions = {};
     beginResetModel();
 
     if (document) {
@@ -739,7 +740,33 @@ QString MDTreeModel::toMarkdown() const
         MD::SerialiseHelper helper;
         doc->write(stream, &helper);
     });
+    if (!m_pendingSuggestions.isEmpty()) {
+        // Suggestions typed in suggesting mode: their authors (entries whose markers are gone are dropped).
+        const Review::Split sp = Review::split(markdown);
+        return Review::join(sp.body, withPending(sp.data), true);
+    }
     return markdown;
+}
+
+QJsonObject MDTreeModel::withPending(QJsonObject data) const
+{
+    QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    for (auto it = m_pendingSuggestions.begin(); it != m_pendingSuggestions.end(); ++it) {
+        if (!suggestions.contains(it.key())) {
+            suggestions.insert(it.key(), it.value());
+        }
+    }
+    data.insert(u"suggestions"_s, suggestions);
+    return data;
+}
+
+void MDTreeModel::addPendingSuggestion(const QString &id, const QString &author, const QString &time)
+{
+    if (id.isEmpty() || m_pendingSuggestions.contains(id)) {
+        return;
+    }
+    m_pendingSuggestions.insert(id, QJsonObject{{u"author"_s, author}, {u"time"_s, time}});
+    refreshReview();
 }
 
 bool MDTreeModel::saveToFile(const QUrl &fileUrl)
@@ -877,13 +904,18 @@ QString MDTreeModel::reviewData() const
     if (!m_rootItem) {
         return QString();
     }
+    QString line;
     for (TreeItem *child : m_rootItem->children()) {
         const QString review = child ? child->reviewMarkdown() : QString();
         if (!review.isNull()) {
-            return review;
+            line = review;
+            break;
         }
     }
-    return QString();
+    if (m_pendingSuggestions.isEmpty()) {
+        return line;
+    }
+    return Review::join(QString(), withPending(Review::readData(line).data), false).trimmed();
 }
 
 void MDTreeModel::refreshReview()

@@ -238,6 +238,17 @@ QtObject {
         onTriggered: root.editorPage()?.startReview("suggest")
     }
 
+    property Kirigami.Action suggestingMode: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Suggesting Mode")
+        tooltip: KI18n.i18nc("@info:tooltip", "Your edits become suggestions others can accept or reject, like Google Docs")
+        icon.name: "document-edit"
+        checkable: true
+        checked: EditorActions.suggesting
+        shortcut: "Ctrl+Alt+Shift+S"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: EditorActions.suggesting = !EditorActions.suggesting
+    }
+
     property Kirigami.Action showReview: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Show Comments")
         icon.name: "dialog-messages"

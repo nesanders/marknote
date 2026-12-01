@@ -153,6 +153,7 @@ ecm_add_qml_module(marknote_static
         todoblock.h todoblock.cpp
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
+        reviewhighlighter.h reviewhighlighter.cpp
         gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
         gdocs/gdocsproject.h gdocs/gdocsproject.cpp
         gdocs/gdocsdoc.h gdocs/gdocsdoc.cpp

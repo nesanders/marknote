@@ -108,6 +108,10 @@ EditPage {
     Component.onCompleted: EditorActions.reviewPage = root
     readonly property var reviewPanel: root.mainContentItem ? root.mainContentItem.reviewPanel : null
 
+    function suggestingHint(): void {
+        applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Suggesting mode: whole blocks are not deleted. Select their text and press Delete to suggest deleting it."));
+    }
+
     function startReview(kind: string): void {
         const m = richdochandler.treeModel;
         if (!m || root.noteLocked) {
@@ -1806,7 +1810,7 @@ EditPage {
     }
 
     // Comments and suggested edits (docs/review.md). Labelled, so they are
-    // easy to find; a "Suggesting" toggle can join this group later.
+    // easy to find; Suggesting switches suggesting mode.
     Component {
         id: reviewGroup
 
@@ -1832,6 +1836,20 @@ EditPage {
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: root.startReview("suggest")
+            }
+            ToolButton {
+                icon.name: "document-edit-sign"
+                text: KI18n.i18nc("@action:button suggesting mode", "Suggesting")
+                checkable: true
+                checked: EditorActions.suggesting
+                display: AbstractButton.TextBesideIcon
+                focusPolicy: Qt.NoFocus
+                ToolTip.text: EditorActions.suggesting
+                    ? KI18n.i18nc("@info:tooltip", "Suggesting: your edits become suggestions others can accept or reject. Click to edit directly (Ctrl+Alt+Shift+S)")
+                    : KI18n.i18nc("@info:tooltip", "Suggest edits instead of making them, like Google Docs (Ctrl+Alt+Shift+S)")
+                ToolTip.visible: hovered
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: EditorActions.suggesting = !EditorActions.suggesting
             }
             ToolButton {
                 icon.name: "dialog-messages"

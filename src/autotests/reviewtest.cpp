@@ -73,6 +73,36 @@ private Q_SLOTS:
                  expected.isNull() ? u"<null>"_s : expected.toString());
     }
 
+    void suggesting_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"edits"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void suggesting()
+    {
+        QFETCH(QJsonObject, testCase);
+        const QJsonObject o = testCase[u"opts"_s].toObject();
+        Review::SuggestOptions opts;
+        opts.author = o[u"author"_s].toString();
+        opts.time = o[u"time"_s].toString();
+        opts.id = o[u"id"_s].toString();
+        opts.forward = o[u"dir"_s].toString() == u"forward"_s;
+        const auto r = Review::suggestEdit(testCase[u"input"_s].toString(), testCase[u"from"_s].toInt(), testCase[u"to"_s].toInt(), testCase[u"insert"_s].toString(), opts);
+        const QJsonValue expected = testCase[u"expected"_s];
+        if (expected.isNull()) {
+            QVERIFY(!r);
+            return;
+        }
+        QVERIFY(r);
+        QCOMPARE(r->text, expected[u"text"_s].toString());
+        QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
+    }
+
     void marks_data()
     {
         QTest::addColumn<QJsonObject>("testCase");
@@ -166,6 +196,27 @@ private Q_SLOTS:
     {
         QFETCH(QString, markdown);
         QCOMPARE(roundTrip(markdown).trimmed(), markdown);
+    }
+
+    // Suggesting mode: authors of suggestions typed in a block being edited
+    // are part of the note's data at once, without a review block (yet).
+    void pendingSuggestionAuthors()
+    {
+        MDTreeModel model;
+        load(model, u"Hello {++there++}{#s1} you\n"_s);
+        model.addPendingSuggestion(u"s1"_s, u"Ann"_s, u"t"_s);
+        model.addPendingSuggestion(u"s2"_s, u"Ann"_s, u"t"_s); // no markers (undone): dropped
+        const QString md = model.toMarkdown();
+        QVERIFY(md.contains(u"<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->"_s));
+        QVERIFY(!md.contains(u"s2"_s));
+        QCOMPARE(Review::readData(model.reviewData()).data.value(u"suggestions"_s).toObject().value(u"s1"_s).toObject().value(u"author"_s).toString(), u"Ann"_s);
+        // The suggesting rules see them as the author's own: typing goes into the marker.
+        Review::SuggestOptions o;
+        o.author = u"Ann"_s;
+        o.id = u"s9"_s;
+        const auto r = Review::suggestEditIn(u"Hello {++there++}{#s1} you"_s, Review::readData(model.reviewData()).data, 22, 22, u"!"_s, o);
+        QVERIFY(r);
+        QCOMPARE(r->body, u"Hello {++there!++}{#s1} you"_s);
     }
 
     // The data line is one hidden block, written back as it is.

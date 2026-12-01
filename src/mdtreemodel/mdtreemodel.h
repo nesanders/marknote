@@ -4,6 +4,7 @@
 #ifndef MDTREEMODEL_H
 #define MDTREEMODEL_H
 
+#include <QJsonObject>
 #include "mdoptions/mdoptions.h"
 #include "treeitem.h"
 #include <QAbstractItemModel>
@@ -124,6 +125,10 @@ public:
     QStringList resolvedComments() const;
     /// The review data line's text (empty when the note has none).
     Q_INVOKABLE QString reviewData() const;
+    /// Suggesting mode: who made suggestion @p id, typed in a block being edited
+    /// (its markers are in that block's text). Part of the note's review data from
+    /// now on (toMarkdown, reviewData), without rebuilding the review block.
+    Q_INVOKABLE void addPendingSuggestion(const QString &id, const QString &author, const QString &time);
     /// Re-reads the review data (after the review block changed).
     Q_INVOKABLE void refreshReview();
     /// The row of the top-level block holding the markers with @p id, or -1.
@@ -143,6 +148,8 @@ Q_SIGNALS:
 
 private:
     bool m_loaded = false;
+    QJsonObject m_pendingSuggestions; ///< id → {author, time} (addPendingSuggestion)
+    QJsonObject withPending(QJsonObject data) const;
     std::unique_ptr<TreeItem> m_rootItem;
     TreeItem *m_focusedBlock = nullptr;
     int m_focusedBlockCursorPos = -1;

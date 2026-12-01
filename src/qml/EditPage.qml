@@ -662,6 +662,24 @@ Kirigami.Page {
             }
         }
 
+        // Suggesting mode (docs/review.md): say so while it is on.
+        Kirigami.InlineMessage {
+            id: suggestingMessage
+            type: Kirigami.MessageType.Positive
+            position: Kirigami.InlineMessage.Position.Header
+            Layout.fillWidth: true
+            visible: EditorActions.suggesting && !NavigationController.sourceMode
+            icon.name: "document-edit-sign"
+            text: KI18n.i18nc("@info", "Suggesting: your edits become suggestions by %1 that others can accept or reject.", ReviewHelper.authorName())
+            actions: [
+                Kirigami.Action {
+                    text: KI18n.i18nc("@action:button", "Back to Editing")
+                    icon.name: "document-edit"
+                    onTriggered: EditorActions.suggesting = false
+                }
+            ]
+        }
+
         Kirigami.InlineMessage {
             id: replaceMessage
 
