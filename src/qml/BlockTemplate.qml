@@ -50,12 +50,26 @@ Rectangle {
     }
 
     property bool isSelected: false
+    // Dragging a list item's handle this far sideways changes its level by one.
+    readonly property real levelStep: Kirigami.Units.gridUnit * 2
+    readonly property bool isListRow: root.block && (CommandManager.isListItem(root.block) || root.block.data.type === MDOptions.ElementType.ListItem)
+    // The text of a list item: its item's handle (left of the bullet or
+    // checkbox) moves and selects the whole item, so the text has none.
+    readonly property bool isItemText: root.block !== null && CommandManager.isListItem(root.block) && root.index === 0
+    // A list: its items' handles move them (all of them: select them all); a
+    // list-wide handle would sit on top of theirs.
+    readonly property bool isList: root.block !== null && root.block.data.type === MDOptions.ElementType.List
+    // A list item keeps room for its handle inside its own bounds (a nested
+    // handle outside them gets no clicks).
+    readonly property bool isListItemBlock: root.block !== null && root.block.data.type === MDOptions.ElementType.ListItem
     property bool isSearchMatched: false
+    property bool inSelection: false
 
     Connections {
         target: root.cppModel
         function onSelectedBlocksChanged() {
             root.isSelected = root.cppModel ? root.cppModel.isBlockSelected(root.block) : false;
+            root.inSelection = root.cppModel ? root.cppModel.isInSelection(root.block) : false;
         }
         function onSearchMatchedBlockChanged() {
             root.isSearchMatched = root.cppModel ? (root.cppModel.searchMatchedBlock === root.block) : false;
@@ -100,6 +114,8 @@ Rectangle {
 
     Rectangle {
         id: topDragIndicator
+        // Where the item lands, shifted by the level it would get.
+        transform: Translate { x: topDragIndicator.shown ? EditorActions.dragLevelDelta * root.levelStep : 0 }
         anchors.top: parent.top
         anchors.topMargin: - Kirigami.Units.smallSpacing / 2.0
         anchors.left: parent.left
@@ -121,6 +137,8 @@ Rectangle {
 
     Rectangle {
         id: bottomDragIndicator
+        // Where the item lands, shifted by the level it would get.
+        transform: Translate { x: bottomDragIndicator.shown ? EditorActions.dragLevelDelta * root.levelStep : 0 }
         anchors.bottom: parent.bottom
         anchors.bottomMargin: - Kirigami.Units.smallSpacing / 2.0
         anchors.left: parent.left
@@ -147,9 +165,12 @@ Rectangle {
         onPositionChanged: (drag) => {
             let isTopHalf = drag.y < (height / 2.0)
 
-            if (CommandManager.isValidMove(drag.source, root.block.parent, isTopHalf ? root.index : root.index + 1)) {
+            if (CommandManager.isValidMove(drag.source, root.block.parent, isTopHalf ? root.index : root.index + 1) || EditorActions.dragLevelDelta !== 0) {
                 topDragIndicator.shown = isTopHalf;
                 bottomDragIndicator.shown = !isTopHalf;
+            } else {
+                topDragIndicator.shown = false;
+                bottomDragIndicator.shown = false;
             }
         }
 
@@ -163,8 +184,16 @@ Rectangle {
             bottomDragIndicator.shown = false;
 
             let isTopHalf = drag.y < (height / 2.0);
-
-            CommandManager.moveBlock(drag.source, root.block.parent, isTopHalf ? root.index : root.index + 1);
+            const index = isTopHalf ? root.index : root.index + 1;
+            const selected = root.cppModel ? root.cppModel.selectedBlocks() : [];
+            if (selected.length > 1 && root.cppModel.isInSelection(drag.source)) {
+                // Several rows selected: they move together, in order.
+                CommandManager.moveBlocks(selected, root.block.parent, index);
+            } else {
+                // A list item also takes the level it was dragged sideways to.
+                CommandManager.moveListItem(drag.source, root.block.parent, index, EditorActions.dragLevelDelta);
+            }
+            EditorActions.dragLevelDelta = 0;
 
             drag.accept();
         }
@@ -193,6 +222,7 @@ Rectangle {
         color: blend(Kirigami.Theme.textColor, Kirigami.Theme.backgroundColor, 0.1)
 
         opacity: dragMouseArea.containsMouse ? 1.0 : (blockHoverHandler.hovered ? 0.2 : 0)
+        visible: !root.isList && !root.isItemText
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         z: 99
 
@@ -214,7 +244,32 @@ Rectangle {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             drag.target: (dragMouseArea.pressedButtons & Qt.LeftButton) ? dragProxy : null
 
+            property real pressX: 0
+            onPositionChanged: (mouse) => {
+                // A full step sideways per level (a slightly diagonal drag changes nothing);
+                // several selected rows move as they are.
+                const group = root.cppModel && root.cppModel.selectedBlocks().length > 1;
+                if (dragMouseArea.drag.active && root.isListRow && !group) {
+                    EditorActions.dragLevelDelta = Math.max(-6, Math.min(6, Math.trunc((mouse.x - pressX) / root.levelStep)));
+                }
+            }
+
             onPressed: (mouse) => {
+                pressX = mouse.x;
+                EditorActions.dragLevelDelta = 0;
+                if (mouse.button === Qt.LeftButton && (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) {
+                    // Shift: select the rows from the first selected one to here; Ctrl: add or remove this one.
+                    EditorActions.keepSelection = true;
+                    if (root.cppModel) {
+                        root.cppModel.clearFocus();
+                        if (mouse.modifiers & Qt.ShiftModifier) {
+                            root.cppModel.extendSelection(root.block);
+                        } else {
+                            root.cppModel.toggleSelection(root.block);
+                        }
+                    }
+                    return;
+                }
                 if (mouse.button === Qt.LeftButton) {
                     cursorShape = Qt.ClosedHandCursor
                     let mappedPos = root.mapToItem(root.Overlay.overlay, 0, 0)
@@ -224,10 +279,11 @@ Rectangle {
                     root.opacity = 0.3
                 }
                 
-                if (root.cppModel && !root.cppModel.isBlockSelected(root.block)) {
+                if (root.cppModel && !root.cppModel.isInSelection(root.block)) {
                     root.cppModel.clearFocus();
                     root.cppModel.selectBlock(root.block);
                 }
+                EditorActions.keepSelection = true;
             }
 
             onReleased: (mouse) => {
@@ -235,9 +291,13 @@ Rectangle {
                 root.opacity = 1.0
 
                 dragProxy.Drag.drop();
+                EditorActions.dragLevelDelta = 0;
             }
 
             onClicked: (mouse) => {
+                if (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) {
+                    return; // a selection click
+                }
                 root.openContextMenu(dragMouseArea, mouse.x, mouse.y);
             }
         }
@@ -258,7 +318,8 @@ Rectangle {
 
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: dragMouseArea.containsMouse ? Kirigami.Units.largeSpacing * 2 : Kirigami.Units.mediumSpacing
+        anchors.leftMargin: root.isListItemBlock ? dragHandle.implicitWidth + Kirigami.Units.mediumSpacing * 2
+                          : dragMouseArea.containsMouse ? Kirigami.Units.largeSpacing * 2 : Kirigami.Units.mediumSpacing
         anchors.rightMargin: Kirigami.Units.mediumSpacing
         anchors.topMargin: root.topMargin
         anchors.bottomMargin: root.bottomMargin

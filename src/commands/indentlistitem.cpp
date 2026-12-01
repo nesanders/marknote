@@ -23,6 +23,10 @@ IndentListItemCommand::IndentListItemCommand(TreeItem *block, MDTreeModel *model
         } else {
             m_targetSubList = TreeItem::createTreeItem(MDOptions::ElementType::List, block->doc());
             delete m_targetSubList->removeChild(0);
+            // As tight (or loose) as the list it comes from: no blank lines added.
+            if (auto from = m_curList->itemAs<MD::List>(), to = m_targetSubList->itemAs<MD::List>(); from && to) {
+                to->setLooseness(from->looseness());
+            }
             m_targetSubListCreated = true;
             m_ownsTargetSubList = true;
         }
@@ -90,12 +94,10 @@ void IndentListItemCommand::redo()
     if (m_shouldChangeType) {
         auto mdListItem = m_listItem->itemAs<MD::ListItem>();
         if (mdListItem) {
+            // Only ordered/unordered follows the list it joins (so it stays one
+            // list); its own checkbox and tick are kept.
             mdListItem->setListType(m_targetListType);
             mdListItem->setSymbol(m_targetSymbol);
-            mdListItem->setTaskList(m_targetIsTaskList);
-            if (m_targetIsTaskList && !m_originalIsTaskList) {
-                mdListItem->setChecked(false);
-            }
         }
     }
 

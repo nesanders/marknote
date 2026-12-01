@@ -205,6 +205,78 @@ Item {
             }
         }
 
+        // Review markers styled in the raw text; their syntax all but hidden while suggesting.
+        ReviewHighlighter {
+            textDocument: textEdit.textDocument
+            hideSyntax: EditorActions.suggesting
+            insertColor: Kirigami.Theme.positiveTextColor
+            deleteColor: Kirigami.Theme.negativeTextColor
+            anchorColor: Qt.rgba(0.96, 0.75, 0.15, 0.28)
+            syntaxColor: Kirigami.Theme.disabledTextColor
+        }
+
+        // Suggesting mode: the edit "replace [from, to) with insert" becomes
+        // suggestions (Review::suggestEdit); typing then coalesces as usual.
+        function suggestReplace(from: int, to: int, insert: string, forward: bool): void {
+            const r = ReviewHelper.suggestInBlock(textEdit.text, root.model.reviewData(), from, to, insert, forward);
+            if (!r.ok) {
+                return;
+            }
+            textEdit.text = r.text;
+            textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
+            if (r.newId.length > 0) {
+                // Who made it: in the note's data from now on (rebuilding the
+                // review block now would end this block's editing).
+                root.model.addPendingSuggestion(r.newId, r.author, r.time);
+            }
+        }
+
+        // The keys suggesting mode takes over; true when handled.
+        function handleSuggesting(event): bool {
+            if (!EditorActions.suggesting) {
+                return false;
+            }
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            const sel = textEdit.selectionStart !== textEdit.selectionEnd;
+            const a = textEdit.selectionStart;
+            const b = textEdit.selectionEnd;
+            const pos = textEdit.cursorPosition;
+            if (event.key === Qt.Key_Backspace) {
+                if (sel) suggestReplace(a, b, "", false);
+                else if (pos > 0) suggestReplace(pos - 1, pos, "", false);
+                return true; // never merges blocks while suggesting
+            }
+            if (event.key === Qt.Key_Delete) {
+                if (sel) suggestReplace(a, b, "", true);
+                else if (pos < textEdit.length) suggestReplace(pos, pos + 1, "", true);
+                return true;
+            }
+            if (event.matches(StandardKey.Cut)) {
+                if (sel) {
+                    textEdit.copy();
+                    suggestReplace(a, b, "", false);
+                }
+                return true;
+            }
+            if (event.matches(StandardKey.Paste)) {
+                const t = ReviewHelper.clipboardText();
+                if (t.length > 0) suggestReplace(a, b, t, false);
+                return true;
+            }
+            // The caret steps over hidden marker syntax.
+            if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !ctrl && !(event.modifiers & Qt.ShiftModifier) && !sel) {
+                const fwd = event.key === Qt.Key_Right;
+                const next = fwd ? Math.min(pos + 1, textEdit.length) : Math.max(pos - 1, 0);
+                textEdit.cursorPosition = ReviewHelper.skipSyntax(textEdit.text, next, fwd);
+                return true;
+            }
+            if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+                suggestReplace(a, b, event.text, false);
+                return true;
+            }
+            return false;
+        }
+
         property string lastSavedText: root.md
         property int lastSavedCursorPos: 0
         property bool lastSavedTextParsed: true
@@ -308,6 +380,30 @@ Item {
                 return;
             }
 
+            // Ctrl+V with an image on the clipboard (a screenshot, an image copied
+            // in a browser, image files): saved/linked like Insert › Image and
+            // inserted at the cursor, one undo step. Anything else pastes as text.
+            if (event.matches(StandardKey.Paste) && NavigationController.noteFullPath.toString().length > 0) {
+                const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
+                if (images.length > 0) {
+                    if (textEdit.selectedText.length > 0) {
+                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                    }
+                    const at = textEdit.cursorPosition;
+                    const before = at > 0 && !/\s/.test(textEdit.text.charAt(at - 1)) ? " " : "";
+                    textEdit.insert(at, before + images);
+                    flushTimer();
+                    event.accepted = true;
+                    return;
+                }
+            }
+
+            // Suggesting mode: text edits become suggestions (images pasted above are inserted as usual).
+            if (textEdit.handleSuggesting(event)) {
+                event.accepted = true;
+                return;
+            }
+
             if (event.matches(StandardKey.SelectAll)) {
                 if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
                     model.clearFocus();
@@ -346,6 +442,17 @@ Item {
                 }
 
                 CommandManager.mergeWithPreviousBlock(root.block, textEdit.text);
+            }
+
+            // Delete at the end pulls the next block's text up (a list item: its sub-items too).
+            if (event.key === Qt.Key_Delete && !(event.modifiers & Qt.ControlModifier) && textEdit.selectedText.length === 0
+                    && textEdit.cursorPosition === textEdit.length) {
+                flushTimer();
+                if (CommandManager.mergeWithNextBlock(root.block, textEdit.text)) {
+                    textEdit.lastSavedTextParsed = true;
+                    event.accepted = true;
+                    return;
+                }
             }
 
             if (event.key === Qt.Key_Backtab) {

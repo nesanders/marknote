@@ -384,6 +384,17 @@ private Q_SLOTS:
         QCOMPARE(json(*s.api, s.docId).value(u"comments"_s).toArray().at(0).toObject().value(u"status"_s).toString(), u"RESOLVED"_s);
     }
 
+    void deletedDocIsClear()
+    {
+        Setup s = setup(Note);
+        FakeApi other; // a Docs API that does not have this note's Doc
+        const SyncResult r = syncNote(s.text, other, opts());
+        QVERIFY(!r.ok);
+        QCOMPARE(r.error.status, 404);
+        QVERIFY(r.error.message.contains(u"linked Google Doc was not found"_s));
+        QCOMPARE(r.text, s.text);
+    }
+
     void unlinkRemovesLink()
     {
         Setup s = setup(Note);

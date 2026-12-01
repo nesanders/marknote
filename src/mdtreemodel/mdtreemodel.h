@@ -4,6 +4,7 @@
 #ifndef MDTREEMODEL_H
 #define MDTREEMODEL_H
 
+#include <QJsonObject>
 #include "mdoptions/mdoptions.h"
 #include "treeitem.h"
 #include <QAbstractItemModel>
@@ -44,6 +45,8 @@ public:
 
     void markDataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight);
     void setDocument(const QSharedPointer<MD::Document> &document);
+    /// Whether a document was set (an async load has finished).
+    bool isLoaded() const { return m_loaded; }
     bool isEmpty() const;
 
 public:
@@ -90,6 +93,13 @@ public:
     void setSelectedIndices(const QVariantList &indices);
     Q_INVOKABLE QList<TreeItem *> selectedBlocks() const;
     Q_INVOKABLE void selectBlock(TreeItem *block);
+    /// Shift+click on a block's handle: selects the items from the selection's
+    /// first one to this one (list items: whole items, same list).
+    Q_INVOKABLE void extendSelection(TreeItem *block);
+    /// Ctrl+click on a block's handle: adds it to the selection or takes it out.
+    Q_INVOKABLE void toggleSelection(TreeItem *block);
+    /// Whether the block, or a block holding it (its list item), is selected.
+    Q_INVOKABLE bool isInSelection(TreeItem *block) const;
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void clearFocus();
@@ -115,6 +125,10 @@ public:
     QStringList resolvedComments() const;
     /// The review data line's text (empty when the note has none).
     Q_INVOKABLE QString reviewData() const;
+    /// Suggesting mode: who made suggestion @p id, typed in a block being edited
+    /// (its markers are in that block's text). Part of the note's review data from
+    /// now on (toMarkdown, reviewData), without rebuilding the review block.
+    Q_INVOKABLE void addPendingSuggestion(const QString &id, const QString &author, const QString &time);
     /// Re-reads the review data (after the review block changed).
     Q_INVOKABLE void refreshReview();
     /// The row of the top-level block holding the markers with @p id, or -1.
@@ -133,6 +147,9 @@ Q_SIGNALS:
     void reviewSelectionFlushRequested();
 
 private:
+    bool m_loaded = false;
+    QJsonObject m_pendingSuggestions; ///< id → {author, time} (addPendingSuggestion)
+    QJsonObject withPending(QJsonObject data) const;
     std::unique_ptr<TreeItem> m_rootItem;
     TreeItem *m_focusedBlock = nullptr;
     int m_focusedBlockCursorPos = -1;

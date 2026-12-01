@@ -762,3 +762,12 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 .rv-gdoc .icon-button { width: 2rem; height: 2rem; min-width: 0; }
 .rv-gdoc-link { flex: none; }
 .rv-empty svg { display: inline; vertical-align: -2px; }
+
+.sheet-label { display: flex; flex-direction: column; min-width: 0; }
+.sheet-hint { color: var(--muted); font-size: 0.78rem; line-height: 1.3; }
+.mode-toggle { display: inline-flex; align-items: center; gap: 0.3rem; flex: none; background: none; border: 1px solid var(--border); border-radius: 1rem; padding: 0.15rem 0.7rem; min-height: 2rem; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+.mode-toggle:hover { background: var(--hover); }
+.mode-toggle.on { background: var(--ins); border-color: var(--ins); color: #fff; }
+.suggesting-banner { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; padding: 0.3rem 0.9rem; background: color-mix(in srgb, var(--ins) 14%, var(--view-bg)); border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+.suggesting-banner .text-button { background: none; border: none; color: var(--accent-strong); cursor: pointer; padding: 0 0.2rem; min-height: 0; font-size: 0.85rem; text-decoration: underline; }
+.cm-suggesting .cm-content { caret-color: var(--ins); }

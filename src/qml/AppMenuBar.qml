@@ -108,6 +108,7 @@ Controls.MenuBar {
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.addComment }
         Controls.MenuItem { action: root.actions.suggestEdit }
+        Controls.MenuItem { action: root.actions.suggestingMode }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.findInNote }
         Controls.MenuItem { action: root.actions.findNotes }

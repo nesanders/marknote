@@ -51,6 +51,9 @@ DeIndentListItemCommand::DeIndentListItemCommand(TreeItem *block, MDTreeModel *m
     } else {
         m_listItemSubList = TreeItem::createTreeItem(MDOptions::ElementType::List, block->doc());
         delete m_listItemSubList->removeChild(0);
+        if (auto from = m_curList->itemAs<MD::List>(), to = m_listItemSubList->itemAs<MD::List>(); from && to) {
+            to->setLooseness(from->looseness());
+        }
         m_subListCreated = true;
         m_ownsSubList = true;
     }
@@ -109,12 +112,9 @@ void DeIndentListItemCommand::redo()
 {
     auto mdListItem = m_listItem->itemAs<MD::ListItem>();
     if (mdListItem) {
+        // Only ordered/unordered follows the list it joins; the checkbox stays.
         mdListItem->setListType(m_targetListType);
         mdListItem->setSymbol(m_targetSymbol);
-        mdListItem->setTaskList(m_targetIsTaskList);
-        if (m_targetIsTaskList && !m_originalIsTaskList) {
-            mdListItem->setChecked(false);
-        }
     }
 
     m_model->moveItem(m_listItem, m_targetList, m_parentListItemRow + 1);

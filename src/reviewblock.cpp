@@ -3,10 +3,14 @@
 
 #include "reviewblock.h"
 #include "databaseblock.h"
+#include "crypto/vaults.h"
+#include "gdocs/gdocssync.h"
 
 #include <marknotesettings.h>
 
 #include <KFormat>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <KUser>
 #include <QDateTime>
 #include <QJsonArray>
@@ -919,6 +923,349 @@ QString renderHtml(const QString &html, const QStringList &resolvedIds, const St
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Suggesting mode (docs/review.md): a port of suggestEdit in web/src/review.js.
+
+namespace
+{
+const QChar Cursor(0xE000);
+
+struct SEdit {
+    int start;
+    int end;
+    QString text;
+    bool wrap = false;
+};
+
+bool linkedToGoogle(const QJsonValue &g)
+{
+    if (g.isArray()) {
+        return !g.toArray().isEmpty();
+    }
+    if (g.isString()) {
+        return !g.toString().isEmpty();
+    }
+    return false;
+}
+
+QString mergeOwn(QString body, const QJsonObject &data, const QString &author, const QString &newId)
+{
+    const QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    const auto ownId = [&](const Mark &m) {
+        if (m.id.isEmpty()) {
+            return false;
+        }
+        const QJsonObject e = suggestions.value(m.id).toObject();
+        return e.value(u"author"_s).toString() == author && !linkedToGoogle(e.value(u"google"_s));
+    };
+    for (int guard = 0; guard < 1000; ++guard) {
+        QList<Mark> ms;
+        for (const Mark &m : parseMarks(body)) {
+            if (m.type != u"comment"_s) {
+                ms << m;
+            }
+        }
+        bool done = true;
+        for (int i = 0; i + 1 < ms.size(); ++i) {
+            const Mark &a = ms.at(i);
+            const Mark &b = ms.at(i + 1);
+            if (a.type != b.type || a.end != b.start || !ownId(a) || !ownId(b) || a.parent != b.parent) {
+                continue;
+            }
+            const QString keep = a.id == newId ? b.id : a.id;
+            const bool ins = a.type == u"insert"_s;
+            body = body.left(a.start) + (ins ? u"{++"_s : u"{--"_s) + body.mid(a.from, a.to - a.from) + body.mid(b.from, b.to - b.from)
+                + (ins ? u"++}"_s : u"--}"_s) + u"{#"_s + keep + u"}"_s + body.mid(b.end);
+            done = false;
+            break;
+        }
+        if (done) {
+            break;
+        }
+    }
+    return body;
+}
+}
+
+std::optional<SuggestResult> suggestEdit(const QString &text, int from, int to, const QString &insert, const SuggestOptions &opts)
+{
+    const Split sp = split(text);
+    const auto r = suggestEditIn(sp.body, sp.data, from, to, insert, opts);
+    if (!r) {
+        return std::nullopt;
+    }
+    return SuggestResult{join(r->body, r->data), r->cursor};
+}
+
+std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject data, int from, int to, const QString &insert, const SuggestOptions &opts)
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    to = std::min(to, int(body.size()));
+    from = std::min(from, to);
+    const QString author = opts.author;
+    const QString id = opts.id;
+    if (!validId(id)) {
+        return std::nullopt;
+    }
+    const bool forward = opts.forward;
+    const QList<Mark> marks = parseMarks(body);
+    const QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    const auto own = [&](const Mark &m) {
+        return m.type != u"comment"_s && !m.id.isEmpty() && suggestions.value(m.id).toObject().value(u"author"_s).toString() == author;
+    };
+    const QList<Line> ls = lines(body);
+    const auto lineOf = [&](int p) -> const Line * {
+        for (const Line &l : ls) {
+            if (p >= l.start && p <= l.end) {
+                return &l;
+            }
+        }
+        return nullptr;
+    };
+    const auto inCode = [&](int p) {
+        const Line *l = lineOf(p);
+        if (!l) {
+            return false;
+        }
+        if (l->code) {
+            return true;
+        }
+        for (const auto &[a, b] : scanLine(l->text).code) {
+            if (p > l->start + a && p < l->start + b) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto suggestionAtPos = [&](int p) -> const Mark * {
+        for (const Mark &m : marks) {
+            if (m.type != u"comment"_s && p >= m.start && p < m.end) {
+                return &m;
+            }
+        }
+        return nullptr;
+    };
+    const auto commentAtPos = [&](int p) -> const Mark * {
+        for (const Mark &m : marks) {
+            if (m.type == u"comment"_s && p >= m.start && p < m.end) {
+                return &m;
+            }
+        }
+        return nullptr;
+    };
+    const auto charAt = [&](int p) {
+        return p >= 0 && p < body.size() ? body.at(p) : QChar();
+    };
+    enum Kind { Keep, Drop, WrapIt };
+    const auto kind = [&](int p) {
+        const QChar ch = charAt(p);
+        if (ch == u'\n' || ch == u'\r') {
+            return Keep;
+        }
+        if (const Mark *m = suggestionAtPos(p)) {
+            if (p < m->from || p >= m->to) {
+                return Keep;
+            }
+            if (m->type == u"insert"_s && own(*m)) {
+                return Drop;
+            }
+            return Keep;
+        }
+        const Mark *c = commentAtPos(p);
+        if (c && (p < c->from || p >= c->to)) {
+            return Keep;
+        }
+        if (inCode(p)) {
+            return Drop;
+        }
+        return WrapIt;
+    };
+    // One character deleted next to a marker or text already suggested for
+    // deletion: skip over it to the next character that can be deleted.
+    if (insert.isEmpty() && to - from == 1) {
+        for (int guard = 0; guard < 200 && kind(from) == Keep && charAt(from) != u'\n' && charAt(from) != u'\r'; ++guard) {
+            const Mark *m = suggestionAtPos(from);
+            if (!m) {
+                m = commentAtPos(from);
+            }
+            if (!m) {
+                break;
+            }
+            if (forward) {
+                const int stop = m->type == u"comment"_s ? (from < m->from ? m->from : m->end) : m->end;
+                if (stop >= body.size() || charAt(stop) == u'\n') {
+                    return std::nullopt;
+                }
+                from = stop;
+            } else {
+                const int stop = m->type == u"comment"_s ? (from >= m->to ? m->to : m->start) : m->start;
+                if (stop <= 0 || charAt(stop - 1) == u'\n') {
+                    return std::nullopt;
+                }
+                from = stop - 1;
+            }
+            to = from + 1;
+        }
+    }
+    QList<SEdit> edits;
+    int p = from;
+    while (p < to) {
+        const Kind k = kind(p);
+        int q = p + 1;
+        while (q < to && kind(q) == k && charAt(q) != u'\n') {
+            ++q;
+        }
+        if (k == Drop) {
+            const Mark *m = suggestionAtPos(p);
+            if (m && m->type == u"insert"_s && p == m->from && q == m->to) {
+                edits << SEdit{m->start, m->end, QString()};
+            } else {
+                edits << SEdit{p, q, QString()};
+            }
+        } else if (k == WrapIt) {
+            edits << SEdit{p, q, u"{--"_s + body.mid(p, q - p) + u"--}{#"_s + id + u"}"_s, true};
+        }
+        p = q;
+    }
+    bool anyWrap = false;
+    for (const SEdit &e : std::as_const(edits)) {
+        anyWrap = anyWrap || e.wrap;
+    }
+    int at = from == to ? from : (anyWrap ? to : from);
+    std::optional<SEdit> insertEdit;
+    if (!insert.isEmpty()) {
+        const Mark *m = nullptr;
+        for (const Mark &x : marks) {
+            if (x.type != u"comment"_s && at > x.start && at < x.end) {
+                m = &x;
+                break;
+            }
+        }
+        if (!m) {
+            for (const Mark &x : marks) {
+                if (x.type == u"insert"_s && own(x) && at == x.end) {
+                    m = &x;
+                    break;
+                }
+            }
+        }
+        enum { New, Inside, Direct } mode = New;
+        if (m && m->type == u"insert"_s && own(*m) && at >= m->from && at <= m->to) {
+            mode = Inside;
+        } else if (m && m->type == u"insert"_s && own(*m) && at == m->end) {
+            mode = Inside;
+            at = m->to;
+        } else if (m) {
+            at = m->end;
+        }
+        if (inCode(at)) {
+            mode = Direct;
+        }
+        QString cleaned = insert;
+        cleaned.remove(u'\r');
+        QStringList parts = cleaned.split(u'\n');
+        for (QString &s : parts) {
+            s.replace(u"++}"_s, u"++\\}"_s);
+        }
+        const QString tail = u"++}{#"_s + id + u"}"_s;
+        const auto wrapPart = [&](const QString &s, bool first) -> QString {
+            if (s.isEmpty()) {
+                return QString();
+            }
+            if (mode == Direct || (mode == Inside && first)) {
+                return s;
+            }
+            return u"{++"_s + s + tail;
+        };
+        QString t;
+        for (int i = 0; i < parts.size(); ++i) {
+            if (i > 0) {
+                t += u'\n';
+            }
+            const QString w = wrapPart(parts.at(i), i == 0);
+            t += w;
+            if (i == parts.size() - 1) {
+                if (w.endsWith(tail)) {
+                    t = t.left(t.size() - tail.size()) + Cursor + tail;
+                } else {
+                    t += Cursor;
+                }
+            }
+        }
+        insertEdit = SEdit{at, at, t};
+    }
+    if (edits.isEmpty() && !insertEdit) {
+        return std::nullopt;
+    }
+    if (!insertEdit) {
+        const int pos = forward ? to : from;
+        SEdit *e = nullptr;
+        for (SEdit &x : edits) {
+            if (x.start <= pos && pos <= x.end && (x.start < pos || x.end > pos || x.start == pos)) {
+                e = &x;
+                break;
+            }
+        }
+        if (e && forward && pos >= e->end) {
+            e->text += Cursor;
+        } else if (e && (pos <= e->start || e->text.isEmpty())) {
+            e->text = forward && e->text.isEmpty() && pos == e->end ? QString(Cursor) : QString(Cursor + e->text);
+        } else if (e) {
+            e->text = forward ? QString(e->text + Cursor) : QString(Cursor + e->text);
+        } else {
+            edits << SEdit{pos, pos, QString(Cursor)};
+        }
+    } else {
+        edits << *insertEdit;
+    }
+    // Later first; at the same point, an insertion before the others.
+    std::stable_sort(edits.begin(), edits.end(), [](const SEdit &a, const SEdit &b) {
+        if (a.start != b.start) {
+            return a.start > b.start;
+        }
+        return a.end == a.start && b.end != b.start;
+    });
+    QString out = body;
+    for (const SEdit &e : std::as_const(edits)) {
+        out = out.left(e.start) + e.text + out.mid(e.end);
+    }
+    if (out.contains(u"{#"_s + id + u"}"_s) && !suggestions.contains(id)) {
+        QJsonObject sg = suggestions;
+        sg.insert(id, QJsonObject{{u"author"_s, author}, {u"time"_s, opts.time.isEmpty() ? now() : opts.time}});
+        data.insert(u"suggestions"_s, sg);
+    }
+    out = mergeOwn(out, data, author, id);
+    const int cursor = out.indexOf(Cursor);
+    out.remove(Cursor);
+    return SuggestBodyResult{out, data, cursor < 0 ? from : int(cursor)};
+}
+
+int skipMarkerSyntax(const QString &text, int pos, bool forward)
+{
+    pos = std::clamp(pos, 0, int(text.size()));
+    for (int guard = 0; guard < 50; ++guard) {
+        bool moved = false;
+        for (const Mark &m : parseMarks(text)) {
+            // Strictly inside the opener, or inside the closer and its {#id}.
+            const bool inOpen = pos > m.start && pos < m.from;
+            const bool inClose = pos > m.to && pos < m.end;
+            if (inOpen) {
+                pos = forward ? m.from : m.start;
+                moved = true;
+            } else if (inClose) {
+                pos = forward ? m.end : m.to;
+                moved = true;
+            }
+        }
+        if (!moved) {
+            break;
+        }
+    }
+    return pos;
+}
+
 QString newId(const QString &prefix)
 {
     static const QString abc = u"abcdefghijklmnopqrstuvwxyz0123456789"_s;
@@ -979,9 +1326,55 @@ QString ReviewHelper::newId(const QString &prefix) const
     return Review::newId(prefix);
 }
 
+QVariantMap ReviewHelper::suggestInBlock(const QString &blockText, const QString &reviewLine, int from, int to, const QString &insert, bool forward) const
+{
+    const QJsonObject data = Review::readData(reviewLine).data; // (with suggestions still being typed: MDTreeModel::reviewData)
+    Review::SuggestOptions opts;
+    opts.author = authorName();
+    opts.time = Review::now();
+    opts.id = Review::newId(u"s"_s);
+    opts.forward = forward;
+    const auto r = Review::suggestEditIn(blockText, data, from, to, insert, opts);
+    if (!r) {
+        return {{u"ok"_s, false}};
+    }
+    const bool known = data.value(u"suggestions"_s).toObject().contains(opts.id);
+    const bool added = !known && r->body.contains(u"{#"_s + opts.id + u"}"_s);
+    return {{u"ok"_s, true},
+            {u"text"_s, r->body},
+            {u"cursor"_s, r->cursor},
+            {u"newId"_s, added ? opts.id : QString()},
+            {u"author"_s, opts.author},
+            {u"time"_s, opts.time}};
+}
+
+int ReviewHelper::skipSyntax(const QString &text, int pos, bool forward) const
+{
+    return Review::skipMarkerSyntax(text, pos, forward);
+}
+
+QString ReviewHelper::clipboardText() const
+{
+    return QGuiApplication::clipboard()->text();
+}
+
 QString ReviewHelper::now() const
 {
     return Review::now();
+}
+
+QString ReviewHelper::googleDocUrl(const QString &notePath) const
+{
+    QString path = notePath;
+    if (path.startsWith(u"file://"_s)) {
+        path = QUrl(path).toLocalFile();
+    }
+    const QString text = NoteIO::readText(path);
+    if (!text.contains(u"marknote-review"_s)) {
+        return {};
+    }
+    const QString docId = GDocs::linkOf(text).value(u"docId"_s).toString();
+    return docId.isEmpty() ? QString() : GDocs::docUrl(docId);
 }
 
 QString ReviewHelper::authorName() const

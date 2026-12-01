@@ -3,6 +3,8 @@
 
 #include "commandmanager.h"
 
+#include <algorithm>
+
 #include <QSignalBlocker>
 #include "changelisttypecommand.h"
 #include "deindentlistitem.h"
@@ -30,6 +32,7 @@
 #include "splitcode.h"
 #include "splitlistitem.h"
 #include "togglecheckboxcommand.h"
+#include "toggletaskitem.h"
 #include "transformtoblockquote.h"
 #include "transformtochecklist.h"
 #include "transformtolist.h"
@@ -650,8 +653,27 @@ bool CommandManager::saveFile(const QUrl &fileUrl)
     return m_model->saveToFile(fileUrl);
 }
 
+TreeItem *CommandManager::movable(TreeItem *block)
+{
+    if (block && block->parent() && block->parent()->type() == MDOptions::ElementType::ListItem && block->row() == 0) {
+        return block->parent();
+    }
+    return block;
+}
+
+void CommandManager::retarget(TreeItem *source, TreeItem *&targetParent, int &targetIndex)
+{
+    if (source && targetParent && source->type() == MDOptions::ElementType::ListItem && targetParent->type() == MDOptions::ElementType::ListItem
+        && targetParent->parent()) {
+        targetIndex = targetIndex <= 0 ? targetParent->row() : targetParent->row() + 1;
+        targetParent = targetParent->parent();
+    }
+}
+
 void CommandManager::moveBlock(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex)
 {
+    sourceBlock = movable(sourceBlock);
+    retarget(sourceBlock, targetParent, targetIndex);
     if (!isValidMove(sourceBlock, targetParent, targetIndex)) {
         return;
     }
@@ -659,8 +681,102 @@ void CommandManager::moveBlock(TreeItem *sourceBlock, TreeItem *targetParent, in
     pushCommand(new MoveBlockCommand(sourceBlock, targetParent, targetIndex, m_model));
 }
 
+void CommandManager::moveListItem(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex, int levelDelta)
+{
+    TreeItem *item = movable(sourceBlock);
+    TreeItem *parent = targetParent;
+    int index = targetIndex;
+    retarget(item, parent, index);
+    const bool move = isValidMove(item, parent, index);
+    if (!move && levelDelta == 0) {
+        return;
+    }
+    auto stack = currentUndoStack();
+    if (!stack) {
+        return;
+    }
+    stack->beginMacro(u"Move list item"_s);
+    if (move) {
+        pushCommand(new MoveBlockCommand(item, parent, index, m_model));
+    }
+    if (item->type() == MDOptions::ElementType::ListItem && item->childCount() > 0) {
+        TreeItem *text = item->child(0);
+        for (int i = 0; i < levelDelta && canIndentListItem(text); ++i) {
+            pushCommand(new IndentListItemCommand(text, m_model, 0));
+        }
+        for (int i = 0; i < -levelDelta && canDeIndentListItem(text); ++i) {
+            pushCommand(new DeIndentListItemCommand(text, m_model, 0));
+        }
+    }
+    stack->endMacro();
+}
+
+void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targetParent, int targetIndex)
+{
+    // Whole items, each once, none inside another, in document order.
+    QList<TreeItem *> items;
+    for (TreeItem *b : blocks) {
+        TreeItem *m = movable(b);
+        if (m && !items.contains(m)) {
+            items.append(m);
+        }
+    }
+    QList<TreeItem *> top;
+    for (TreeItem *m : items) {
+        bool inner = false;
+        for (TreeItem *o : items) {
+            if (o != m && m->isDescendantOf(o)) {
+                inner = true;
+            }
+        }
+        if (!inner) {
+            top.append(m);
+        }
+    }
+    const auto path = [](TreeItem *t) {
+        QList<int> p;
+        for (; t && t->parent(); t = t->parent()) {
+            p.prepend(t->row());
+        }
+        return p;
+    };
+    std::sort(top.begin(), top.end(), [&](TreeItem *a, TreeItem *b) {
+        return path(a) < path(b);
+    });
+    if (top.isEmpty()) {
+        return;
+    }
+    if (top.size() == 1) {
+        moveBlock(top.first(), targetParent, targetIndex);
+        return;
+    }
+    retarget(top.first(), targetParent, targetIndex);
+    for (TreeItem *m : top) {
+        if (targetParent == m || targetParent->isDescendantOf(m)) {
+            return; // dropped inside what is being moved
+        }
+    }
+    auto stack = currentUndoStack();
+    if (!stack) {
+        return;
+    }
+    stack->beginMacro(u"Move blocks"_s);
+    TreeItem *prev = nullptr;
+    for (TreeItem *m : top) {
+        TreeItem *parent = prev ? prev->parent() : targetParent;
+        int index = prev ? prev->row() + 1 : targetIndex;
+        if (isValidMove(m, parent, index)) {
+            pushCommand(new MoveBlockCommand(m, parent, index, m_model));
+        }
+        prev = m;
+    }
+    stack->endMacro();
+}
+
 bool CommandManager::isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex)
 {
+    sourceBlock = movable(sourceBlock);
+    retarget(sourceBlock, targetParent, targetIndex);
     if (!sourceBlock || !targetParent) {
         return false;
     }
@@ -673,11 +789,95 @@ bool CommandManager::isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, 
     if (targetParent->child(targetIndex) == sourceBlock) {
         return false;
     }
+    // Right below itself: no change either.
+    if (targetIndex > 0 && targetParent->child(targetIndex - 1) == sourceBlock) {
+        return false;
+    }
 
     if (targetParent == sourceBlock || targetParent->isDescendantOf(sourceBlock)) {
         return false;
     }
 
+    return true;
+}
+
+bool CommandManager::isTaskItem(TreeItem *block) const
+{
+    TreeItem *item = block && block->type() == MDOptions::ElementType::ListItem ? block : (block ? block->parent() : nullptr);
+    if (!item || item->type() != MDOptions::ElementType::ListItem) {
+        return false;
+    }
+    auto md = item->itemAs<MD::ListItem>();
+    return md && md->isTaskList();
+}
+
+bool CommandManager::toggleTaskItem(TreeItem *block)
+{
+    TreeItem *item = block && block->type() == MDOptions::ElementType::ListItem ? block : (block ? block->parent() : nullptr);
+    if (!item || item->type() != MDOptions::ElementType::ListItem || !m_model) {
+        return false;
+    }
+    pushCommand(new ToggleTaskItemCommand(item, m_model));
+    return true;
+}
+
+bool CommandManager::mergeWithNextBlock(TreeItem *block, const QString &text)
+{
+    Q_UNUSED(text)
+    if (!block || !block->parent() || !m_model || !block->data().contains(u"md"_s)) {
+        return false;
+    }
+    TreeItem *next = getNextSibling(block);
+    if (!next || !next->data().contains(u"md"_s)
+        || (next->type() != MDOptions::ElementType::Paragraph && next->type() != MDOptions::ElementType::Heading)) {
+        return false;
+    }
+    auto stack = currentUndoStack();
+    if (!stack) {
+        return false;
+    }
+    // The next item (when its text is its first block) goes; what else it holds stays.
+    TreeItem *nextItem = next->parent() && next->parent()->type() == MDOptions::ElementType::ListItem && next->row() == 0 ? next->parent() : nullptr;
+    TreeItem *parent = block->parent();
+    const int row = block->row();
+    stack->beginMacro(u"Merge with next block"_s);
+    pushCommand(new MergeWithPreviousBlockCommand(next, next->data().value(u"md"_s).toString(), block, m_model));
+    if (nextItem) {
+        TreeItem *merged = parent->child(row);
+        TreeItem *home = merged && merged->parent() && merged->parent()->type() == MDOptions::ElementType::ListItem ? merged->parent() : nullptr;
+        if (home == nextItem) {
+            home = nullptr;
+        }
+        // Its sub-lists' items: under the item merged into, else where it was.
+        while (nextItem->childCount() > 0) {
+            TreeItem *child = nextItem->child(0);
+            if (child->type() == MDOptions::ElementType::List && child->childCount() > 0) {
+                TreeItem *sub = child->child(0);
+                if (home) {
+                    TreeItem *last = home->childCount() > 0 ? home->child(home->childCount() - 1) : nullptr;
+                    if (last && last->type() == MDOptions::ElementType::List) {
+                        pushCommand(new MoveBlockCommand(sub, last, last->childCount(), m_model));
+                    } else {
+                        pushCommand(new MoveBlockCommand(child, home, home->childCount(), m_model));
+                    }
+                } else {
+                    pushCommand(new MoveBlockCommand(sub, nextItem->parent(), nextItem->row(), m_model));
+                }
+            } else {
+                // Other blocks of the item (more paragraphs): after the merged block.
+                TreeItem *target = home ? home : parent;
+                const int at = home ? home->childCount() : parent->child(row) ? parent->child(row)->row() + 1 : parent->childCount();
+                pushCommand(new MoveBlockCommand(child, target, at, m_model));
+            }
+            if (!nextItem->parent()) {
+                break; // removed along with its last child
+            }
+        }
+        if (nextItem->parent() && nextItem->childCount() == 0) {
+            pushCommand(new RemoveBlocksCommand({nextItem}, m_model));
+        }
+    }
+    stack->endMacro();
     return true;
 }
 

@@ -338,12 +338,16 @@ Kirigami.Page {
             ToolButton {
                 id: noteStyleMenuButton
 
-                text: KI18n.i18n("Note Style")
+                text: KI18n.i18nc("@action:button", "Text Size and Style")
                 icon.name: "font"
                 display: AbstractButton.IconOnly
                 checkable: true
                 checked: noteStyleMenu.opened
                 onClicked: noteStyleMenu.open()
+
+                ToolTip.text: text
+                ToolTip.visible: hovered && !noteStyleMenu.opened
+                ToolTip.delay: Kirigami.Units.toolTipDelay
             }
 
             ToolButton {
@@ -392,7 +396,7 @@ Kirigami.Page {
                 id: modeButton
 
                 ToolTip.delay: Kirigami.Units.toolTipDelay
-                ToolTip.text: KI18n.i18n("Switch editor mode")
+                ToolTip.text: NavigationController.sourceMode ? KI18n.i18nc("@info:tooltip", "Back to the formatted editor") : KI18n.i18nc("@info:tooltip", "Show the Markdown source")
                 ToolTip.visible: hovered
 
                 icon.name: "code-context-symbolic"
@@ -656,6 +660,24 @@ Kirigami.Page {
                     }
                 }
             }
+        }
+
+        // Suggesting mode (docs/review.md): say so while it is on.
+        Kirigami.InlineMessage {
+            id: suggestingMessage
+            type: Kirigami.MessageType.Positive
+            position: Kirigami.InlineMessage.Position.Header
+            Layout.fillWidth: true
+            visible: EditorActions.suggesting && !NavigationController.sourceMode
+            icon.name: "document-edit-sign"
+            text: KI18n.i18nc("@info", "Suggesting: your edits become suggestions by %1 that others can accept or reject.", ReviewHelper.authorName())
+            actions: [
+                Kirigami.Action {
+                    text: KI18n.i18nc("@action:button", "Back to Editing")
+                    icon.name: "document-edit"
+                    onTriggered: EditorActions.suggesting = false
+                }
+            ]
         }
 
         Kirigami.InlineMessage {

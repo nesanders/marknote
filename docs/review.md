@@ -115,6 +115,27 @@ In a note linked to a Google Doc (docs/gdocs.md), accepting or rejecting a
 linked suggestion and deleting a linked thread also add an entry to the link's
 `outbox`, unless the operation has `"quiet": true` (the sync itself).
 
+## Suggesting mode
+
+In suggesting mode, edits become suggestions by the current author. Both apps
+follow these rules (`suggestEdit` in the shared code, cases under `edits` in
+`src/autotests/data/review.json`).
+
+- **Typing** goes into the author's insertion marker at the cursor, including
+  when the cursor is just after one. Otherwise it starts a new marker. Typing
+  inside someone else's marker goes after it.
+- **Deleting** wraps the text in a deletion marker. Deleting the author's own
+  suggested insertion really deletes it, and the marker goes when it is empty.
+  Text already suggested for deletion, other people's insertions and marker
+  syntax are left as they are. Backspace or Delete next to them moves on to
+  the next character that can be deleted.
+- **Replacing a selection** gives a deletion and an insertion with the same id.
+- **Merging:** the author's adjacent markers of the same kind merge into the
+  one that was there first. A suggestion already linked to a Google Doc is
+  never merged into.
+- **Not tracked:** line breaks (typed directly; deleting one does nothing) and
+  text in code, which is edited directly.
+
 ## Display
 
 Open comment anchors are highlighted, and resolved ones are not. Insertions

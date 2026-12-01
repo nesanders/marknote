@@ -81,6 +81,19 @@ public:
     Q_INVOKABLE bool convertToParagraph(TreeItem *block, int cursorPosition);
     Q_INVOKABLE bool moveOutsideBlockquote(TreeItem *block, int cursorPosition);
     Q_INVOKABLE void moveBlock(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
+    /// Moves a list item (or its text) to targetParent/targetIndex, then
+    /// indents (levelDelta > 0) or outdents it: one undo step.
+    Q_INVOKABLE void moveListItem(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex, int levelDelta);
+    /// Moves several blocks (list items: whole items) together, in document
+    /// order, to targetParent/targetIndex: one undo step.
+    Q_INVOKABLE void moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targetParent, int targetIndex);
+    /// Forward Delete at the end of a block: pulls the next text block up into
+    /// it (a list item's sub-items move under this one). False if there is none.
+    Q_INVOKABLE bool mergeWithNextBlock(TreeItem *block, const QString &text);
+    /// Turns the list item of @p block into a checklist item or back into a bullet.
+    Q_INVOKABLE bool toggleTaskItem(TreeItem *block);
+    /// Whether the list item of @p block is a checklist item.
+    Q_INVOKABLE bool isTaskItem(TreeItem *block) const;
     Q_INVOKABLE bool isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
 
     /// Applies a review operation (docs/review.md: comment, reply, resolve,
@@ -129,6 +142,10 @@ Q_SIGNALS:
 private:
     TreeItem *getPreviousSibling(TreeItem *block);
     TreeItem *getNextSibling(TreeItem *block);
+    /// A list item's first text block stands for the whole item (moves take its checkbox and sub-items).
+    static TreeItem *movable(TreeItem *block);
+    /// A list item dropped onto another item's text goes before/after that item in its list.
+    static void retarget(TreeItem *source, TreeItem *&targetParent, int &targetIndex);
 
     bool removeBlockquoteIfAtStart(TreeItem *bqBlock, TreeItem *block, int cursorPosition);
     bool removeFromListIfAtStart(TreeItem *block, int cursorPosition);

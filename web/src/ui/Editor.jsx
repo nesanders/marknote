@@ -17,7 +17,7 @@ import { blockHandles } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { databaseBlocks } from './databaseedit.jsx';
-import { reviewMarks } from './reviewedit.js';
+import { reviewMarks, suggestingMode } from './reviewedit.js';
 
 const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '700', fontSize: '1.45em' },
@@ -111,7 +111,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
     const host = useRef(null);
     const changeRef = useRef(onChange);
     changeRef.current = onChange;
@@ -128,6 +128,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
     const mode = useRef(new Compartment());
+    const suggestMode = useRef(new Compartment());
+    const authorRef = useRef(author);
+    authorRef.current = author;
+    const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
     const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
@@ -147,6 +151,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
                     // One source object: autocomplete tells sources apart by identity.
                     EditorState.languageData.of(() => slashData),
                     mode.current.of(preview()),
+                    suggestMode.current.of(suggestExt()),
                     blockHandles(),
                     clickBelowToContinue(),
                     EditorView.domEventHandlers({
@@ -196,6 +201,9 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, resol
     useEffect(() => {
         viewRef?.current?.dispatch({ effects: mode.current.reconfigure(preview()) });
     }, [live]);
+    useEffect(() => {
+        viewRef?.current?.dispatch({ effects: suggestMode.current.reconfigure(suggestExt()) });
+    }, [suggesting]);
 
     // Text replaced from outside (conflict resolution, reload): reset the doc.
     useEffect(() => {

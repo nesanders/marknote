@@ -1,0 +1,204 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "../commands/commandmanager.h"
+#include "../mdtreemodel/mdtreemodel.h"
+
+#include <QtTest/QtTest>
+#include <md4qt/parser.h>
+
+using namespace Qt::Literals::StringLiterals;
+
+/// List and checklist editing: indent/outdent, moves, merges, item types.
+class ListTest : public QObject
+{
+    Q_OBJECT
+
+    static void load(MDTreeModel &model, const QString &markdown)
+    {
+        QByteArray utf8 = markdown.toUtf8();
+        QTextStream stream(&utf8);
+        MD::Parser parser;
+        auto doc = parser.parse(stream, QString(), QString());
+        TreeItem::groupSpecialBlocks(doc, markdown);
+        model.setDocument(doc);
+    }
+
+    /// The text block (paragraph/heading) whose markdown is @p text.
+    static TreeItem *find(TreeItem *root, const QString &text)
+    {
+        for (TreeItem *c : root->children()) {
+            if (c->data().value(u"md"_s).toString() == text) {
+                return c;
+            }
+            if (TreeItem *f = find(c, text)) {
+                return f;
+            }
+        }
+        return nullptr;
+    }
+
+    struct Doc {
+        MDTreeModel model;
+        CommandManager manager;
+        explicit Doc(const QString &md)
+        {
+            load(model, md);
+            manager.setModel(&model);
+        }
+        TreeItem *at(const QString &text)
+        {
+            TreeItem *t = find(model.rootItem(), text);
+            if (!t) {
+                qWarning() << "no block" << text << "in" << model.toMarkdown();
+            }
+            return t;
+        }
+        QString md()
+        {
+            return model.toMarkdown();
+        }
+    };
+
+private Q_SLOTS:
+    // Tab/Shift+Tab keep each item's checkbox (and its tick) and text; only
+    // ordered/unordered follows the list it joins (so it stays one list).
+    void indentKeepsItsCheckbox()
+    {
+        Doc d(u"- [ ] Totoro\n  - Note\n- [x] Asmodee\n- [ ] New kit\n"_s);
+        d.manager.indentListItem(d.at(u"Asmodee"_s), 0);
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - Note\n  - [x] Asmodee\n- [ ] New kit\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - Note\n- [x] Asmodee\n- [ ] New kit\n"_s);
+    }
+
+    void outdentKeepsItsCheckbox()
+    {
+        Doc d(u"- Totoro\n  - [ ] Asmodee\n  - [x] Other\n- [ ] New kit\n"_s);
+        QVERIFY(d.manager.deIndentListItem(d.at(u"Asmodee"_s), 0));
+        QCOMPARE(d.md(), u"- Totoro\n- [ ] Asmodee\n  - [x] Other\n- [ ] New kit\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- Totoro\n  - [ ] Asmodee\n  - [x] Other\n- [ ] New kit\n"_s);
+        // A plain bullet under a checklist item stays a bullet.
+        Doc e(u"- [ ] Totoro\n  - Asmodee\n"_s);
+        QVERIFY(e.manager.deIndentListItem(e.at(u"Asmodee"_s), 0));
+        QCOMPARE(e.md(), u"- [ ] Totoro\n- Asmodee\n"_s);
+    }
+
+    void indentAndOutdentCarryChildren()
+    {
+        Doc d(u"- [ ] A\n- [ ] B\n  - [ ] B1\n"_s);
+        d.manager.indentListItem(d.at(u"B"_s), 0);
+        QCOMPARE(d.md(), u"- [ ] A\n  - [ ] B\n    - [ ] B1\n"_s);
+        QVERIFY(d.manager.deIndentListItem(d.at(u"B"_s), 0));
+        QCOMPARE(d.md(), u"- [ ] A\n- [ ] B\n  - [ ] B1\n"_s);
+        // The first item cannot be indented, the top level cannot be outdented: nothing changes.
+        d.manager.indentListItem(d.at(u"A"_s), 0);
+        QVERIFY(!d.manager.deIndentListItem(d.at(u"A"_s), 0));
+        QCOMPARE(d.md(), u"- [ ] A\n- [ ] B\n  - [ ] B1\n"_s);
+    }
+
+    // Dragging an item's text moves the whole item: its checkbox and
+    // sub-items go along, and nothing is left behind (the empty bullet).
+    void movingTheTextMovesTheItem()
+    {
+        Doc d(u"- [ ] Totoro\n  - [ ] Asmodee\n- [ ] New kit\n"_s);
+        TreeItem *asmodee = d.at(u"Asmodee"_s);
+        TreeItem *newKit = d.at(u"New kit"_s);
+        // Dropped on the lower half of "New kit": after it.
+        d.manager.moveBlock(asmodee, newKit->parent(), 1);
+        QVERIFY(!d.md().contains(u"- \n"_s));
+        QVERIFY(d.md().contains(u"- [ ] Asmodee"_s));
+        QCOMPARE(d.md(), u"- [ ] Totoro\n- [ ] New kit\n- [ ] Asmodee\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - [ ] Asmodee\n- [ ] New kit\n"_s);
+    }
+
+    // Dragging sideways changes the level, in the same undo step.
+    void movingSidewaysChangesTheLevel()
+    {
+        Doc d(u"- [ ] A\n- [ ] B\n- [ ] C\n"_s);
+        TreeItem *c = d.at(u"C"_s);
+        d.manager.moveListItem(c, c->parent()->parent(), c->parent()->row(), 1);
+        QCOMPARE(d.md(), u"- [ ] A\n- [ ] B\n  - [ ] C\n"_s);
+        c = d.at(u"C"_s);
+        d.manager.moveListItem(c, c->parent()->parent(), c->parent()->row(), -1);
+        QCOMPARE(d.md(), u"- [ ] A\n- [ ] B\n- [ ] C\n"_s);
+        // Moved up and indented under A, one step to undo.
+        c = d.at(u"C"_s);
+        TreeItem *b = d.at(u"B"_s);
+        d.manager.moveListItem(c, b->parent()->parent(), b->parent()->row(), 1);
+        QCOMPARE(d.md(), u"- [ ] A\n  - [ ] C\n- [ ] B\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] A\n- [ ] B\n- [ ] C\n"_s);
+    }
+
+    // Delete at the end of an item pulls the next item's text up.
+    void deleteAtEndMergesTheNextItem()
+    {
+        Doc d(u"- [ ] Totoro\n- [ ] Next\n- [ ] New kit\n"_s);
+        QVERIFY(d.manager.mergeWithNextBlock(d.at(u"Totoro"_s), u"Totoro"_s));
+        QCOMPARE(d.md(), u"- [ ] TotoroNext\n- [ ] New kit\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] Totoro\n- [ ] Next\n- [ ] New kit\n"_s);
+        // Its sub-items are kept, under the item it merged into.
+        Doc e(u"- [ ] A\n- [ ] B\n  - [ ] B1\n- [ ] C\n"_s);
+        QVERIFY(e.manager.mergeWithNextBlock(e.at(u"A"_s), u"A"_s));
+        QCOMPARE(e.md(), u"- [ ] AB\n  - [ ] B1\n- [ ] C\n"_s);
+        e.manager.undo();
+        QCOMPARE(e.md(), u"- [ ] A\n- [ ] B\n  - [ ] B1\n- [ ] C\n"_s);
+        // Paragraphs merge too; the last block has nothing to merge.
+        Doc f(u"One\n\nTwo\n"_s);
+        QVERIFY(f.manager.mergeWithNextBlock(f.at(u"One"_s), u"One"_s));
+        QCOMPARE(f.md(), u"OneTwo\n"_s);
+        QVERIFY(!f.manager.mergeWithNextBlock(f.at(u"OneTwo"_s), u"OneTwo"_s));
+    }
+
+    // The checklist button turns one item into a checkbox item and back.
+    void checklistToggleIsPerItem()
+    {
+        Doc d(u"- [ ] Totoro\n  - Asmodee\n- [ ] New kit\n"_s);
+        d.manager.toggleTaskItem(d.at(u"Asmodee"_s));
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - [ ] Asmodee\n- [ ] New kit\n"_s);
+        d.manager.toggleTaskItem(d.at(u"Asmodee"_s));
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - Asmodee\n- [ ] New kit\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] Totoro\n  - [ ] Asmodee\n- [ ] New kit\n"_s);
+        // Typing "[ ] " at the start of a bullet item makes it a checkbox item.
+        Doc e(u"- Asmodee\n"_s);
+        QVERIFY(e.manager.autoTransform(e.at(u"Asmodee"_s), u"[ ]Asmodee"_s, 3, 0));
+        QCOMPARE(e.md(), u"- [ ] Asmodee\n"_s);
+    }
+
+    // Shift+click on handles selects whole items, from the first to this one.
+    void shiftClickSelectsARange()
+    {
+        Doc d(u"- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n"_s);
+        d.model.extendSelection(d.at(u"b"_s));
+        QCOMPARE(d.model.selectedBlocks(), (QList<TreeItem *>{d.at(u"b"_s)->parent()}));
+        d.model.extendSelection(d.at(u"d"_s));
+        QCOMPARE(d.model.selectedBlocks().size(), 3);
+        QVERIFY(d.model.isInSelection(d.at(u"c"_s)));
+        QVERIFY(!d.model.isInSelection(d.at(u"a"_s)));
+        d.model.toggleSelection(d.at(u"c"_s));
+        QVERIFY(!d.model.isInSelection(d.at(u"c"_s)));
+    }
+
+    // Several items dragged together keep their order, levels and boxes.
+    void groupMove()
+    {
+        Doc d(u"- [ ] a\n- [x] b\n  - [ ] b1\n- [ ] c\n- [ ] d\n"_s);
+        TreeItem *d4 = d.at(u"d"_s);
+        d.manager.moveBlocks({d.at(u"a"_s), d.at(u"b"_s)}, d4->parent()->parent(), d4->parent()->row() + 1);
+        QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"- [ ] a\n- [x] b\n  - [ ] b1\n- [ ] c\n- [ ] d\n"_s);
+        // Upwards, and items given as their list items work the same.
+        TreeItem *top = d.at(u"a"_s);
+        d.manager.moveBlocks({d.at(u"c"_s)->parent(), d.at(u"d"_s)->parent()}, top->parent()->parent(), 0);
+        QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
+    }
+};
+
+QTEST_MAIN(ListTest)
+#include "listtest.moc"

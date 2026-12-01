@@ -153,6 +153,7 @@ ecm_add_qml_module(marknote_static
         todoblock.h todoblock.cpp
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
+        reviewhighlighter.h reviewhighlighter.cpp
         gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
         gdocs/gdocsproject.h gdocs/gdocsproject.cpp
         gdocs/gdocsdoc.h gdocs/gdocsdoc.cpp
@@ -175,6 +176,7 @@ ecm_add_qml_module(marknote_static
         commands/transformtolist.h commands/transformtolist.cpp
         commands/transformtochecklist.h commands/transformtochecklist.cpp
         commands/togglecheckboxcommand.h commands/togglecheckboxcommand.cpp
+        commands/toggletaskitem.h commands/toggletaskitem.cpp
         commands/changelisttypecommand.h commands/changelisttypecommand.cpp
         commands/moveblockcommand.h commands/moveblockcommand.cpp
         commands/splitcode.h commands/splitcode.cpp

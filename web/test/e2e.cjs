@@ -855,6 +855,77 @@ async function demoGoogleDoc(browser, errors) {
     await ctx.close();
 }
 
+async function demoGoogleDocMenu(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    // From the note list's ⋮ (the note is not open yet).
+    await page.locator('.row', { hasText: 'Recipes' }).hover();
+    await page.click('[aria-label="Actions for Recipes"]');
+    await page.getByRole('menuitem', { name: 'Share as Google Doc…' }).click();
+    await page.getByRole('button', { name: 'Share', exact: true }).click();
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    assert.match(await page.textContent('.note-title'), /Recipes/);
+    // Linked: the note's ⋮ now offers to open it.
+    await page.click('.note-panel .toolbar [aria-label="Note actions"]');
+    await page.waitForSelector('[role="menuitem"]:has-text("Open Linked Google Doc")');
+    assert.equal(await page.locator('[role="menuitem"]:has-text("Show Markdown File in Google Drive")').count(), 0); // hidden in the demo
+    assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
+    await ctx.close();
+}
+
+async function demoSuggesting(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 2200, height: 860 } }); // wide: the marked-up line must not wrap (End is per visual line)
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Draft');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\nThe launch is on Friday at noon.\n');
+    const source = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'));
+    // Suggesting on: select "Friday", type "Monday"; Backspace twice; type more.
+    await page.click('.mode-toggle');
+    await page.waitForSelector('.suggesting-banner');
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.locator('.cm-line', { hasText: 'Friday' }).click();
+    await page.keyboard.press('End');
+    for (let i = 0; i < ' at noon.'.length; ++i) await page.keyboard.press('ArrowLeft');
+    for (let i = 0; i < 6; ++i) await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.type('Monday');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('!');
+    let text = await source();
+    // (typed after Backspace: before the struck-through text, as in Google Docs)
+    assert.match(text, /on \{--Friday--\}\{#(s\w+)\}\{\+\+Monday\+\+\}\{#\1\} at noo\{\+\+!\+\+\}\{#s\w+\}\{--n\.--\}\{#s\w+\}/);
+    // The panel lists them; Accept all applies them.
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 3);
+    await page.getByRole('button', { name: 'Source', exact: true }).click(); // back to live preview
+    await page.waitForSelector('.cm-live');
+    await page.locator('.cm-line', { hasText: 'launch' }).click();
+    // Suggesting: markers stay hidden even on the line being edited.
+    assert.equal(await page.locator('.cm-line', { hasText: 'launch' }).evaluate((l) => l.textContent.includes('{++')), false);
+    await shot(page, 'suggesting');
+    await page.getByRole('button', { name: 'Accept all' }).click();
+    await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
+    text = await source();
+    assert.match(text, /The launch is on Monday at noo!/);
+    // Back to editing: typing is plain again.
+    await page.click('.mode-toggle');
+    await page.locator('.cm-line', { hasText: 'Monday' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' OK');
+    assert.match(await source(), /noo! OK/);
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1261,10 +1332,10 @@ async function realMode(browser, errors) {
     await page.reload();
     await page.waitForSelector('.row:has-text("From the web")');
 
-    // "Show in Google Drive" opens the note's own page on drive.google.com.
+    // "Show Markdown File in Google Drive" opens the note's own file page on drive.google.com.
     await ctx.route('https://drive.google.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Drive</title>' }));
     await page.dispatchEvent('.row:has-text("Plan.md"), .row:has-text("Plan")', 'contextmenu');
-    const [drivePage] = await Promise.all([ctx.waitForEvent('page'), page.click('.menu button:has-text("Show in Google Drive"), [role=menu] :text("Show in Google Drive")')]);
+    const [drivePage] = await Promise.all([ctx.waitForEvent('page'), page.click('[role=menuitem]:has-text("Show Markdown File in Google Drive")')]);
     assert.equal(drivePage.url(), `https://drive.google.com/file/d/${google.byName('Plan.md').id}/view`);
     await ctx.close();
 }
@@ -1272,7 +1343,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo google doc', demoGoogleDoc], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

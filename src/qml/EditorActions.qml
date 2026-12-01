@@ -21,6 +21,13 @@ Item {
         
         onTriggered: {
             if (CommandManager.model && CommandManager.model.hasSelection) {
+                if (root.suggesting) {
+                    // Whole blocks cannot be suggested for deletion: say so rather than delete them.
+                    if (root.reviewPage) {
+                        root.reviewPage.suggestingHint();
+                    }
+                    return;
+                }
                 var blocks = CommandManager.model.selectedBlocks();
                 CommandManager.removeBlocks(blocks);
             }
@@ -59,6 +66,14 @@ Item {
 
     /// The rich editor page, for comments and suggested edits (docs/review.md).
     property var reviewPage: null
+    /// Suggesting mode (docs/review.md): edits in text blocks become suggestions.
+    property bool suggesting: false
+    // While a list item's handle is dragged sideways: levels to indent (+) or outdent (−) it by on drop.
+    property int dragLevelDelta: 0
+    // Set while a press starts dragging the selected rows (the selection stays).
+    property bool keepSelection: false
+    // A note to publish as a Google Doc once it is open (from the note list's menu): its path.
+    property string pendingGoogleShare: ""
     /// Starts a comment ("comment") or a suggested edit ("suggest") on the last selection.
     function startReview(kind: string): void {
         if (reviewPage) {

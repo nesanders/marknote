@@ -132,8 +132,10 @@ QtObject {
         onTriggered: root.notesPage()?.copyNote(root.noteUrl)
     }
 
+    // The note's own .md file on Drive (not its Google Doc: shareGoogleDoc, openGoogleDoc).
     property Kirigami.Action showInGoogleDrive: Kirigami.Action {
-        text: KI18n.i18nc("@action:inmenu", "Show in Google Drive")
+        text: KI18n.i18nc("@action:inmenu", "Show Markdown File in Google Drive")
+        tooltip: KI18n.i18nc("@info:tooltip", "The note itself: its .md file, as Marknote stores it")
         icon.name: "folder-gdrive"
         visible: root.hasNote && SyncManager.syncsToGoogle(NavigationController.absoluteNotePath)
         enabled: visible
@@ -145,6 +147,7 @@ QtObject {
 
     property Kirigami.Action shareGoogleDoc: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Share as Google Doc…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Publish a formatted copy others can comment on; it stays in sync")
         icon.name: "document-share"
         visible: root.hasNote && root.docLink !== null && !root.docLink.linked
         enabled: visible && !root.docLink.busy && root.docLink.publishBlocked.length === 0
@@ -158,7 +161,8 @@ QtObject {
     }
 
     property Kirigami.Action openGoogleDoc: Kirigami.Action {
-        text: KI18n.i18nc("@action:inmenu", "Open in Google Docs")
+        text: KI18n.i18nc("@action:inmenu", "Open Linked Google Doc")
+        tooltip: KI18n.i18nc("@info:tooltip", "The formatted copy that syncs with this note")
         icon.name: "internet-services"
         visible: root.hasNote && root.docLink !== null && root.docLink.linked
         enabled: visible
@@ -166,7 +170,7 @@ QtObject {
     }
 
     property Kirigami.Action stopGoogleDoc: Kirigami.Action {
-        text: KI18n.i18nc("@action:inmenu", "Stop Syncing with Google Docs…")
+        text: KI18n.i18nc("@action:inmenu", "Stop Syncing with Google Doc…")
         icon.name: "edit-delete-remove"
         visible: root.hasNote && root.docLink !== null && root.docLink.linked
         enabled: visible
@@ -218,6 +222,7 @@ QtObject {
 
     property Kirigami.Action addComment: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Add Comment…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Comment on the selected text")
         icon.name: "edit-comment"
         shortcut: "Ctrl+Alt+M"
         enabled: root.hasNote && !NavigationController.sourceMode
@@ -226,10 +231,22 @@ QtObject {
 
     property Kirigami.Action suggestEdit: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Suggest Edit…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Suggest a change to the selected text, for someone to accept or reject")
         icon.name: "document-edit"
         shortcut: "Ctrl+Alt+E"
         enabled: root.hasNote && !NavigationController.sourceMode
         onTriggered: root.editorPage()?.startReview("suggest")
+    }
+
+    property Kirigami.Action suggestingMode: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Suggesting Mode")
+        tooltip: KI18n.i18nc("@info:tooltip", "Your edits become suggestions others can accept or reject, like Google Docs")
+        icon.name: "document-edit"
+        checkable: true
+        checked: EditorActions.suggesting
+        shortcut: "Ctrl+Alt+Shift+S"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: EditorActions.suggesting = !EditorActions.suggesting
     }
 
     property Kirigami.Action showReview: Kirigami.Action {

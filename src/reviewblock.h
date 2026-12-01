@@ -94,6 +94,29 @@ QString renderHtml(const QString &html, const QStringList &resolvedIds, const St
 /// The review data line, when the line is one (for hiding it as a block).
 bool isDataLine(const QString &line);
 
+struct SuggestOptions {
+    QString author;
+    QString time; ///< empty: now
+    QString id; ///< for a new marker
+    bool forward = false; ///< a forward Delete (else Backspace / typing)
+};
+struct SuggestResult {
+    QString text;
+    int cursor = 0; ///< where the caret goes
+};
+/// Suggesting mode (docs/review.md): the edit "replace [from, to) with insert"
+/// made as suggestions by opts.author. No value when nothing changes.
+std::optional<SuggestResult> suggestEdit(const QString &text, int from, int to, const QString &insert, const SuggestOptions &opts);
+struct SuggestBodyResult {
+    QString body; ///< the text, without a review data line
+    QJsonObject data; ///< the review data (not pruned)
+    int cursor = 0;
+};
+/// suggestEdit on a text and its review data apart (a block of the editor).
+std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject data, int from, int to, const QString &insert, const SuggestOptions &opts);
+/// Where the caret goes from @p pos moving one step: past marker syntax ({++, ++}{#id}, …) in one go.
+int skipMarkerSyntax(const QString &text, int pos, bool forward);
+
 QString newId(const QString &prefix);
 /// The current time as written in posts: YYYY-MM-DDTHH:MM:SSZ.
 QString now();
@@ -119,8 +142,18 @@ public:
     Q_INVOKABLE bool hasMarkers(const QString &text) const;
     Q_INVOKABLE QString newId(const QString &prefix) const;
     Q_INVOKABLE QString now() const;
+    /// The URL of the Google Doc a note file is linked to (docs/gdocs.md), or empty.
+    Q_INVOKABLE QString googleDocUrl(const QString &notePath) const;
     /// The name posts are signed with: the setting, else the system user's full name, else the login name.
     Q_INVOKABLE QString authorName() const;
     /// "5 minutes ago", "Yesterday at 14:02"… for a post time.
     Q_INVOKABLE QString relativeTime(const QString &time) const;
+    /// Suggesting mode in a block being edited: the edit "replace [from, to) of
+    /// the block's text with insert" as suggestions by authorName(), given the
+    /// note's review data line. {ok, text, cursor, newId (a suggestion to
+    /// record in the note's data, or empty), author, time}.
+    Q_INVOKABLE QVariantMap suggestInBlock(const QString &blockText, const QString &reviewLine, int from, int to, const QString &insert, bool forward) const;
+    /// The caret position after one step, past hidden marker syntax.
+    Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
+    Q_INVOKABLE QString clipboardText() const;
 };

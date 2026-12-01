@@ -204,8 +204,19 @@ Item {
         propagateComposedEvents: true
         preventStealing: false
         onPressed: (mouse) => {
-            richDocumentHandler.treeModel.clearSelection();
-            mouse.accepted = false; 
+            mouse.accepted = false;
+            if (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) {
+                return; // adding to the selection (a row handle)
+            }
+            // A press on a selected row's handle drags the selection: it says so
+            // while handling the same press, before this runs.
+            EditorActions.keepSelection = false;
+            Qt.callLater(() => {
+                if (!EditorActions.keepSelection && richDocumentHandler.treeModel) {
+                    richDocumentHandler.treeModel.clearSelection();
+                }
+                EditorActions.keepSelection = false;
+            });
         }
     }
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Prayag Jain <prayagjain2@gmail.com>
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+#include <algorithm>
 #include "mdtreemodel.h"
 #include "crypto/vaults.h"
 #include "notemetadata/frontmatter.h"
@@ -132,6 +133,8 @@ QHash<int, QByteArray> MDTreeModel::roleNames() const
 
 void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
 {
+    m_loaded = true;
+    m_pendingSuggestions = {};
     beginResetModel();
 
     if (document) {
@@ -603,6 +606,80 @@ void MDTreeModel::selectBlock(TreeItem *block)
     }
 }
 
+// A list item's first text block stands for the whole item.
+static TreeItem *wholeItem(TreeItem *block)
+{
+    if (block && block->parent() && block->parent()->type() == MDOptions::ElementType::ListItem && block->row() == 0) {
+        return block->parent();
+    }
+    return block;
+}
+
+void MDTreeModel::extendSelection(TreeItem *block)
+{
+    block = wholeItem(block);
+    if (!block || m_selectedBlocksList.isEmpty()) {
+        selectBlock(block);
+        return;
+    }
+    TreeItem *anchor = wholeItem(m_selectedBlocksList.first());
+    QList<TreeItem *> next;
+    if (anchor->parent() == block->parent() && block->parent()) {
+        const int a = std::min(anchor->row(), block->row());
+        const int b = std::max(anchor->row(), block->row());
+        if (anchor->row() > block->row()) {
+            next.append(anchor); // keep the anchor first
+        }
+        for (int i = a; i <= b; ++i) {
+            TreeItem *c = block->parent()->child(i);
+            if (!next.contains(c)) {
+                next.append(c);
+            }
+        }
+    } else {
+        next = m_selectedBlocksList;
+        if (!next.contains(block)) {
+            next.append(block);
+        }
+    }
+    const bool hadSelection = hasSelection();
+    m_selectedBlocksList = next;
+    Q_EMIT selectedIndicesChanged();
+    Q_EMIT selectedBlocksChanged();
+    if (hadSelection != hasSelection()) {
+        Q_EMIT hasSelectionChanged();
+    }
+}
+
+void MDTreeModel::toggleSelection(TreeItem *block)
+{
+    block = wholeItem(block);
+    if (!block) {
+        return;
+    }
+    QList<TreeItem *> next = m_selectedBlocksList;
+    if (!next.removeOne(block)) {
+        next.append(block);
+    }
+    const bool hadSelection = hasSelection();
+    m_selectedBlocksList = next;
+    Q_EMIT selectedIndicesChanged();
+    Q_EMIT selectedBlocksChanged();
+    if (hadSelection != hasSelection()) {
+        Q_EMIT hasSelectionChanged();
+    }
+}
+
+bool MDTreeModel::isInSelection(TreeItem *block) const
+{
+    for (TreeItem *t = block; t; t = t->parent()) {
+        if (m_selectedBlocksList.contains(t)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void MDTreeModel::selectAll()
 {
     QList<TreeItem *> allBlocks;
@@ -663,7 +740,33 @@ QString MDTreeModel::toMarkdown() const
         MD::SerialiseHelper helper;
         doc->write(stream, &helper);
     });
+    if (!m_pendingSuggestions.isEmpty()) {
+        // Suggestions typed in suggesting mode: their authors (entries whose markers are gone are dropped).
+        const Review::Split sp = Review::split(markdown);
+        return Review::join(sp.body, withPending(sp.data), true);
+    }
     return markdown;
+}
+
+QJsonObject MDTreeModel::withPending(QJsonObject data) const
+{
+    QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
+    for (auto it = m_pendingSuggestions.begin(); it != m_pendingSuggestions.end(); ++it) {
+        if (!suggestions.contains(it.key())) {
+            suggestions.insert(it.key(), it.value());
+        }
+    }
+    data.insert(u"suggestions"_s, suggestions);
+    return data;
+}
+
+void MDTreeModel::addPendingSuggestion(const QString &id, const QString &author, const QString &time)
+{
+    if (id.isEmpty() || m_pendingSuggestions.contains(id)) {
+        return;
+    }
+    m_pendingSuggestions.insert(id, QJsonObject{{u"author"_s, author}, {u"time"_s, time}});
+    refreshReview();
 }
 
 bool MDTreeModel::saveToFile(const QUrl &fileUrl)
@@ -801,13 +904,18 @@ QString MDTreeModel::reviewData() const
     if (!m_rootItem) {
         return QString();
     }
+    QString line;
     for (TreeItem *child : m_rootItem->children()) {
         const QString review = child ? child->reviewMarkdown() : QString();
         if (!review.isNull()) {
-            return review;
+            line = review;
+            break;
         }
     }
-    return QString();
+    if (m_pendingSuggestions.isEmpty()) {
+        return line;
+    }
+    return Review::join(QString(), withPending(Review::readData(line).data), false).trimmed();
 }
 
 void MDTreeModel::refreshReview()
