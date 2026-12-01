@@ -266,3 +266,20 @@ test('an API that is not enabled stops the sync during the outbox (not skipped)'
     await assert.rejects(syncNote(t, api, opts), /not enabled/);
     api.batchUpdate = orig;
 });
+
+test('deleting a thread one may not delete resolves it, whatever the 403 says', async () => {
+    const { api, docId, text } = await setup();
+    const at = api.indexOf(docId, 'Launch');
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertComment: { content: 'Title?', range: { startIndex: at, endIndex: at + 6 } } }]));
+    let r = await syncNote(text, api, opts);
+    const id = Review.overview(r.text).comments[0].id;
+    const orig = api.batchUpdate.bind(api);
+    api.batchUpdate = async (doc, reqs, wc) => {
+        if (reqs[0]?.deleteComment) throw Object.assign(new Error('Google Docs: The caller does not have permission'), { status: 403 });
+        return orig(doc, reqs, wc);
+    };
+    r = await syncNote(Review.apply(r.text, { type: 'deleteComment', id }), api, opts);
+    api.batchUpdate = orig;
+    assert.equal(r.status, 'synced');
+    assert.equal((await api.get(docId)).comments[0].status, 'RESOLVED');
+});

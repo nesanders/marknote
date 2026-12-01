@@ -780,7 +780,9 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                     docChanged = true;
                     continue;
                 }
-                if (!requestError(err)) {
+                // Deleting someone else's thread: any 403 (however Google words it)
+                // falls back to resolving; a 403 from the resolve then fails the sync.
+                if (!requestError(err) && !(type == u"deleteComment"_s && err.status == 403)) {
                     return failed(err);
                 }
                 if (type == u"deleteComment"_s) {

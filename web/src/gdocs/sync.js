@@ -105,7 +105,9 @@ export async function syncNote(text, api, opts = {}) {
                     await api.batchUpdate(docId, [req]);
                     docChanged = true;
                 } catch (err) {
-                    if (!requestError(err)) throw err;
+                    // Deleting someone else's thread: any 403 (however Google words it)
+                    // falls back to resolving; a 403 from the resolve then fails the sync.
+                    if (!requestError(err) && !(e.type === 'deleteComment' && err.status === 403)) throw err;
                     if (e.type === 'deleteComment') {
                         // Only the author may delete a thread: resolve it instead.
                         try {
