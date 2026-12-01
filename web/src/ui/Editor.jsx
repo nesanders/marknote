@@ -79,7 +79,8 @@ function setHeading(view, level) {
     const changes = [];
     for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; ++n) {
         const line = state.doc.line(n);
-        const had = /^#{1,6}[ \t]+/.exec(line.text)?.[0] ?? '';
+        // A heading or a paragraph replaces what the line was (heading, list item, checklist item, quote).
+        const had = /^(#{1,6}[ \t]+|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|[ \t]*>[ \t]?)/.exec(line.text)?.[0] ?? '';
         changes.push({ from: line.from, to: line.from + had.length, insert: level ? '#'.repeat(level) + ' ' : '' });
     }
     view.dispatch({ changes });

@@ -790,3 +790,6 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 
 /* The note's title in the middle of its toolbar, as on the desktop. */
 .note-panel > .toolbar .note-title { text-align: center; }
+.format-group.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
+.format-group.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
+.format-group.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent); }

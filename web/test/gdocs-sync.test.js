@@ -251,3 +251,18 @@ test('a deleted Doc gives a clear error and leaves the note alone', async () => 
     api.docs.delete(docId);
     await assert.rejects(syncNote(text, api, opts), /linked Google Doc was not found.*Stop syncing/);
 });
+
+test('an API that is not enabled stops the sync during the outbox (not skipped)', async () => {
+    const { api, text } = await setup();
+    // A linked suggestion accepted in Marknote: queued.
+    let t = text.replace('budget is 40k', 'budget is {++big ++}{#s1}40k');
+    t = Review.join(Review.split(t).body, { ...Review.readData(text).data, suggestions: { s1: { author: 'A', google: ['g1'], time: 't' } } });
+    t = Review.apply(t, { type: 'accept', id: 's1' });
+    assert.equal(Review.readData(t).data.google.outbox.length, 1);
+    const orig = api.batchUpdate.bind(api);
+    api.batchUpdate = async () => {
+        throw Object.assign(new Error('Google Docs: the Google Docs API is not enabled in your Google Cloud project.'), { status: 403 });
+    };
+    await assert.rejects(syncNote(t, api, opts), /not enabled/);
+    api.batchUpdate = orig;
+});

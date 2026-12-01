@@ -25,7 +25,9 @@ function idFor(googleId, prefix, taken) {
 }
 
 /** Whether an error is about this request (not reaching Google at all). */
-const requestError = (e) => e && (e.status === 400 || e.status === 404 || e.status === 403 || /Invalid requests|not found|not the author/i.test(e.message));
+// A 403 only counts when it is about this request (not the author); any
+// other 403 (the Docs API not enabled, no access) must stop the sync and show.
+const requestError = (e) => e && (e.status === 400 || e.status === 404 || /Invalid requests|not found|not the author/i.test(e.message));
 
 /** Creates the Doc for a note and links it; then syncs. Returns syncNote's result. */
 export async function publish(text, title, api, opts = {}) {

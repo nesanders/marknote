@@ -133,12 +133,31 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     };
 
     const addImages = async (files) => {
+        // The line it was pasted on, in case the editor is closed before the upload ends.
+        const v = viewRef.current;
+        let line = v ? v.state.doc.lineAt(v.state.selection.main.head).number - 1 : null;
         for (const file of files) {
             setUploading((n) => n + 1);
             try {
                 const link = await library.addImage(item.id, file, file.name);
                 const alt = (file.name || 'Image').replace(/\.[^.]+$/, '').replace(/[[\]]/g, '');
-                if (viewRef.current) actions.insert(viewRef.current, `![${alt}](${link})`);
+                const md = `![${alt}](${link})`;
+                if (viewRef.current) {
+                    actions.insert(viewRef.current, md);
+                } else {
+                    // The editor was left meanwhile: into the saved note, after that line (else at the end).
+                    const latest = FM.split(library.text(item.id) ?? '');
+                    const lines = latest.body.split('\n');
+                    if (line !== null && line < lines.length) {
+                        lines.splice(line + 1, 0, '', md);
+                        line += 2;
+                    } else {
+                        while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+                        lines.push(...(lines.length ? ['', md] : [md]), '');
+                    }
+                    await library.saveNote(item.id, FM.join(latest.raw, lines.join('\n')));
+                    setText(library.text(item.id));
+                }
             } catch (e) {
                 toast(library.online ? `Could not add the image: ${e.message}` : 'Adding images needs a connection.', 'error');
             } finally {
@@ -582,7 +601,25 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     const [tab, setTab] = useState('format');
     const [notePicker, setNotePicker] = useState(false);
     const [, setCaret] = useState(0); // re-render the toolbar's ¶/H state as the caret moves
-    const run = (name, ...args) => () => viewRef.current && actions[name](viewRef.current, ...args);
+    // A tab whose buttons do not fit scrolls sideways: fade the edge that has more.
+    const groupRef = useRef(null);
+    const fadeEdges = (el) => {
+        if (!el) return;
+        el.classList.toggle('more-left', el.scrollLeft > 2);
+        el.classList.toggle('more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    };
+    useLayoutEffect(() => {
+        fadeEdges(groupRef.current);
+        const on = () => fadeEdges(groupRef.current);
+        window.addEventListener('resize', on);
+        return () => window.removeEventListener('resize', on);
+    }, [tab, editing]);
+    const run = (name, ...args) => () => {
+        if (!viewRef.current) return;
+        // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
+        if (suggesting) return toast('Formatting cannot be suggested. Turn off Suggesting (Review tab) to change it.', 'info');
+        actions[name](viewRef.current, ...args);
+    };
     const level = editing && viewRef.current ? headingLevel(viewRef.current.state) : -1;
     const GROUPS = {
         format: [
@@ -740,7 +777,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                                 onClick={() => setBlockMenu(blockMenu ? null : { current: viewRef.current ? currentBlockType(viewRef.current.state) : null })}>
                                 <Icon name="plus" />
                             </button>
-                            <div class="format-group" role="group" aria-label={TABS[tab]}>
+                            <div class="format-group" role="group" aria-label={TABS[tab]} ref={groupRef} onScroll={(e) => fadeEdges(e.currentTarget)}>
                                 {(GROUPS[tab]).map((b) => (b === '|' ? <span class="format-sep" aria-hidden="true" /> : b.text ? (
                                     <button class={'text-tool' + (b.on?.() ? ' on' : '')} aria-pressed={b.on ? b.on() : undefined} title={b.title}
                                         onMouseDown={(e) => e.preventDefault()} onClick={b.run}>
