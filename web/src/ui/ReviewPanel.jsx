@@ -155,7 +155,7 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                         <Icon name="comment" size={56} />
                         <strong>No comments</strong>
                         <p>To comment, select text and choose Comment (Ctrl+Alt+M).</p>
-                        <p>To suggest a change, select the text and choose Suggest Edit, or turn on Suggesting in the toolbar's Review tab: the change shows for others to accept or reject.</p>
+                        <p>To suggest a change, select the text and choose Suggest Edit, or switch the mode at the top right to Suggesting: the change shows for others to accept or reject.</p>
                     </div>
                 )}
                 {items.map((it) => (it.c
