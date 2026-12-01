@@ -611,6 +611,108 @@ std::optional<QJsonObject> anchorRange(const Doc &doc, const Projection &p, cons
     return range(docIndexOf(doc, ks.first()), docIndexOf(doc, ks.last()) + 1);
 }
 
+/// JSON.stringify of a string (as JavaScript escapes it), so signatures match the web app's.
+QString jsString(const QString &s)
+{
+    QString out = u"\""_s;
+    for (int i = 0; i < s.size(); ++i) {
+        const QChar c = s.at(i);
+        const char16_t u = c.unicode();
+        if (u == u'"') {
+            out += u"\\\""_s;
+        } else if (u == u'\\') {
+            out += u"\\\\"_s;
+        } else if (u == u'\b') {
+            out += u"\\b"_s;
+        } else if (u == u'\f') {
+            out += u"\\f"_s;
+        } else if (u == u'\n') {
+            out += u"\\n"_s;
+        } else if (u == u'\r') {
+            out += u"\\r"_s;
+        } else if (u == u'\t') {
+            out += u"\\t"_s;
+        } else if (u < 0x20 || (c.isSurrogate() && !(c.isHighSurrogate() && i + 1 < s.size() && s.at(i + 1).isLowSurrogate()) && !(c.isLowSurrogate() && i > 0 && s.at(i - 1).isHighSurrogate()))) {
+            out += u"\\u"_s + QStringLiteral("%1").arg(int(u), 4, 16, QLatin1Char('0'));
+        } else {
+            out += c;
+        }
+    }
+    return out + u'"';
+}
+
+/// A suggestion's content, comparable between the note and the Doc: its
+/// inserted texts (line breaks as spaces) and how many characters it deletes.
+/// The same string as sigOf in web/src/gdocs/sync.js (notes are shared).
+QString sigOf(const QStringList &inserts, int deleted)
+{
+    QStringList parts;
+    for (QString t : inserts) {
+        t.replace(u'\n', u' ').replace(QChar(0x000b), u' ').remove(QChar(0xFFFC));
+        parts << jsString(t);
+    }
+    return u"[["_s + parts.join(u',') + u"],"_s + QString::number(deleted) + u']';
+}
+
+/// The note's side of sigOf for suggestion id (empty when the note has no markers for it).
+QString noteSig(const Projection &p, const QString &id)
+{
+    QStringList inserts;
+    int deleted = 0;
+    bool found = false;
+    QString prev;
+    for (int i = 0; i < p.text.size(); ++i) {
+        const Sugg s = i < p.sugg.size() ? p.sugg.at(i) : Sugg();
+        if (s.type.isEmpty() || s.id != id) {
+            prev.clear();
+            continue;
+        }
+        found = true;
+        if (s.type == u"insert"_s) {
+            if (prev == u"insert"_s) {
+                inserts.last() += p.text.at(i);
+            } else {
+                inserts << QString(p.text.at(i));
+            }
+        } else {
+            ++deleted;
+        }
+        prev = s.type;
+    }
+    return found ? sigOf(inserts, deleted) : QString();
+}
+
+/// The Doc's side of sigOf for these suggestion ids.
+QString docSig(const QHash<QString, DocSuggestion> &inDoc, const QStringList &gids)
+{
+    QList<QPair<int, QString>> ins;
+    int deleted = 0;
+    for (const QString &g : gids) {
+        const DocSuggestion s = inDoc.value(g);
+        ins << s.inserts;
+        for (const auto &d : s.deletes) {
+            deleted += d.second - d.first;
+        }
+    }
+    std::stable_sort(ins.begin(), ins.end(), [](const auto &a, const auto &b) {
+        return a.first < b.first;
+    });
+    QStringList texts;
+    for (const auto &x : std::as_const(ins)) {
+        texts << x.second;
+    }
+    return sigOf(texts, deleted);
+}
+
+QHash<QString, DocSuggestion> suggestionMap(const Doc &doc)
+{
+    QHash<QString, DocSuggestion> out;
+    for (const DocSuggestion &s : suggestionsOf(doc)) {
+        out.insert(s.id, s);
+    }
+    return out;
+}
+
 QString stripSynced(const QString &text)
 {
     const Review::Split s = Review::split(text);
@@ -838,7 +940,8 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         p = project(body);
         pc = committed(p);
     }
-    const QList<Hunk> ours = diff(doc.committed, pc.text);
+    // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
+    const QList<Hunk> ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
     if (!ours.isEmpty()) {
         if (!update(textRequests(doc, ours), QJsonObject{{u"targetRevisionId"_s, doc.revisionId}})) {
             return failed(err);
@@ -882,6 +985,63 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
 
     // 4. Suggestions.
     {
+        // A linked suggestion changed on one side since the last sync (typing on in
+        // a suggested insertion, say): the other side's copy is replaced.
+        QHash<QString, DocSuggestion> inDoc = suggestionMap(doc);
+        p = project(body);
+        bool replaced = false;
+        const QStringList sids = data.value(u"suggestions"_s).toObject().keys();
+        for (const QString &id : sids) {
+            const QJsonObject entry = data.value(u"suggestions"_s).toObject().value(id).toObject();
+            if (entry.isEmpty()) {
+                continue;
+            }
+            const QStringList gids = strings(entry.value(u"google"_s));
+            if (gids.isEmpty() || !std::all_of(gids.begin(), gids.end(), [&](const QString &g) {
+                    return inDoc.contains(g);
+                })) {
+                continue;
+            }
+            const QString mine = noteSig(p, id);
+            if (mine.isEmpty()) {
+                continue;
+            }
+            const QString theirs = docSig(inDoc, gids);
+            if (mine == theirs) {
+                if (entry.value(u"sig"_s).toString() != mine || !entry.contains(u"sig"_s)) {
+                    data.insert(u"suggestions"_s, with(data.value(u"suggestions"_s).toObject(), id, with(entry, u"sig"_s, mine)));
+                }
+                continue;
+            }
+            if (entry.contains(u"sig"_s) && theirs != entry.value(u"sig"_s).toString()) {
+                // Changed in the Doc: drop the note's copy; it comes back below, as the Doc has it.
+                const auto t = Review::apply(Review::join(body, data), QJsonObject{{u"type"_s, u"reject"_s}, {u"id"_s, id}, {u"quiet"_s, true}});
+                if (t) {
+                    const Review::Split s2 = Review::split(*t);
+                    body = s2.body;
+                    data = s2.data;
+                    p = project(body);
+                }
+                continue;
+            }
+            // Changed in the note: withdraw the Doc's copy; the note's is sent below.
+            for (const QString &gid : gids) {
+                if (!update(QJsonArray{QJsonObject{{u"rejectSuggestion"_s, QJsonObject{{u"suggestionId"_s, gid}}}}}) && !requestError(err)) {
+                    return failed(err);
+                }
+            }
+            QJsonObject rest = with(entry, u"google"_s, QJsonArray());
+            rest.remove(u"sig"_s);
+            data.insert(u"suggestions"_s, with(data.value(u"suggestions"_s).toObject(), id, rest));
+            replaced = true;
+        }
+        if (replaced) {
+            docChanged = true;
+            if (!fetch()) {
+                return failed(err);
+            }
+        }
+
         QSet<QString> linkedG;
         const QJsonObject sugg = data.value(u"suggestions"_s).toObject();
         for (auto it = sugg.begin(); it != sugg.end(); ++it) {
@@ -957,6 +1117,24 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             data.insert(u"suggestions"_s, all2);
             if (!fetch()) {
                 return failed(err);
+            }
+        }
+
+        // What each linked suggestion is now, on both sides (to tell later which side changed it).
+        p = project(body);
+        inDoc = suggestionMap(doc);
+        const QJsonObject all = data.value(u"suggestions"_s).toObject();
+        for (auto it = all.begin(); it != all.end(); ++it) {
+            const QJsonObject entry = it.value().toObject();
+            const QStringList gids = strings(entry.value(u"google"_s));
+            if (gids.isEmpty() || !std::all_of(gids.begin(), gids.end(), [&](const QString &g) {
+                    return inDoc.contains(g);
+                })) {
+                continue;
+            }
+            const QString mine = noteSig(p, it.key());
+            if (!mine.isEmpty() && mine == docSig(inDoc, gids) && (!entry.contains(u"sig"_s) || entry.value(u"sig"_s).toString() != mine)) {
+                data.insert(u"suggestions"_s, with(data.value(u"suggestions"_s).toObject(), it.key(), with(entry, u"sig"_s, mine)));
             }
         }
     }

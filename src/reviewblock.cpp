@@ -957,7 +957,12 @@ QString mergeOwn(QString body, const QJsonObject &data, const QString &author, c
             return false;
         }
         const QJsonObject e = suggestions.value(m.id).toObject();
-        return e.value(u"author"_s).toString() == author && !linkedToGoogle(e.value(u"google"_s));
+        return e.value(u"author"_s).toString() == author;
+    };
+    // A suggestion already sent to a Google Doc can grow (the sync sends it again,
+    // docs/gdocs.md), but two that are both in the Doc stay apart.
+    const auto linked = [&](const Mark &m) {
+        return linkedToGoogle(suggestions.value(m.id).toObject().value(u"google"_s));
     };
     for (int guard = 0; guard < 1000; ++guard) {
         QList<Mark> ms;
@@ -970,10 +975,11 @@ QString mergeOwn(QString body, const QJsonObject &data, const QString &author, c
         for (int i = 0; i + 1 < ms.size(); ++i) {
             const Mark &a = ms.at(i);
             const Mark &b = ms.at(i + 1);
-            if (a.type != b.type || a.end != b.start || !ownId(a) || !ownId(b) || a.parent != b.parent) {
+            if (a.type != b.type || a.end != b.start || !ownId(a) || !ownId(b) || a.parent != b.parent || (linked(a) && linked(b))) {
                 continue;
             }
-            const QString keep = a.id == newId ? b.id : a.id;
+            // The linked one, else the one that was there first.
+            const QString keep = linked(a) ? a.id : linked(b) ? b.id : a.id == newId ? b.id : a.id;
             const bool ins = a.type == u"insert"_s;
             body = body.left(a.start) + (ins ? u"{++"_s : u"{--"_s) + body.mid(a.from, a.to - a.from) + body.mid(b.from, b.to - b.from)
                 + (ins ? u"++}"_s : u"--}"_s) + u"{#"_s + keep + u"}"_s + body.mid(b.end);
