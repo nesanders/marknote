@@ -103,6 +103,25 @@ private Q_SLOTS:
         QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
     }
 
+    void lineBreaks_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"breaks"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void lineBreaks()
+    {
+        QFETCH(QJsonObject, testCase);
+        const Review::LineBreak r = Review::lineBreakAt(testCase[u"body"_s].toString(), testCase[u"pos"_s].toInt());
+        const QJsonObject expected = testCase[u"expected"_s].toObject();
+        QCOMPARE(r.text, expected[u"text"_s].toString());
+        QCOMPARE(r.at, expected[u"at"_s].toInt());
+    }
+
     void marks_data()
     {
         QTest::addColumn<QJsonObject>("testCase");
@@ -278,6 +297,53 @@ private Q_SLOTS:
         QVERIFY(model.toMarkdown().contains(u"{--Second--}{#s1}{++2nd++}{#s1} {==paragraph==}{#c1}"_s));
         QVERIFY(manager.applyReview({{u"type"_s, u"accept"_s}, {u"id"_s, u"s1"_s}}));
         QVERIFY(model.toMarkdown().contains(u"2nd {==paragraph==}{#c1} here."_s));
+    }
+
+    // Accept or reject the suggestions in a selection, as one undo step.
+    void resolveSuggestionsInSelection()
+    {
+        const QString data = u"\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"A\",\"time\":\"t\"},\"s2\":{\"author\":\"A\",\"time\":\"t\"},\"s3\":{\"author\":\"A\",\"time\":\"t\"}}} -->\n"_s;
+        MDTreeModel model;
+        load(model, u"One {++big++}{#s1} {--old--}{#s2}{++new++}{#s2} dog.\n\nTwo {++more++}{#s3} {++x++}.\n"_s + data);
+        CommandManager manager;
+        manager.setModel(&model);
+        const auto blockStarting = [&](const QString &start) -> TreeItem * {
+            for (TreeItem *child : model.rootItem()->children()) {
+                if (manager.blocksToMarkdown({child}).startsWith(start)) {
+                    return child;
+                }
+            }
+            return nullptr;
+        };
+        TreeItem *first = blockStarting(u"One"_s);
+        TreeItem *second = blockStarting(u"Two"_s);
+        const QString t1 = u"One {++big++}{#s1} {--old--}{#s2}{++new++}{#s2} dog."_s;
+        // Text selected in a block: the suggestions it overlaps (a replacement is one).
+        QVERIFY(model.setReviewSelection(first, t1, 0, t1.indexOf(u"{--"_s) + 3));
+        QCOMPARE(manager.suggestionsInSelection(), (QStringList{u"s1"_s, u"s2"_s}));
+        QVERIFY(manager.resolveSuggestions(manager.suggestionsInSelection(), true));
+        QVERIFY(model.toMarkdown().startsWith(u"One big new dog.\n\nTwo {++more++}{#s3} {++x++}."_s));
+        manager.undo();
+        QVERIFY(model.toMarkdown().startsWith(u"One {++big++}{#s1} {--old--}{#s2}{++new++}{#s2} dog."_s));
+        // Selected blocks: the suggestions with ids in them.
+        model.clearReviewSelection();
+        second = blockStarting(u"Two"_s);
+        model.selectBlock(second);
+        QCOMPARE(manager.suggestionsInSelection(), QStringList{u"s3"_s});
+        // Text selection with a marker without an id.
+        model.clearSelection();
+        const QString t2 = u"Two {++more++}{#s3} {++x++}."_s;
+        QVERIFY(model.setReviewSelection(second, t2, 0, t2.size()));
+        const QStringList refs = manager.suggestionsInSelection();
+        QCOMPARE(refs.size(), 2);
+        QVERIFY(manager.resolveSuggestions(refs, false));
+        QVERIFY(model.toMarkdown().contains(u"\n\nTwo  .\n"_s) || model.toMarkdown().contains(u"\n\nTwo .\n"_s));
+        // Viewing mode: refused.
+        manager.undo();
+        manager.setReadOnly(true);
+        QVERIFY(!manager.resolveSuggestions(QStringList{u"s1"_s}, true));
+        QVERIFY(model.toMarkdown().contains(u"{++big++}{#s1}"_s));
+        Q_UNUSED(first);
     }
 
     // Blocks added after the data line: saving moves it back to the end.

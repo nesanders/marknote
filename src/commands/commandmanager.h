@@ -16,6 +16,9 @@ class CommandManager : public QObject
     Q_PROPERTY(MDTreeModel *model READ model WRITE setModel NOTIFY modelChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY canRedoChanged)
+    /// Viewing mode: edits are refused (comments still go through applyReview,
+    /// and a linked Google Doc still syncs through replaceNote).
+    Q_PROPERTY(bool readOnly READ readOnly WRITE setReadOnly NOTIFY readOnlyChanged)
 
 public:
     CommandManager(QObject *parent = nullptr);
@@ -28,6 +31,8 @@ public:
     Q_INVOKABLE void redo();
     bool canUndo() const;
     bool canRedo() const;
+    bool readOnly() const;
+    void setReadOnly(bool readOnly);
 
     Q_INVOKABLE void editText(TreeItem *block, const QString &oldText, const QString &newText, int oldCursorPosition, int newCursorPosition);
     Q_INVOKABLE void editCode(TreeItem *block,
@@ -101,6 +106,12 @@ public:
     /// the note, as one undo step. comment and suggest take their range from
     /// the model's reviewSelection. Returns false when it does not apply.
     Q_INVOKABLE bool applyReview(const QVariantMap &op);
+    /// The suggestions (their refs: ids, or "@" and the start for one without
+    /// an id) whose markers overlap the selection: the selected blocks, else
+    /// the text selected in the block being edited (reviewSelection).
+    Q_INVOKABLE QStringList suggestionsInSelection() const;
+    /// Accepts or rejects these suggestions (suggestionsInSelection) as one undo step.
+    Q_INVOKABLE bool resolveSuggestions(const QStringList &refs, bool accept);
 
     enum class ReplaceResult {
         Applied,
@@ -135,6 +146,7 @@ Q_SIGNALS:
     void modelChanged();
     void canUndoChanged();
     void canRedoChanged();
+    void readOnlyChanged();
     /// The note was edited (or an edit undone/redone): time to save.
     void contentChanged();
     void internalLinkActivated(const QString &noteName);
@@ -157,6 +169,8 @@ private:
 
     QHash<MDTreeModel *, QUndoStack *> m_undoStacks;
     MDTreeModel *m_model;
+    bool m_readOnly = false;
+    bool m_bypassReadOnly = false; ///< set while a push that viewing mode allows is made
 };
 
 #endif // COMMANDMANAGER_H

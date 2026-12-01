@@ -114,6 +114,15 @@ struct SuggestBodyResult {
 };
 /// suggestEdit on a text and its review data apart (a block of the editor).
 std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject data, int from, int to, const QString &insert, const SuggestOptions &opts);
+struct LineBreak {
+    QString text; ///< the text, with any marker around the break split in two
+    int at = 0; ///< where the line break goes
+};
+/// Where a line break typed at @p pos goes so that no marker spans it
+/// (markers are one line): a marker it falls inside is closed before it and
+/// reopened after it with the same id; at the edge of a marker's text or in
+/// its syntax, the break moves outside the marker.
+LineBreak lineBreakAt(const QString &body, int pos);
 /// Where the caret goes from @p pos moving one step: past marker syntax ({++, ++}{#id}, …) in one go.
 int skipMarkerSyntax(const QString &text, int pos, bool forward);
 
@@ -157,6 +166,8 @@ public:
     /// record in the note's data, or empty), author, time}.
     Q_INVOKABLE QVariantMap suggestInBlock(const QString &blockText, const QString &reviewLine, int from, int to, const QString &insert, bool forward) const;
     /// The caret position after one step, past hidden marker syntax.
+    /// lineBreakAt for a block's text: {text, at}.
+    Q_INVOKABLE QVariantMap lineBreakAt(const QString &blockText, int pos) const;
     Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
     Q_INVOKABLE QString clipboardText() const;
 };

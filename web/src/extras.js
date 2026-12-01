@@ -43,7 +43,16 @@ export async function renderMath(el, tex, display) {
     katex.render(tex, el, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', output: 'htmlAndMathml' });
 }
 
-export async function renderMermaid(el, source) {
+// Mermaid cannot render two diagrams at once (switching between the editor and the
+// rendered note mid-render broke one): renders wait their turn.
+let mermaidQueue = Promise.resolve();
+export function renderMermaid(el, source) {
+    const run = mermaidQueue.then(() => renderMermaidNow(el, source));
+    mermaidQueue = run.catch(() => {});
+    return run;
+}
+
+async function renderMermaidNow(el, source) {
     let mermaid;
     try {
         mermaid = await loadMermaid();

@@ -11,7 +11,7 @@ import { linkOf, docUrl } from '../gdocs/sync.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
-import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog } from './dialogs.jsx';
+import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog, ShareDocDialog } from './dialogs.jsx';
 import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
 import { Tree } from './Tree.jsx';
@@ -312,7 +312,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [notebook, setNotebook] = useState(null);
     const [noteId, setNoteId] = useState(null);
     const [link, setLink] = useState(INCOMING_LINK); // a note link still to open
-    const [editing, setEditing] = useState(false);
+    const [editing, setEditing] = useState(true); // notes open in Editing mode
+    const [focusNote, setFocusNote] = useState(null); // the note whose editor takes the focus on opening
     const [dialog, setDialog] = useState(null);
     const [toasts, setToasts] = useState([]);
     const [filterText, setFilterText] = useState('');
@@ -556,7 +557,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const openNote = (item) => {
         if (link) doneWithLink(); // picking a note yourself replaces a link still waiting
         setNoteId(item.id);
-        setEditing(false);
+        setEditing(true);
         setSettings((s) => ({ ...s, lastNote: item.id }));
         go('note');
     };
@@ -629,6 +630,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                 if (parentId) setSettings((s) => ({ ...s, expanded: { ...s.expanded, [parentId]: true } }));
                 openNote(item);
                 setEditing(true);
+                setFocusNote(item.id); // a new note: ready to type
             }} onClose={() => setDialog(null)} />,
     );
     const newFolder = (parentId) => setDialog(
@@ -676,7 +678,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [gdocRequest, setGdocRequest] = useState(null);
     const googleDocItem = (item) => {
         const link = linkOf(library.text(item.id) ?? '');
-        if (link) return { label: 'Open Linked Google Doc', icon: 'gdoc', hint: 'The formatted copy that syncs with this note', action: () => window.open(docUrl(link.docId), '_blank', 'noopener') };
+        if (link) return { label: 'Share Linked Google Doc…', icon: 'gdoc', hint: 'Its link, and Google’s sharing settings', action: () => setDialog(<ShareDocDialog url={docUrl(link.docId)} onClose={() => setDialog(null)} />) };
         const why = !library.docs ? 'Not available' : library.vault ? 'Notes in encrypted notebooks cannot be published' : '';
         return {
             label: 'Share as Google Doc…',
@@ -881,7 +883,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
 
     const notePanel = note ? (
-        <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} revision={rev}
+        <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
             live={settings.editorMode !== 'source'} setLive={(on) => setSettings((s) => ({ ...s, editorMode: on ? 'live' : 'source' }))}
             showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath}
             onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}

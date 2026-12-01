@@ -112,6 +112,15 @@ function fakeGoogle() {
     return { nodes, handle, requests, byName: (name) => [...nodes.values()].find((n) => n.name === name && !n.trashed) };
 }
 
+/** Picks the note's mode (Editing, Suggesting, Viewing) from the header's dropdown. */
+async function setMode(page, label) {
+    const button = page.locator('.note-panel .mode-button');
+    if ((await button.getAttribute('aria-label')) === `Mode: ${label}`) return;
+    await button.click();
+    await page.getByRole('menuitemradio', { name: new RegExp('^' + label) }).click();
+    await page.waitForSelector(`.note-panel .mode-button[aria-label="Mode: ${label}"]`);
+}
+
 async function demoDesktop(browser, errors) {
     const page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
     watch(page, errors);
@@ -119,6 +128,7 @@ async function demoDesktop(browser, errors) {
     await page.getByRole('button', { name: /Projects/ }).click();
     await page.getByText('Marknote overhaul').click();
     await page.getByText('Design notes').click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered h1');
     assert.equal(await page.textContent('.note-title'), 'Design notes');
     assert.ok(await page.isVisible('.meta-strip >> text=design'));
@@ -131,17 +141,18 @@ async function demoDesktop(browser, errors) {
     await page.waitForTimeout(400);
     await page.getByText('Feature list').click();
     await page.getByText('Design notes').click();
+    await setMode(page, 'Viewing');
     assert.equal(await page.locator('.rendered input.task').nth(1).isChecked(), true);
 
     // Edit with the source editor; autosave.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     await page.click('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nAdded from the browser test.');
     await page.waitForSelector('.save-status:text("Saved")', { timeout: 5000 });
     await shot(page, 'desktop-edit');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     assert.ok(await page.isVisible('.rendered >> text=Added from the browser test.'));
 
     // Tags dialog: add one, it shows in the strip and the sidebar.
@@ -183,7 +194,7 @@ async function demoDesktop(browser, errors) {
     await page.click('.dialog button.primary');
     await page.waitForSelector('.cm-content');
     assert.equal(await page.textContent('.note-title'), 'Browser note');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.getByRole('button', { name: 'Note actions' }).click();
     await page.click('.sheet-item:has-text("Rename")');
     await page.fill('.dialog input', 'Renamed note');
@@ -208,6 +219,7 @@ async function demoRich(browser, errors) {
     await page.getByRole('button', { name: /Projects/ }).click();
     await page.click('.row:has-text("Rich note")');
     // Reading: math, diagram, image, table.
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered .katex', { timeout: 15000 });
     assert.equal(await page.locator('.rendered .katex').count(), 2);
     await page.waitForSelector('.rendered .mermaid-block svg', { timeout: 15000 });
@@ -218,11 +230,12 @@ async function demoRich(browser, errors) {
     // Desktop-style absolute file:// image link resolves to the file in the notebook.
     await page.click('.row:has-text("Marknote overhaul")');
     await page.click('.row:has-text("Feature list")');
+    await setMode(page, 'Viewing');
     await page.waitForFunction(() => document.querySelector('.rendered img')?.src.startsWith('blob:'));
     await page.click('.row:has-text("Rich note")');
 
     // Live preview: rendered widgets, markup hidden off the cursor line.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-rendered-math .katex');
     await page.waitForSelector('.cm-rendered-mermaid svg', { timeout: 15000 });
     await page.waitForSelector('.cm-rendered-image img[src^="blob:"]');
@@ -259,7 +272,7 @@ async function demoRich(browser, errors) {
     await page.getByRole('button', { name: 'Source' }).click();
     await page.waitForSelector('.cm-line:has-text("![dot](Rich%20note_")');
     await page.getByRole('button', { name: 'Source' }).click();
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForFunction(() => [...document.querySelectorAll('.rendered img')].filter((i) => i.src.startsWith('blob:')).length === 2);
     await page.close();
 }
@@ -338,12 +351,13 @@ async function demoPhone(browser, errors) {
     await page.click('.row:has-text("Marknote overhaul")');
     await shot(page, 'phone-tree');
     await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered h1');
     await shot(page, 'phone-note');
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.format-bar');
     await shot(page, 'phone-edit');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     // Long press opens the action sheet.
     await page.goBack();
     await page.waitForSelector('.tree');
@@ -364,7 +378,7 @@ async function demoBlockHandles(browser, errors) {
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Marknote overhaul")');
     await page.click('.row:has-text("Design notes")');
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     const lineText = () => page.locator('.cm-line').allTextContents();
     // Put the cursor in the last checklist item: its grip appears.
@@ -419,6 +433,7 @@ async function demoTodo(browser, errors) {
     await page.goto(BASE + '?demo');
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Trip to Lisbon")');
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.todo-block');
     const openItems = () => page.locator('.todo-block > .todo-list .todo-text').allTextContents();
     assert.deepEqual(await openItems(), ['Book flights', 'Renew passport', 'Find a place near Alfama', 'Pack charger']);
@@ -463,7 +478,7 @@ async function demoTodo(browser, errors) {
     assert.equal(await page.evaluate(() => document.activeElement?.className), 'todo-new');
 
     // The editor: header, fold, chips; ticking there moves the item too.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-todo-head');
     assert.equal(await page.locator('.cm-due.today').count(), 1);
     assert.equal(await page.locator('.cm-line:has-text("Ask for time off")').count(), 0);
@@ -486,7 +501,7 @@ async function demoTodoDrag(browser, errors) {
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Trip to Lisbon")');
     // A second to-do block at the end, from the "/" menu.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     await page.evaluate(() => {
         const s = document.querySelector('.cm-scroller');
@@ -498,7 +513,7 @@ async function demoTodoDrag(browser, errors) {
     await page.waitForSelector('.cm-tooltip-autocomplete');
     await page.keyboard.press('Enter');
     await page.keyboard.type('Buy euros');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForFunction(() => document.querySelectorAll('.todo-block').length === 2);
     const items = (n) => page.locator('.todo-block').nth(n).locator(':scope > .todo-list > li .todo-text').allTextContents();
     assert.deepEqual(await items(1), ['Buy euros']);
@@ -545,15 +560,15 @@ async function demoDatabase(browser, errors) {
     await page.keyboard.press('Enter');
     // In the editor the block is the interactive table.
     await page.waitForSelector('.cm-db .db-view');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered .db-view');
     const source = async () => {
-        await page.getByRole('button', { name: 'Edit note' }).click();
+        await setMode(page, 'Editing');
         await page.getByRole('button', { name: 'Source', exact: true }).click();
         await page.waitForSelector('.cm-source');
         const text = (await page.locator('.cm-line').allTextContents()).join('\n');
         await page.getByRole('button', { name: 'Source', exact: true }).click();
-        await page.getByRole('button', { name: 'Done editing' }).click();
+        await setMode(page, 'Viewing');
         await page.waitForSelector('.rendered .db-view');
         return text;
     };
@@ -696,15 +711,15 @@ async function demoReview(browser, errors) {
     await page.waitForSelector('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nThe launch is on Friday and the budget is 40k.\n\nShip the **beta** build first, then the beta notes.\n');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered p');
     const source = async () => {
-        await page.getByRole('button', { name: 'Edit note' }).click();
+        await setMode(page, 'Editing');
         await page.getByRole('button', { name: 'Source', exact: true }).click();
         await page.waitForSelector('.cm-source');
         const text = (await page.locator('.cm-line').allTextContents()).join('\n');
         await page.getByRole('button', { name: 'Source', exact: true }).click();
-        await page.getByRole('button', { name: 'Done editing' }).click();
+        await setMode(page, 'Viewing');
         await page.waitForSelector('.rendered p');
         return text;
     };
@@ -760,7 +775,7 @@ async function demoReview(browser, errors) {
     assert.doesNotMatch(text, /"suggestions"/);
 
     // In the editor: select with the keyboard, comment from the format bar.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-live');
     // The data line is hidden in live mode.
     assert.equal(await page.locator('.cm-line', { hasText: 'marknote-review' }).count(), 0);
@@ -773,7 +788,7 @@ async function demoReview(browser, errors) {
     await page.keyboard.press('Control+Enter');
     await page.waitForSelector('.cm-rv-anchor');
     await shot(page, 'review-editor');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForFunction(() => [...document.querySelectorAll('.rendered mark.rv-anchor')].some((m) => m.textContent === 'Ship'));
     await shot(page, 'review-rendered');
     await ctx.close();
@@ -791,13 +806,19 @@ async function demoGoogleDoc(browser, errors) {
     await page.waitForSelector('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.insertText('\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered p');
     // Publish from the comments panel.
     await page.click('.rv-toggle');
     await page.click('.rv-gdoc button:has-text("Share as Google Doc")');
     await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
     const docId = await page.evaluate(() => [...window.marknoteDemo.docs.docs.keys()][0]);
+    // Published: the Doc's link and its sharing settings.
+    await page.waitForSelector('.dialog .share-doc-url');
+    assert.match(await page.inputValue('.share-doc-url'), new RegExp(`/document/d/${docId}/edit`));
+    await shot(page, 'gdoc-share-dialog');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.waitForSelector('.dialog', { state: 'detached' });
     const docText = () => page.evaluate((id) => window.marknoteDemo.docs.text(id), docId);
     assert.equal(await docText(), 'Shared plan\nThe launch is on Friday and the budget is 40k.\nBook the room\nOrder lunch\n');
     assert.match(await page.getAttribute('.rv-gdoc-link', 'href'), new RegExp(`/document/d/${docId}/edit`));
@@ -843,13 +864,13 @@ async function demoGoogleDoc(browser, errors) {
     await page.waitForSelector('.rendered mark.rv-anchor.rv-resolved');
 
     // Typing in Marknote reaches the Doc on its own (the sync after edits).
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-live');
     await page.locator('.cm-line', { hasText: 'Book the room' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' at noon');
     await page.waitForFunction(async (id) => window.marknoteDemo.docs.committedText(id).includes('Book the room at noon'), docId, { timeout: 15000 });
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Book the room at noon'));
     await page.waitForTimeout(3000); // a sync after leaving the editor keeps it
     assert.match(await page.textContent('.rendered'), /Book the room at noon/);
@@ -870,11 +891,25 @@ async function demoGoogleDocMenu(browser, errors) {
     await page.getByRole('button', { name: 'Share', exact: true }).click();
     await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
     assert.match(await page.textContent('.note-title'), /Recipes/);
-    // Linked: the note's ⋮ now offers to open it.
+    // Published: a dialog with the link and a button to the sharing settings.
+    await page.waitForSelector('.dialog .share-doc-url');
+    const url = await page.inputValue('.share-doc-url');
+    assert.match(url, /\/document\/d\/.+\/edit/);
+    await ctx.route('https://docs.google.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Doc</title>' }));
+    const popup = ctx.waitForEvent('page');
+    await page.getByRole('button', { name: 'Open Sharing Settings' }).click();
+    const tab = await popup;
+    await tab.waitForLoadState();
+    assert.equal(tab.url(), url);
+    await tab.close();
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    // Linked: the note's ⋮ now shows the same dialog.
     await page.click('.note-panel .toolbar [aria-label="Note actions"]');
-    await page.waitForSelector('[role="menuitem"]:has-text("Open Linked Google Doc")');
+    await page.waitForSelector('[role="menuitem"]:has-text("Share Linked Google Doc")');
     assert.equal(await page.locator('[role="menuitem"]:has-text("Show Markdown File in Google Drive")').count(), 0); // hidden in the demo
     assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
+    await page.getByRole('menuitem', { name: /Share Linked Google Doc/ }).click();
+    assert.equal(await page.inputValue('.share-doc-url'), url);
     await ctx.close();
 }
 
@@ -893,7 +928,7 @@ async function demoSuggesting(browser, errors) {
     const source = () => page.evaluate(() => [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n'));
     // Suggesting on: select "Friday", type "Monday"; Backspace twice; type more.
     await page.click('.format-tab:has-text("Review")');
-    await page.click('.format-bar .text-tool:has-text("Suggesting")');
+    await setMode(page, 'Suggesting');
     await page.waitForSelector('.suggesting-banner');
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.locator('.cm-line', { hasText: 'Friday' }).click();
@@ -916,7 +951,10 @@ async function demoSuggesting(browser, errors) {
     // Suggesting: markers stay hidden even on the line being edited.
     assert.equal(await page.locator('.cm-line', { hasText: 'launch' }).evaluate((l) => l.textContent.includes('{++')), false);
     await shot(page, 'suggesting');
-    await page.getByRole('button', { name: 'Accept all' }).click();
+    // Select it all and right-click: accept every suggestion in the selection at once.
+    await page.keyboard.press('Control+a');
+    await page.locator('.cm-line', { hasText: 'launch' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Accept 3 Suggestions' }).click();
     await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
     text = await source();
     assert.match(text, /The launch is on Monday at noo!/);
@@ -928,7 +966,7 @@ async function demoSuggesting(browser, errors) {
     assert.equal(await source(), before);
     await page.click('.format-tab:has-text("Review")');
     // Back to editing: typing is plain again.
-    await page.click('.format-bar .text-tool:has-text("Suggesting")');
+    await setMode(page, 'Editing');
     await page.locator('.cm-line', { hasText: 'Monday' }).click();
     await page.keyboard.press('End');
     await page.keyboard.type(' OK');
@@ -964,10 +1002,10 @@ async function demoImagePaste(browser, errors) {
         document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     });
     await page.waitForFunction(() => /!\[image\]\([^)]+\.png\)/.test([...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join('\n')), null, { timeout: 15000 });
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered img');
     // Leaving the editor while the upload runs: the image still lands in the note.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     await page.locator('.cm-line', { hasText: 'Shot' }).click();
     await page.evaluate(() => {
@@ -976,7 +1014,7 @@ async function demoImagePaste(browser, errors) {
         dt.items.add(new File([bytes], 'second.png', { type: 'image/png' }));
         document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     });
-    await page.getByRole('button', { name: 'Done editing' }).click(); // before the upload finishes
+    await setMode(page, 'Viewing'); // before the upload finishes
     await page.waitForFunction(() => document.querySelectorAll('.rendered img').length === 2, null, { timeout: 15000 });
     await ctx.close();
 }
@@ -988,7 +1026,7 @@ async function demoBlockMenu(browser, errors) {
     await page.goto(BASE + '?demo');
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Scratch")');
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     // The raw text, read from the Source view.
     const doc = async () => {
@@ -1101,7 +1139,7 @@ async function demoClickBelow(browser, errors) {
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Marknote overhaul")');
     await page.click('.row:has-text("Feature list")'); // ends with a code block
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     const source = async () => {
         await page.getByRole('button', { name: 'Source', exact: true }).click();
@@ -1146,6 +1184,7 @@ async function demoAttachments(browser, errors) {
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Trip to Lisbon")');
     // The rendered note shows a card with the file's kind and size, and a download link.
+    await setMode(page, 'Viewing');
     const card = page.locator('.rendered .attachment-card');
     await card.waitFor();
     assert.equal(await card.locator('.att-name').textContent(), 'Itinerary.pdf');
@@ -1154,7 +1193,7 @@ async function demoAttachments(browser, errors) {
     await card.scrollIntoViewIfNeeded();
     await shot(page, 'phone-attachment');
     // The editor shows the same card.
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Itinerary.pdf")');
     // Attach a file from the + menu: it goes below the cursor's line, as a card.
     await page.locator('.cm-line', { hasText: 'Tram 28' }).tap();
@@ -1187,7 +1226,7 @@ async function demoAttachmentDrops(browser, errors) {
     await page.goto(BASE + '?demo');
     await page.click('.notebook:has-text("Projects")');
     await page.click('.row:has-text("Scratch")');
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.waitForSelector('.cm-content');
     const source = async () => {
         await page.getByRole('button', { name: 'Source', exact: true }).click();
@@ -1223,7 +1262,7 @@ async function demoAttachmentDrops(browser, errors) {
     await page.locator('.cm-line', { hasText: 'A plain note' }).click();
     await page.getByRole('button', { name: 'Block type' }).click();
     await page.locator('.block-menu button', { hasText: /^Attachment/ }).click();
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered .attachment-empty');
     const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), page.locator('.rendered .attachment-empty').click()]);
     await chooser2.setFiles({ name: 'Later.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
@@ -1245,7 +1284,7 @@ async function demoManualOrder(browser, errors) {
     await page.fill('.dialog input', 'Apples');
     await page.click('.dialog button.primary');
     await page.waitForSelector('.cm-content');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     const titles = () => page.locator('.tree .row .row-title').allTextContents();
     assert.deepEqual(await titles(), ['Apples', 'Recipes']);
     const a = await page.locator('.row:has-text("Recipes")').boundingBox();
@@ -1333,6 +1372,7 @@ async function realMode(browser, errors) {
 
     await page.click('.notebook:has-text("Work")');
     await page.click('.row:has-text("Plan")');
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.rendered h1');
     // Images come from Drive (alt=media) as blobs.
     await page.waitForFunction(() => document.querySelector('.rendered img')?.src.startsWith('blob:'));
@@ -1344,11 +1384,11 @@ async function realMode(browser, errors) {
     const plan = google.byName('Plan.md');
     plan.content = plan.content.replace('# Plan', '# Plan (desktop edit)');
     plan.md5Checksum = 'changed-elsewhere';
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.click('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nPhone edit');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.toast.warning');
     const copy = [...google.nodes.values()].find((n) => /^Plan \(conflict .*\)\.md$/.test(n.name));
     assert.ok(copy, 'conflict copy created');
@@ -1366,14 +1406,14 @@ async function realMode(browser, errors) {
     assert.equal(google.nodes.get(created.parents[0]).name, 'Work');
 
     // Offline: the edit waits on this device and uploads when back online.
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await ctx.setOffline(true);
     await page.evaluate(() => dispatchEvent(new Event('offline')));
-    await page.getByRole('button', { name: 'Edit note' }).click();
+    await setMode(page, 'Editing');
     await page.click('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nWritten offline');
-    await page.getByRole('button', { name: 'Done editing' }).click();
+    await setMode(page, 'Viewing');
     await page.waitForSelector('.banner:has-text("Offline")');
     await shot(page, 'real-offline');
     assert.doesNotMatch(google.byName('From the web.md').content, /Written offline/);

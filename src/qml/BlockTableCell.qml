@@ -117,6 +117,7 @@ Item {
         id: textEdit
 
         text: root.md
+        readOnly: EditorActions.viewing
         anchors.fill: parent
         visible: root.editing
         wrapMode: root.wrapMode

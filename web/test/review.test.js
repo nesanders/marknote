@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { apply, parseMarks, overview, renderHtml, split, join, newId, now, suggestEdit } from '../src/review.js';
+import { apply, parseMarks, overview, renderHtml, split, join, newId, now, suggestEdit, lineBreakAt } from '../src/review.js';
 import { renderUnsafeForTests } from '../src/markdown.js';
 
 const fixtures = JSON.parse(readFileSync(new URL('../../src/autotests/data/review.json', import.meta.url), 'utf8'));
@@ -15,6 +15,10 @@ for (const c of fixtures.cases) {
 
 for (const c of fixtures.edits) {
     test(`shared suggesting: ${c.name}`, () => assert.deepEqual(suggestEdit(c.input, c.from, c.to, c.insert, c.opts), c.expected));
+}
+
+for (const c of fixtures.breaks) {
+    test(`shared line breaks: ${c.name}`, () => assert.deepEqual(lineBreakAt(c.body, c.pos), c.expected));
 }
 
 for (const c of fixtures.marks) {

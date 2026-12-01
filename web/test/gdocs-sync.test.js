@@ -283,3 +283,68 @@ test('deleting a thread one may not delete resolves it, whatever the 403 says', 
     assert.equal(r.status, 'synced');
     assert.equal((await api.get(docId)).comments[0].status, 'RESOLVED');
 });
+
+// Suggesting mode, syncing between keystrokes (as both apps do while you type).
+async function typeAndSync(start, keys, at) {
+    const { api, docId, text } = await setup(start);
+    let t = text;
+    let cur = at(Review.split(t).body);
+    for (let i = 0; i < keys.length; ++i) {
+        const k = keys[i];
+        const del = k === '\b';
+        const r = Review.suggestEdit(t, del ? cur - 1 : cur, cur, del ? '' : k, { author: 'Me', time: opts.now(), id: Review.newId('s'), dir: 'backward' });
+        if (r) ({ text: t, cursor: cur } = r);
+        if (i % 2 === 1) {
+            const fromEnd = Review.split(t).body.length - cur;
+            const s = await syncNote(t, api, opts);
+            assert.notEqual(s.status, 'error');
+            t = s.text;
+            cur = Review.split(t).body.length - fromEnd;
+        }
+    }
+    t = (await syncNote(t, api, opts)).text;
+    t = (await syncNote(t, api, opts)).text;
+    return { api, docId, t };
+}
+
+test('suggesting: typing on in a synced insertion updates the Doc suggestion', async () => {
+    const { api, docId, t } = await typeAndSync('Test\n\nTest\n\nTest\n', ' more words here', (b) => b.length - 1);
+    const { body, data } = Review.split(t);
+    assert.match(body, /^Test\n\nTest\n\nTest\{\+\+ more words here\+\+\}\{#s\w+\}\n$/);
+    const doc = await api.get(docId);
+    assert.equal(api.text(docId), 'Test\nTest\nTest more words here\n');
+    const ids = Object.keys(data.suggestions);
+    assert.equal(ids.length, 1);
+    assert.equal(data.suggestions[ids[0]].google.length, 1);
+    assert.ok(data.suggestions[ids[0]].sig);
+    assert.ok(doc, 'the Doc is readable');
+    // Accepting it in the Doc commits all of it.
+    await api.as('Ben', () => api.batchUpdate(docId, [{ acceptSuggestion: { suggestionId: data.suggestions[ids[0]].google[0] } }]));
+    const r = await syncNote(t, api, opts);
+    assert.equal(Review.split(r.text).body, 'Test\n\nTest\n\nTest more words here\n');
+});
+
+test('suggesting: deleting a word key by key, then typing over it', async () => {
+    const { api, docId, t } = await typeAndSync('Alpha beta gamma\n', '\b\b\b\bdelta', (b) => b.indexOf(' gamma'));
+    const { body, data } = Review.split(t);
+    // Deleting then typing: an insertion before a deletion (one each, however often it synced).
+    assert.match(body, /^Alpha \{\+\+delta\+\+\}\{#s\w+\}\{--beta--\}\{#s\w+\} gamma\n$/);
+    assert.equal(api.text(docId), 'Alpha deltabeta gamma\n');
+    assert.equal(Object.keys(data.suggestions).length, 2);
+    await api.as('Ben', async () => {
+        for (const e of Object.values(data.suggestions)) for (const g of e.google) await api.batchUpdate(docId, [{ acceptSuggestion: { suggestionId: g } }]);
+    });
+    const r = await syncNote(t, api, opts);
+    assert.equal(Review.split(r.text).body, 'Alpha delta gamma\n');
+});
+
+test("the Doc's last newline is never deleted", async () => {
+    const { api, docId, text } = await setup('One\n\nTwo\n');
+    let r = await syncNote(text.replace('One\n\nTwo\n', 'One\n'), api, opts);
+    assert.equal(r.status, 'synced');
+    assert.equal(api.text(docId), 'One\n');
+    r = await syncNote(r.text.replace('One\n', 'One\n\nTwo\n\nThree\n'), api, opts);
+    assert.equal(api.text(docId), 'One\nTwo\nThree\n');
+    r = await syncNote(r.text.replace('One\n\nTwo\n\nThree\n', 'Three\n'), api, opts);
+    assert.equal(api.text(docId), 'Three\n');
+});

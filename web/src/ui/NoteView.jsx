@@ -13,7 +13,7 @@ import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm, NoteLinkPicker } from './dialogs.jsx';
+import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu } from './dialogs.jsx';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
@@ -49,7 +49,7 @@ export function formatCreated(date) {
  * One note: metadata strip, rendered Markdown, or the source editor.
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
-export function NoteView({ library, item, editing, setEditing, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
+export function NoteView({ library, item, editing, setEditing, focusOnOpen = false, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
     reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {} }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
@@ -369,6 +369,15 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     // ---- Comments and suggested edits (docs/review.md) ----
     const [docText, setDocText] = useState(null); // the editor's text, while editing
     const [suggesting, setSuggesting] = useState(false); // suggesting mode: edits become suggestions
+    // Viewing, Editing (the default) or Suggesting, as in Google Docs.
+    const mode = !editing ? 'viewing' : suggesting ? 'suggesting' : 'editing';
+    const focusEditor = useRef(false); // the editor takes the focus when you chose it (not on opening a note)
+    const chooseMode = (m) => {
+        focusEditor.current = m !== 'viewing';
+        setSuggesting(m === 'suggesting');
+        setEditing(m !== 'viewing');
+        if (m !== 'viewing') setTimeout(() => viewRef.current?.focus(), 0);
+    };
     useEffect(() => setDocText(null), [editing, item.id]);
     const reviewText = editing && docText !== null ? docText : split.body;
     const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
@@ -402,6 +411,54 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         if (editing && view) dispatchBody(view, body);
         else saveBody(body);
         return true;
+    };
+
+    /** The suggestions (refs) the selection touches, in the editor or the rendered note. */
+    const selectedSuggestions = () => {
+        const view = viewRef.current;
+        if (editing && view) {
+            const { from, to } = view.state.selection.main;
+            const marks = Review.parseMarks(view.state.doc.toString()).filter((m) => m.type !== 'comment');
+            const hit = marks.filter((m) => (from === to ? m.start < from && from < m.end : m.start < to && from < m.end));
+            return [...new Set(hit.map((m) => m.ref))];
+        }
+        const sel = window.getSelection();
+        const article = articleRef.current;
+        if (!sel || sel.isCollapsed || !article || !article.contains(sel.anchorNode)) return [];
+        const r = sel.getRangeAt(0);
+        return [...new Set([...article.querySelectorAll('ins[data-rv], del[data-rv]')].filter((el) => r.intersectsNode(el)).map((el) => el.dataset.rv))];
+    };
+
+    /** Accepts or rejects every suggestion the selection touches, as one change. */
+    const resolveSelected = (accept, refs = selectedSuggestions()) => {
+        setBubble(null);
+        setContextMenu(null);
+        if (!refs.length) return toast('Select text with suggested edits to accept or reject them all.', 'info');
+        const view = viewRef.current;
+        let body = editing && view ? view.state.doc.toString() : split.body;
+        const pos = (ref) => Review.parseMarks(body).find((m) => m.ref === ref)?.start ?? -1;
+        let n = 0;
+        // Later ones first, so the offsets of unnamed ones ("@12") stay right.
+        for (const ref of [...refs].sort((a, b) => pos(b) - pos(a))) {
+            const next = Review.apply(body, { type: accept ? 'accept' : 'reject', id: ref });
+            if (next !== null) {
+                body = next;
+                ++n;
+            }
+        }
+        if (!n) return toast('That cannot be done here: the text may have changed.', 'warning');
+        if (editing && view) dispatchBody(view, body);
+        else saveBody(body);
+        toast(`${accept ? 'Accepted' : 'Rejected'} ${n} suggested edit${n === 1 ? '' : 's'}.`, 'info');
+    };
+
+    // Right-click on a selection with suggestions: accept or reject them all.
+    const [contextMenu, setContextMenu] = useState(null);
+    const onReviewContextMenu = (e) => {
+        const refs = selectedSuggestions();
+        if (!refs.length) return;
+        e.preventDefault();
+        setContextMenu({ refs });
     };
 
     /** The selected text as a range of the body: {from, to, quote}, or a message why not. */
@@ -504,7 +561,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             if (!sel || sel.isCollapsed || !a || !main || !a.contains(sel.anchorNode) || !sel.toString().trim()) return setBubble(null);
             const r = sel.getRangeAt(0).getBoundingClientRect();
             const m = main.getBoundingClientRect();
-            setBubble({ x: Math.min(Math.max(8, r.left - m.left + r.width / 2), m.width - 8), y: r.top - m.top });
+            setBubble({ x: Math.min(Math.max(8, r.left - m.left + r.width / 2), m.width - 8), y: r.top - m.top, refs: selectedSuggestions() });
         }, 0);
     };
 
@@ -522,6 +579,8 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         else saveBody(next);
         return true;
     };
+    // The Doc's link and sharing, after publishing or from the panel (ShareDocDialog).
+    const [shareUrl, setShareUrl] = useState('');
     const runSync = async (how = (input) => syncNote(input, library.docs)) => {
         if (!library.docs || syncing.current) return;
         syncing.current = true;
@@ -532,6 +591,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             const placed = r.noteChanged ? adopt(input, r.text) : true;
             setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
             if (!placed || r.status === 'pending') schedule(1500);
+            return r;
         } catch (e) {
             const offline = e?.name === 'OfflineError' || /offline/i.test(e?.message ?? '');
             setGstate((g) => ({ ...g, status: offline ? 'offline' : 'error', error: offline ? '' : e.message, busy: false }));
@@ -563,6 +623,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         at: gstate.at,
         error: gstate.error,
         onSync: () => runSync(),
+        onShare: () => setShareUrl(docUrl(link.docId)),
         onUnlink: () => {
             if (!confirm('Stop syncing this note with its Google Doc? The Doc stays as it is.')) return;
             const input = currentBody();
@@ -577,7 +638,12 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         onPublish: async () => {
             if (library.vault) return;
             setGstate({ status: 'syncing', at: null, error: '', busy: true });
-            await runSync((input) => publish(input, item.title, library.docs));
+            const r = await runSync((input) => publish(input, item.title, library.docs));
+            const made = r && linkOf(r.text);
+            if (made) {
+                flush(); // the link is saved now, so the menus know (no second Doc)
+                setShareUrl(docUrl(made.docId));
+            }
         },
     };
 
@@ -617,7 +683,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
     const run = (name, ...args) => () => {
         if (!viewRef.current) return;
         // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
-        if (suggesting) return toast('Formatting cannot be suggested. Turn off Suggesting (Review tab) to change it.', 'info');
+        if (suggesting) return toast('Formatting cannot be suggested. Switch to Editing mode (top right) to change it.', 'info');
         actions[name](viewRef.current, ...args);
     };
     const level = editing && viewRef.current ? headingLevel(viewRef.current.state) : -1;
@@ -651,7 +717,8 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
         review: [
             { icon: 'comment', text: 'Comment', title: 'Comment on the selected text (Ctrl+Alt+M)', run: () => startCompose('comment') },
             { icon: 'suggest', text: 'Suggest Edit', title: 'Suggest a change to the selected text, for someone to accept or reject', run: () => startCompose('suggest') },
-            { icon: suggesting ? 'suggest' : 'edit', text: 'Suggesting', title: suggesting ? 'Suggesting: your edits become suggestions. Click to edit directly.' : 'Turn on suggesting: your edits become suggestions others can accept or reject', run: () => setSuggesting(!suggesting), on: () => suggesting },
+            { icon: 'check', text: 'Accept', title: 'Accept the suggested edits in the selection (or at the cursor)', run: () => resolveSelected(true) },
+            { icon: 'close', text: 'Reject', title: 'Reject the suggested edits in the selection (or at the cursor)', run: () => resolveSelected(false) },
             { icon: 'comment', text: reviewCount ? String(reviewCount) : '', title: 'Comments and suggested edits', run: toggleReview, on: () => reviewOpen },
         ],
     };
@@ -701,10 +768,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                     <button class={'icon-button' + (live ? '' : ' active')} aria-pressed={!live} aria-label="Source" title="Show the Markdown source"
                         onClick={() => setLive(!live)}><Icon name="braces" /></button>
                 )}
-                <button class={'icon-button' + (editing ? ' active' : '')} onClick={() => setEditing(!editing)} disabled={locked}
-                    aria-label={editing ? 'Done editing' : 'Edit note'} title={editing ? 'Done (Esc)' : 'Edit'}>
-                    <Icon name={editing ? 'check' : 'edit'} />
-                </button>
+                <ModeMenu mode={mode} setMode={chooseMode} disabled={locked} />
                 <button class="icon-button" onClick={onMenu} aria-label="Note actions"><Icon name="menu" /></button>
             </header>
             {!locked && <div class="meta-strip">
@@ -729,11 +793,11 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             )}
             {text === undefined && !error && !locked && <p class="hint pad">Loading…</p>}
             {text !== undefined && <div class="note-row">
-            <div class="note-main" ref={mainRef}>
+            <div class="note-main" ref={mainRef} onContextMenu={onReviewContextMenu}>
             {editing ? (
                 <>
-                    {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => setSuggesting(false)}>Back to editing</button></div>}
-                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
+                    {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => chooseMode('editing')}>Back to editing</button></div>}
+                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onImageFiles={addImages}
                         onAttachFiles={(files, pos) => addFiles(files, { pos })} />
@@ -819,14 +883,18 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                         empty?.classList.remove('drop-target');
                         addFiles(files, empty ? { line: Number(empty.dataset.line) } : null);
                     }} onToggleCapture={onToggleDetails}
-                    onDblClick={(e) => !e.target.closest('a,input,button,summary') && setEditing(true)}
+                    onDblClick={(e) => !e.target.closest('a,input,button,summary') && chooseMode('editing')}
                     onMouseUp={onSelectEnd} onKeyUp={onSelectEnd}
-                    dangerouslySetInnerHTML={{ __html: html || '<p class="hint">Empty note. Tap ✎ to write.</p>' }} />
+                    dangerouslySetInnerHTML={{ __html: html || '<p class="hint">Empty note. Choose Editing to write.</p>' }} />
             )}
             {bubble && !editing && (
                 <div class="rv-bubble" style={{ left: `${bubble.x}px`, top: `${bubble.y}px` }} onMouseDown={(e) => e.preventDefault()}>
                     <button class="text-button" onClick={() => startCompose('comment')}><Icon name="comment" size={16} /> Comment</button>
                     <button class="text-button" onClick={() => startCompose('suggest')}><Icon name="suggest" size={16} /> Suggest</button>
+                    {bubble.refs?.length > 0 && <>
+                        <button class="text-button" onClick={() => resolveSelected(true, bubble.refs)}><Icon name="check" size={16} /> Accept {bubble.refs.length > 1 ? `All (${bubble.refs.length})` : ''}</button>
+                        <button class="text-button" onClick={() => resolveSelected(false, bubble.refs)}><Icon name="close" size={16} /> Reject {bubble.refs.length > 1 ? `All (${bubble.refs.length})` : ''}</button>
+                    </>}
                 </div>
             )}
             </div>
@@ -836,11 +904,63 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                     name={reviewName} setName={setReviewName} gdocs={gdocs} onStart={startCompose} />
             )}
             </div>}
+            {contextMenu && (
+                <Menu title={`${contextMenu.refs.length} suggested edit${contextMenu.refs.length === 1 ? '' : 's'} selected`} onClose={() => setContextMenu(null)} items={[
+                    { label: contextMenu.refs.length > 1 ? `Accept ${contextMenu.refs.length} Suggestions` : 'Accept Suggestion', icon: 'check', action: () => resolveSelected(true, contextMenu.refs) },
+                    { label: contextMenu.refs.length > 1 ? `Reject ${contextMenu.refs.length} Suggestions` : 'Reject Suggestion', icon: 'close', action: () => resolveSelected(false, contextMenu.refs) },
+                ]} />
+            )}
+            {shareUrl && <ShareDocDialog url={shareUrl} onClose={() => setShareUrl('')} />}
             <input ref={attachInput} type="file" multiple hidden data-testid="attach-input"
                 onChange={(e) => {
                     addFiles([...e.target.files]);
                     e.target.value = '';
                 }} />
         </section>
+    );
+}
+
+const MODES = [
+    { id: 'editing', icon: 'edit', label: 'Editing', hint: 'Edit the note directly' },
+    { id: 'suggesting', icon: 'suggest', label: 'Suggesting', hint: 'Edits become suggestions others can accept or reject' },
+    { id: 'viewing', icon: 'eye', label: 'Viewing', hint: 'Read the note without changing it' },
+];
+
+/** The note's mode, as in Google Docs: Editing, Suggesting or Viewing. */
+function ModeMenu({ mode, setMode, disabled }) {
+    const [open, setOpen] = useState(false);
+    const cur = MODES.find((m) => m.id === mode);
+    useEffect(() => {
+        if (!open) return undefined;
+        const close = (e) => !e.target.closest?.('.mode-menu') && setOpen(false);
+        const key = (e) => e.key === 'Escape' && setOpen(false);
+        document.addEventListener('pointerdown', close);
+        document.addEventListener('keydown', key);
+        return () => {
+            document.removeEventListener('pointerdown', close);
+            document.removeEventListener('keydown', key);
+        };
+    }, [open]);
+    return (
+        <span class="menu-anchor mode-menu">
+            <button class={'mode-button mode-' + mode} disabled={disabled} aria-haspopup="menu" aria-expanded={open}
+                aria-label={`Mode: ${cur.label}`} title={`${cur.label} mode: ${cur.hint.toLowerCase()}`} onClick={() => setOpen(!open)}>
+                <Icon name={cur.icon} size={18} /><span class="mode-label">{cur.label}</span><Icon name="chevronDown" size={14} />
+            </button>
+            {open && (
+                <div class="mode-popover" role="menu" aria-label="Mode">
+                    {MODES.map((m) => (
+                        <button role="menuitemradio" aria-checked={m.id === mode} class={'mode-item' + (m.id === mode ? ' current' : '')}
+                            onClick={() => {
+                                setOpen(false);
+                                setMode(m.id);
+                            }}>
+                            <Icon name={m.icon} size={18} />
+                            <span><strong>{m.label}</strong><small>{m.hint}</small></span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </span>
     );
 }

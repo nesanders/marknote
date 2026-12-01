@@ -131,10 +131,26 @@ follow these rules (`suggestEdit` in the shared code, cases under `edits` in
   the next character that can be deleted.
 - **Replacing a selection** gives a deletion and an insertion with the same id.
 - **Merging:** the author's adjacent markers of the same kind merge into the
-  one that was there first. A suggestion already linked to a Google Doc is
-  never merged into.
+  one that was there first. Typing on in a suggestion already linked to a
+  Google Doc changes it, and the next sync replaces the Doc's copy
+  (docs/gdocs.md); two suggestions that are both in the Doc are never merged.
 - **Not tracked:** line breaks (typed directly; deleting one does nothing) and
   text in code, which is edited directly.
+- **Line breaks never split a marker** (`lineBreakAt` in the shared code,
+  cases under `breaks`). A break typed inside a marker's text closes the
+  marker before it and reopens it after it, with the same id; at the edge of
+  its text or in its syntax, the break goes just outside the marker. This holds
+  for Enter (a new block or paragraph) and for line breaks in pasted text, in
+  either mode.
+
+## Modes and accepting several at once
+
+The desktop editor has three modes, chosen in its toolbar as in Google Docs:
+**Editing** (the default each time the app starts), **Suggesting** (above) and
+**Viewing**, where the note cannot be changed but comments can still be added
+and replied to. Selected text or blocks holding suggestions offer to accept or
+reject every suggestion whose markers the selection touches, as one undo step;
+the Comments panel can accept or reject them all.
 
 ## Display
 

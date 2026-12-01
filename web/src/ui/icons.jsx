@@ -8,6 +8,7 @@ const paths = {
     note: 'M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5M8 16v-4l2 2 2-2v4M15 12v4M13.5 14.5 15 16l1.5-1.5',
     plus: 'M12 5v14M5 12h14',
     chevron: 'M9 6l6 6-6 6',
+    chevronDown: 'M6 9l6 6 6-6',
     back: 'M15 6l-6 6 6 6',
     menu: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
     hamburger: 'M4 7h16M4 12h16M4 17h16',

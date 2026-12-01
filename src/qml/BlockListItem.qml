@@ -33,6 +33,7 @@ BlockTemplate {
 
             sourceComponent: Controls.CheckBox {
                 checked: blockData.isChecked
+                enabled: !EditorActions.viewing
                 onClicked: {
                     CommandManager.toggleCheckbox(root.block);
                 }

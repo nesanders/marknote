@@ -155,7 +155,7 @@ export function ReviewPanel({ text, onOp, onShow, onClose, composer, onCompose, 
                         <Icon name="comment" size={56} />
                         <strong>No comments</strong>
                         <p>To comment, select text and choose Comment (Ctrl+Alt+M).</p>
-                        <p>To suggest a change, select the text and choose Suggest Edit, or turn on Suggesting in the toolbar's Review tab: the change shows for others to accept or reject.</p>
+                        <p>To suggest a change, select the text and choose Suggest Edit, or switch the mode at the top right to Suggesting: the change shows for others to accept or reject.</p>
                     </div>
                 )}
                 {items.map((it) => (it.c
@@ -196,6 +196,7 @@ function GoogleDocRow({ g }) {
                 <button class="icon-button" aria-label="Google Doc actions" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" size={16} /></button>
                 {menu && (
                     <div class="mini-popover rv-gdoc-menu" role="menu" onClick={() => setMenu(false)}>
+                        <button class="text-button" role="menuitem" onClick={g.onShare}>Link and Sharing…</button>
                         <a class="text-button" role="menuitem" href={g.url} target="_blank" rel="noopener noreferrer">Open Linked Google Doc</a>
                         <button class="text-button" role="menuitem" onClick={g.onUnlink}>Stop syncing</button>
                     </div>

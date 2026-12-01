@@ -521,6 +521,100 @@ private Q_SLOTS:
             QCOMPARE(api.committedText(s.docId), committedOf(t));
         }
     }
+
+private:
+    // Suggesting mode, syncing between keystrokes (as both apps do while you type).
+    struct Typed {
+        Setup s;
+        QString t;
+    };
+    Typed typeAndSync(const QString &start, const QString &keys, const std::function<int(const QString &)> &at)
+    {
+        Typed out{setup(start), {}};
+        QString t = out.s.text;
+        int cur = at(bodyOf(t));
+        for (int i = 0; i < keys.size(); ++i) {
+            const QChar k = keys.at(i);
+            const bool bs = k == u'\b';
+            Review::SuggestOptions so;
+            so.author = u"Me"_s;
+            so.time = opts().now();
+            so.id = Review::newId(u"s"_s);
+            const auto r = Review::suggestEdit(t, bs ? cur - 1 : cur, cur, bs ? QString() : QString(k), so);
+            if (r) {
+                t = r->text;
+                cur = r->cursor;
+            }
+            if (i % 2 == 1) {
+                const int fromEnd = bodyOf(t).size() - cur;
+                const SyncResult sr = syncNote(t, *out.s.api, opts());
+                if (!sr.ok || sr.status == u"error"_s) {
+                    qWarning() << sr.error.message;
+                }
+                t = sr.text;
+                cur = bodyOf(t).size() - fromEnd;
+            }
+        }
+        t = syncNote(t, *out.s.api, opts()).text;
+        t = syncNote(t, *out.s.api, opts()).text;
+        out.t = t;
+        return out;
+    }
+
+private Q_SLOTS:
+    void suggestTypingOnInSyncedInsertion()
+    {
+        Typed ty = typeAndSync(u"Test\n\nTest\n\nTest\n"_s, u" more words here"_s, [](const QString &b) {
+            return int(b.size()) - 1;
+        });
+        const Review::Split sp = Review::split(ty.t);
+        static const QRegularExpression re(u"^Test\n\nTest\n\nTest\\{\\+\\+ more words here\\+\\+\\}\\{#s\\w+\\}\n$"_s);
+        QVERIFY2(re.match(sp.body).hasMatch(), qPrintable(sp.body));
+        QCOMPARE(ty.s.api->text(ty.s.docId), u"Test\nTest\nTest more words here\n"_s);
+        const QJsonObject sugg = sp.data.value(u"suggestions"_s).toObject();
+        QCOMPARE(sugg.size(), 1);
+        const QJsonObject e = sugg.begin().value().toObject();
+        QCOMPARE(e.value(u"google"_s).toArray().size(), 1);
+        QVERIFY(!e.value(u"sig"_s).toString().isEmpty());
+        QCOMPARE(e.value(u"sig"_s).toString(), u"[[\" more words here\"],0]"_s);
+        // Accepting it in the Doc commits all of it.
+        ty.s.api->batchUpdateAs(u"Ben"_s, ty.s.docId, QJsonArray{req(u"acceptSuggestion"_s, QJsonObject{{u"suggestionId"_s, e.value(u"google"_s).toArray().at(0)}})});
+        const SyncResult r = syncNote(ty.t, *ty.s.api, opts());
+        QCOMPARE(bodyOf(r.text), u"Test\n\nTest\n\nTest more words here\n"_s);
+    }
+
+    void suggestDeleteThenType()
+    {
+        Typed ty = typeAndSync(u"Alpha beta gamma\n"_s, u"\b\b\b\bdelta"_s, [](const QString &b) {
+            return int(b.indexOf(u" gamma"_s));
+        });
+        const Review::Split sp = Review::split(ty.t);
+        // Deleting then typing: an insertion before a deletion (one each, however often it synced).
+        static const QRegularExpression re(u"^Alpha \\{\\+\\+delta\\+\\+\\}\\{#s\\w+\\}\\{--beta--\\}\\{#s\\w+\\} gamma\n$"_s);
+        QVERIFY2(re.match(sp.body).hasMatch(), qPrintable(sp.body));
+        QCOMPARE(ty.s.api->text(ty.s.docId), u"Alpha deltabeta gamma\n"_s);
+        const QJsonObject sugg = sp.data.value(u"suggestions"_s).toObject();
+        QCOMPARE(sugg.size(), 2);
+        for (const QJsonValue &e : sugg) {
+            for (const QJsonValue &g : e.toObject().value(u"google"_s).toArray()) {
+                ty.s.api->batchUpdateAs(u"Ben"_s, ty.s.docId, QJsonArray{req(u"acceptSuggestion"_s, QJsonObject{{u"suggestionId"_s, g}})});
+            }
+        }
+        const SyncResult r = syncNote(ty.t, *ty.s.api, opts());
+        QCOMPARE(bodyOf(r.text), u"Alpha delta gamma\n"_s);
+    }
+
+    void docLastNewlineNeverDeleted()
+    {
+        Setup s = setup(u"One\n\nTwo\n"_s);
+        SyncResult r = syncNote(first(s.text, u"One\n\nTwo\n"_s, u"One\n"_s), *s.api, opts());
+        QCOMPARE(r.status, u"synced"_s);
+        QCOMPARE(s.api->text(s.docId), u"One\n"_s);
+        r = syncNote(first(r.text, u"One\n"_s, u"One\n\nTwo\n\nThree\n"_s), *s.api, opts());
+        QCOMPARE(s.api->text(s.docId), u"One\nTwo\nThree\n"_s);
+        r = syncNote(first(r.text, u"One\n\nTwo\n\nThree\n"_s, u"Three\n"_s), *s.api, opts());
+        QCOMPARE(s.api->text(s.docId), u"Three\n"_s);
+    }
 };
 
 QTEST_GUILESS_MAIN(GDocsTest)

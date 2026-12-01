@@ -960,11 +960,11 @@ Kirigami.ScrollablePage {
             Kirigami.Action {
                 // A linked note: its Google Doc (read from the note file when the menu opens).
                 readonly property string url: menu.delegateItem && !menu.delegateItem.isFolder ? ReviewHelper.googleDocUrl(menu.delegateItem.normPath) : ""
-                text: KI18n.i18nc("@action:inmenu", "Open Linked Google Doc")
-                tooltip: KI18n.i18nc("@info:tooltip", "The formatted copy that syncs with this note")
-                icon.name: "internet-services"
+                text: KI18n.i18nc("@action:inmenu", "Share Linked Google Doc…")
+                tooltip: KI18n.i18nc("@info:tooltip", "Its link, and Google's sharing settings")
+                icon.name: "document-share"
                 visible: url.length > 0
-                onTriggered: Qt.openUrlExternally(url)
+                onTriggered: root._window.openGoogleDocShare(url)
             }
 
             Kirigami.Action {

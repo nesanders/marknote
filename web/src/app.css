@@ -793,3 +793,17 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 .format-group.more-right { mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
 .format-group.more-left { mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent); }
 .format-group.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent); }
+.share-doc-row { display: flex; gap: 0.5rem; }
+.share-doc-row input { flex: 1; min-width: 0; }
+
+/* The note's mode: Editing, Suggesting or Viewing */
+.mode-button { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 2.25rem; padding: 0 0.55rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--view-bg); color: var(--text); font: inherit; font-size: 0.9rem; cursor: pointer; white-space: nowrap; }
+.mode-button:hover:not(:disabled) { border-color: var(--accent); }
+.mode-button.mode-suggesting { color: var(--ins); border-color: currentColor; }
+.mode-popover { position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; display: flex; flex-direction: column; min-width: 17rem; padding: 0.3rem; background: var(--view-bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.mode-item { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.5rem 0.6rem; border: none; border-radius: calc(var(--radius) - 2px); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mode-item:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.mode-item.current { background: var(--selected, rgba(61, 174, 233, 0.15)); }
+.mode-item span { display: flex; flex-direction: column; }
+.mode-item small { color: var(--muted); font-size: 0.8rem; }
+@media (max-width: 640px) { .mode-label { display: none; } }

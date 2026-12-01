@@ -72,8 +72,13 @@ Item {
     // focus back and run the action (pendingClipboard: "cut", "copy", "paste").
     property var clipboardTarget: null
     property string pendingClipboard: ""
-    /// Suggesting mode (docs/review.md): edits in text blocks become suggestions.
-    property bool suggesting: false
+    /// The editor's mode, like Google Docs: "editing" (the default on every
+    /// launch), "suggesting" (docs/review.md: edits in text blocks become
+    /// suggestions) or "viewing" (read-only; comments can still be added).
+    property string mode: "editing"
+    readonly property bool suggesting: mode === "suggesting"
+    readonly property bool viewing: mode === "viewing"
+    onModeChanged: CommandManager.readOnly = root.viewing
     // While a list item's handle is dragged sideways: levels to indent (+) or outdent (−) it by on drop.
     property int dragLevelDelta: 0
     // Set while a press starts dragging the selected rows (the selection stays).

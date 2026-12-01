@@ -57,6 +57,10 @@ QUndoStack *CommandManager::currentUndoStack() const
 
 void CommandManager::pushCommand(QUndoCommand *command)
 {
+    if (m_readOnly && !m_bypassReadOnly) {
+        delete command;
+        return;
+    }
     if (auto stack = currentUndoStack()) {
         stack->push(command);
     } else {
@@ -128,8 +132,25 @@ void CommandManager::setModel(MDTreeModel *model)
     }
 }
 
+bool CommandManager::readOnly() const
+{
+    return m_readOnly;
+}
+
+void CommandManager::setReadOnly(bool readOnly)
+{
+    if (m_readOnly == readOnly) {
+        return;
+    }
+    m_readOnly = readOnly;
+    Q_EMIT readOnlyChanged();
+}
+
 void CommandManager::undo()
 {
+    if (m_readOnly) {
+        return;
+    }
     if (auto stack = currentUndoStack()) {
         stack->undo();
     }
@@ -137,6 +158,9 @@ void CommandManager::undo()
 
 void CommandManager::redo()
 {
+    if (m_readOnly) {
+        return;
+    }
     if (auto stack = currentUndoStack()) {
         stack->redo();
     }
@@ -601,8 +625,96 @@ bool CommandManager::applyReview(const QVariantMap &op)
         return true;
     }
     command->setText(u"Review"_s);
+    // Viewing mode: comments only.
+    static const QStringList commentOps{u"comment"_s, u"reply"_s, u"resolve"_s, u"reopen"_s, u"deleteComment"_s};
+    if (m_readOnly && !commentOps.contains(type)) {
+        delete command;
+        return false;
+    }
+    m_bypassReadOnly = true;
+    pushCommand(command);
+    m_bypassReadOnly = false;
+    m_model->clearReviewSelection();
+    return true;
+}
+
+QStringList CommandManager::suggestionsInSelection() const
+{
+    QStringList refs;
+    if (!m_model || !m_model->rootItem()) {
+        return refs;
+    }
+    const auto add = [&](const Review::Mark &m) {
+        if (m.type != u"comment"_s && !refs.contains(m.ref)) {
+            refs << m.ref;
+        }
+    };
+    if (m_model->hasSelection()) {
+        // Whole blocks: their suggestions with ids (positions in a block are not the note's).
+        for (const Review::Mark &m : Review::parseMarks(blocksToMarkdown(m_model->selectedBlocks()))) {
+            if (!m.id.isEmpty()) {
+                add(m);
+            }
+        }
+        return refs;
+    }
+    const QVariantMap sel = m_model->reviewSelection();
+    const int from = sel.value(u"from"_s).toInt();
+    const int to = sel.value(u"to"_s).toInt();
+    if (!sel.value(u"valid"_s).toBool() || from >= to) {
+        return refs;
+    }
+    const QString snapshot = sel.value(u"snapshot"_s).toString();
+    const bool current = snapshot == m_model->toMarkdown(); // else only ids still hold
+    for (const Review::Mark &m : Review::parseMarks(snapshot)) {
+        if (m.start < to && m.end > from && (current || !m.id.isEmpty())) {
+            add(m);
+        }
+    }
+    return refs;
+}
+
+bool CommandManager::resolveSuggestions(const QStringList &refs, bool accept)
+{
+    if (!m_model || !m_model->rootItem() || refs.isEmpty() || m_readOnly) {
+        return false;
+    }
+    // Markers without an id by position, last first (earlier positions stay valid), then the ids.
+    QList<int> at;
+    QStringList ids;
+    for (const QString &ref : refs) {
+        if (ref.startsWith(u'@')) {
+            at << ref.mid(1).toInt();
+        } else {
+            ids << ref;
+        }
+    }
+    std::sort(at.begin(), at.end(), std::greater<int>());
+    QStringList ordered;
+    for (const int a : std::as_const(at)) {
+        ordered << u"@"_s + QString::number(a);
+    }
+    ordered << ids;
+    const QString text = m_model->toMarkdown();
+    QString out = text;
+    for (const QString &ref : std::as_const(ordered)) {
+        if (const auto r = Review::apply(out, QJsonObject{{u"type"_s, accept ? u"accept"_s : u"reject"_s}, {u"id"_s, ref}})) {
+            out = *r;
+        }
+    }
+    if (out == text) {
+        return false;
+    }
+    m_model->clearFocus();
+    auto *command = new ReplaceBlocksCommand(m_model, out);
+    if (command->isNoOp()) {
+        delete command;
+        return false;
+    }
+    command->setText(accept ? u"Accept suggestions"_s : u"Reject suggestions"_s);
     pushCommand(command);
     m_model->clearReviewSelection();
+    m_model->clearSelection();
     return true;
 }
 
@@ -624,7 +736,9 @@ CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expecte
         return ReplaceResult::Busy;
     }
     command->setText(label);
+    m_bypassReadOnly = true; // a linked Google Doc syncs in viewing mode too
     pushCommand(command);
+    m_bypassReadOnly = false;
     return ReplaceResult::Applied;
 }
 

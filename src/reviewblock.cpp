@@ -957,7 +957,12 @@ QString mergeOwn(QString body, const QJsonObject &data, const QString &author, c
             return false;
         }
         const QJsonObject e = suggestions.value(m.id).toObject();
-        return e.value(u"author"_s).toString() == author && !linkedToGoogle(e.value(u"google"_s));
+        return e.value(u"author"_s).toString() == author;
+    };
+    // A suggestion already sent to a Google Doc can grow (the sync sends it again,
+    // docs/gdocs.md), but two that are both in the Doc stay apart.
+    const auto linked = [&](const Mark &m) {
+        return linkedToGoogle(suggestions.value(m.id).toObject().value(u"google"_s));
     };
     for (int guard = 0; guard < 1000; ++guard) {
         QList<Mark> ms;
@@ -970,10 +975,11 @@ QString mergeOwn(QString body, const QJsonObject &data, const QString &author, c
         for (int i = 0; i + 1 < ms.size(); ++i) {
             const Mark &a = ms.at(i);
             const Mark &b = ms.at(i + 1);
-            if (a.type != b.type || a.end != b.start || !ownId(a) || !ownId(b) || a.parent != b.parent) {
+            if (a.type != b.type || a.end != b.start || !ownId(a) || !ownId(b) || a.parent != b.parent || (linked(a) && linked(b))) {
                 continue;
             }
-            const QString keep = a.id == newId ? b.id : a.id;
+            // The linked one, else the one that was there first.
+            const QString keep = linked(a) ? a.id : linked(b) ? b.id : a.id == newId ? b.id : a.id;
             const bool ins = a.type == u"insert"_s;
             body = body.left(a.start) + (ins ? u"{++"_s : u"{--"_s) + body.mid(a.from, a.to - a.from) + body.mid(b.from, b.to - b.from)
                 + (ins ? u"++}"_s : u"--}"_s) + u"{#"_s + keep + u"}"_s + body.mid(b.end);
@@ -998,6 +1004,35 @@ std::optional<SuggestResult> suggestEdit(const QString &text, int from, int to, 
     return SuggestResult{join(r->body, r->data), r->cursor};
 }
 
+LineBreak lineBreakAt(const QString &body, int pos)
+{
+    QString t = body;
+    pos = std::clamp(pos, 0, int(t.size()));
+    for (int guard = 0; guard < 20; ++guard) {
+        // The innermost marker around pos (a suggestion inside an anchor first).
+        std::optional<Mark> in;
+        for (const Mark &m : parseMarks(t)) {
+            if (m.start < pos && pos < m.end && (!in || m.end - m.start < in->end - in->start)) {
+                in = m;
+            }
+        }
+        if (!in) {
+            break;
+        }
+        if (pos <= in->from) {
+            pos = in->start;
+        } else if (pos >= in->to) {
+            pos = in->end;
+        } else {
+            const QString close = t.mid(in->to, in->end - in->to);
+            const QString open = t.mid(in->start, in->from - in->start);
+            t = t.left(pos) + close + open + t.mid(pos);
+            pos += close.size();
+        }
+    }
+    return LineBreak{t, pos};
+}
+
 std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject data, int from, int to, const QString &insert, const SuggestOptions &opts)
 {
     if (from > to) {
@@ -1009,6 +1044,27 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     const QString id = opts.id;
     if (!validId(id)) {
         return std::nullopt;
+    }
+    if (insert.contains(u'\n')) {
+        // Line by line: line breaks are typed directly, never inside a marker.
+        const QStringList parts = QString(insert).remove(u'\r').split(u'\n');
+        SuggestBodyResult r{body, data, from};
+        SuggestOptions first = opts;
+        first.forward = opts.forward || (parts.first().isEmpty() && from != to); // a replaced selection: the break after it
+        if (const auto r0 = suggestEditIn(body, data, from, to, parts.first(), first)) {
+            r = *r0;
+        }
+        for (int i = 1; i < parts.size(); ++i) {
+            const LineBreak br = lineBreakAt(r.body, r.cursor);
+            r.body = br.text.left(br.at) + u'\n' + br.text.mid(br.at);
+            r.cursor = br.at + 1;
+            if (!parts.at(i).isEmpty()) {
+                if (const auto ri = suggestEditIn(r.body, r.data, r.cursor, r.cursor, parts.at(i), opts)) {
+                    r = *ri;
+                }
+            }
+        }
+        return r;
     }
     const bool forward = opts.forward;
     const QList<Mark> marks = parseMarks(body);
@@ -1325,6 +1381,12 @@ bool ReviewHelper::hasMarkers(const QString &text) const
 QString ReviewHelper::newId(const QString &prefix) const
 {
     return Review::newId(prefix);
+}
+
+QVariantMap ReviewHelper::lineBreakAt(const QString &blockText, int pos) const
+{
+    const Review::LineBreak br = Review::lineBreakAt(blockText, pos);
+    return QVariantMap{{u"text"_s, br.text}, {u"at"_s, br.at}};
 }
 
 QVariantMap ReviewHelper::suggestInBlock(const QString &blockText, const QString &reviewLine, int from, int to, const QString &insert, bool forward) const
