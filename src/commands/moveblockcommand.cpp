@@ -83,6 +83,9 @@ void MoveBlockCommand::redo()
         if (!m_wrappedList) {
             m_wrappedList = TreeItem::createTreeItem(MDOptions::ElementType::List, m_doc);
             m_wrappedList->removeChild(0);
+            if (auto list = m_wrappedList->itemAs<MD::List>()) {
+                list->setLooseness(MD::ListLooseness::Tight); // a moved item: no blank lines added
+            }
         }
         m_wrappedList->appendChild(m_sourceBlock);
         itemToInsert = m_wrappedList;

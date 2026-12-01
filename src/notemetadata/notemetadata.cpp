@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "notemetadata.h"
+#include <QClipboard>
+#include <QGuiApplication>
 
 #include "imagelinks.h"
 #include "crypto/vaults.h"
@@ -148,6 +150,20 @@ QString NoteMetadata::imageLink(const QUrl &note, const QUrl &image, const QStri
         bump(notePath);
     }
     return link;
+}
+
+QString NoteMetadata::pastedImages(const QUrl &note, const QString &notebookPath)
+{
+    const QString notePath = note.isLocalFile() ? note.toLocalFile() : note.toString();
+    const QString notebook = notebookPath.startsWith(u"file:"_s) ? QUrl(notebookPath).toLocalFile() : notebookPath;
+    QString error;
+    const QString md = ImageLinks::markdownForPastedImages(QGuiApplication::clipboard()->mimeData(), notePath, notebook, &error);
+    if (!error.isEmpty()) {
+        Q_EMIT statusMessage(error);
+    } else if (!md.isEmpty()) {
+        bump(notePath);
+    }
+    return md;
 }
 
 QString NoteMetadata::makeImageLinksRelative(const QString &notebookPath)

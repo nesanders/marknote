@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QList>
+#include <QMimeData>
 #include <QString>
 #include <QStringList>
 
@@ -59,6 +60,12 @@ bool isInside(const QString &path, const QString &dir);
  * already in the notebook, otherwise the image is first copied next to the note.
  */
 QString linkForNewImage(const QString &notePath, const QString &imagePath, const QString &notebookDir, QString *error = nullptr);
+
+/// Pasting: image files (file URLs) are linked like Insert › Image does;
+/// image data (a screenshot, an image copied in a browser) is saved as a PNG
+/// next to the note. Returns the Markdown ("![](…)", one per image, joined by
+/// spaces), or an empty string when the clipboard holds no image.
+QString markdownForPastedImages(const QMimeData *mime, const QString &notePath, const QString &notebookDir, QString *error = nullptr);
 
 /**
  * A note was moved from @p oldNotePath (in @p oldNotebook) to @p newNotePath (in

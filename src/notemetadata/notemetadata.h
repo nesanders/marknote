@@ -89,6 +89,10 @@ public:
     /// Link text for an image the user inserts into a note: relative, after
     /// copying the image next to the note if it is outside the notebook.
     Q_INVOKABLE QString imageLink(const QUrl &note, const QUrl &image, const QString &notebookPath);
+    /// Ctrl+V with an image (data or image files) on the clipboard: saves or
+    /// links it like Insert › Image and returns its Markdown; empty when the
+    /// clipboard holds no image (then the text is pasted as usual).
+    Q_INVOKABLE QString pastedImages(const QUrl &note, const QString &notebookPath);
 
     /// Rewrite absolute image links of a notebook as relative ones. Returns a summary.
     Q_INVOKABLE QString makeImageLinksRelative(const QString &notebookPath);

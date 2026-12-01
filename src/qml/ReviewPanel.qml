@@ -161,10 +161,29 @@ QQC2.Pane {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
+            // How to add one, right here (they act on the selected text).
+            QQC2.ToolButton {
+                icon.name: "edit-comment"
+                display: QQC2.AbstractButton.IconOnly
+                text: KI18n.i18nc("@action:button", "Comment")
+                QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Comment on the selected text (Ctrl+Alt+M)")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: EditorActions.startReview("comment")
+            }
+            QQC2.ToolButton {
+                icon.name: "document-edit"
+                display: QQC2.AbstractButton.IconOnly
+                text: KI18n.i18nc("@action:button", "Suggest Edit")
+                QQC2.ToolTip.text: KI18n.i18nc("@info:tooltip", "Suggest a change to the selected text, for someone to accept or reject (Ctrl+Alt+E)")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                onClicked: EditorActions.startReview("suggest")
+            }
             QQC2.ToolButton {
                 icon.name: "overflow-menu"
                 display: QQC2.AbstractButton.IconOnly
-                text: KI18n.i18nc("@action:button", "More")
+                text: KI18n.i18nc("@action:button", "More Comment Actions")
                 QQC2.ToolTip.text: text
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -396,7 +415,7 @@ QQC2.Pane {
                     visible: list.count === 0 && root.composing === ""
                     icon.name: "edit-comment"
                     text: KI18n.i18nc("@info:placeholder", "No comments")
-                    explanation: KI18n.i18nc("@info:placeholder", "Select text and choose Add Comment (Ctrl+Alt+M) or Suggest Edit.")
+                    explanation: KI18n.i18nc("@info:placeholder", "To comment, select text and choose Comment (Ctrl+Alt+M).\nTo suggest a change, select the text to change and choose Suggest Edit (Ctrl+Alt+E): the change shows for others to accept or reject.\nBoth are in the Edit menu, the Review toolbar group and the right-click menu.")
                 }
 
                 delegate: Kirigami.AbstractCard {

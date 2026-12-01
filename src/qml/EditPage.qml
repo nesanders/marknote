@@ -338,12 +338,16 @@ Kirigami.Page {
             ToolButton {
                 id: noteStyleMenuButton
 
-                text: KI18n.i18n("Note Style")
+                text: KI18n.i18nc("@action:button", "Text Size and Style")
                 icon.name: "font"
                 display: AbstractButton.IconOnly
                 checkable: true
                 checked: noteStyleMenu.opened
                 onClicked: noteStyleMenu.open()
+
+                ToolTip.text: text
+                ToolTip.visible: hovered && !noteStyleMenu.opened
+                ToolTip.delay: Kirigami.Units.toolTipDelay
             }
 
             ToolButton {
@@ -392,7 +396,7 @@ Kirigami.Page {
                 id: modeButton
 
                 ToolTip.delay: Kirigami.Units.toolTipDelay
-                ToolTip.text: KI18n.i18n("Switch editor mode")
+                ToolTip.text: NavigationController.sourceMode ? KI18n.i18nc("@info:tooltip", "Back to the formatted editor") : KI18n.i18nc("@info:tooltip", "Show the Markdown source")
                 ToolTip.visible: hovered
 
                 icon.name: "code-context-symbolic"

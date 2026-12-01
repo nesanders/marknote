@@ -15,10 +15,27 @@ QQC2.Menu {
     // The checklist the clicked block is in, when it can become a to-do block.
     property var checklist: null
 
-    onAboutToShow: root.checklist = CommandManager.checklistForTodo(root.currentBlock)
+    // Whether the clicked block is (the text of) a list item, and a checklist item.
+    property bool inList: false
+    property bool isTask: false
+
+    onAboutToShow: {
+        root.checklist = CommandManager.checklistForTodo(root.currentBlock);
+        const b = root.currentBlock;
+        root.inList = b !== null && (CommandManager.isListItem(b) || b.data.type === MDOptions.ElementType.ListItem);
+        root.isTask = root.inList && CommandManager.isTaskItem(b);
+    }
 
     QQC2.MenuItem {
         action: EditorActions.copyAction
+    }
+
+    QQC2.MenuItem {
+        text: root.isTask ? i18nc("@action:inmenu", "Turn into Bullet") : i18nc("@action:inmenu", "Turn into Checklist Item")
+        icon.name: root.isTask ? "format-list-unordered" : "checkbox"
+        visible: root.inList
+        height: visible ? implicitHeight : 0
+        onTriggered: CommandManager.toggleTaskItem(root.currentBlock)
     }
 
     QQC2.MenuItem {

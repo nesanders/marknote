@@ -975,6 +975,9 @@ BlockTemplate {
                                             display: QQC2.AbstractButton.IconOnly
                                             text: i18nc("@action:button", "Row Actions")
                                             opacity: rowHover.hovered || hovered ? 0.8 : 0
+                                            QQC2.ToolTip.text: text
+                                            QQC2.ToolTip.visible: hovered
+                                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                                             onClicked: {
                                                 rowMenu.row = line.modelData.row;
                                                 rowMenu.popup(this, 0, height);

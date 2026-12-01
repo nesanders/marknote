@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QImage>
+#include <QMimeData>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextStream>
@@ -109,6 +110,53 @@ private Q_SLOTS:
         MD::SerialiseHelper helper;
         doc->write(os, &helper);
         QCOMPARE(out.trimmed(), QString::fromUtf8(md).trimmed());
+    }
+
+    // Ctrl+V with an image: data is saved as a PNG next to the note, image
+    // files are linked like Insert › Image; other content is not an image paste.
+    void testPastedImages()
+    {
+        QTemporaryDir dir;
+        const QString notebook = dir.path();
+        QDir(notebook).mkpath(u"Folder"_s);
+        const QString note = notebook + u"/Folder/My Note.md"_s;
+        QFile f(note);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+
+        QMimeData data;
+        QImage image(4, 3, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        data.setImageData(image);
+        const QString md = ImageLinks::markdownForPastedImages(&data, note, notebook);
+        QVERIFY2(QRegularExpression(u"^!\\[\\]\\(My%20Note_\\d+\\.png\\)$"_s).match(md).hasMatch(), qPrintable(md));
+        const QString saved = notebook + u"/Folder/"_s + md.mid(4, md.size() - 5).replace(u"%20"_s, u" "_s);
+        QCOMPARE(QImage(saved).size(), QSize(4, 3));
+
+        // An image file inside the notebook: linked where it is.
+        QMimeData files;
+        files.setUrls({QUrl::fromLocalFile(saved)});
+        QCOMPARE(ImageLinks::markdownForPastedImages(&files, note, notebook), md);
+
+        // An image file from outside: copied next to the note.
+        QTemporaryDir outside;
+        const QString picture = outside.path() + u"/shot.jpg"_s;
+        QVERIFY(image.save(picture, "JPG"));
+        files.setUrls({QUrl::fromLocalFile(picture)});
+        const QString copied = ImageLinks::markdownForPastedImages(&files, note, notebook);
+        QVERIFY2(copied.startsWith(u"![](My%20Note_"_s) && copied.endsWith(u".jpg)"_s), qPrintable(copied));
+
+        // Text, or a file that is not an image: not an image paste.
+        QMimeData text;
+        text.setText(u"hello"_s);
+        QCOMPARE(ImageLinks::markdownForPastedImages(&text, note, notebook), QString());
+        QMimeData other;
+        const QString doc = outside.path() + u"/notes.txt"_s;
+        QFile t(doc);
+        QVERIFY(t.open(QIODevice::WriteOnly));
+        t.close();
+        other.setUrls({QUrl::fromLocalFile(doc)});
+        QCOMPARE(ImageLinks::markdownForPastedImages(&other, note, notebook), QString());
     }
 
     void testFindSkipsCode()

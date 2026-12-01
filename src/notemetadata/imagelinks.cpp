@@ -8,6 +8,7 @@
 #include "crypto/vaults.h"
 
 #include <QDateTime>
+#include <QImage>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -305,6 +306,51 @@ QString linkForNewImage(const QString &notePath, const QString &imagePath, const
         return {};
     }
     return relativeLink(note.absolutePath(), target);
+}
+
+QString markdownForPastedImages(const QMimeData *mime, const QString &notePath, const QString &notebookDir, QString *error)
+{
+    if (!mime || notePath.isEmpty()) {
+        return {};
+    }
+    static const QStringList imageSuffixes{u"png"_s, u"jpg"_s, u"jpeg"_s, u"gif"_s, u"webp"_s, u"svg"_s, u"jxl"_s, u"bmp"_s, u"avif"_s};
+    // Copied image files: all of them images, else it is not an image paste.
+    if (mime->hasUrls()) {
+        QStringList parts;
+        bool allImages = !mime->urls().isEmpty();
+        for (const QUrl &url : mime->urls()) {
+            if (!url.isLocalFile() || !imageSuffixes.contains(QFileInfo(url.toLocalFile()).suffix().toLower()) || !QFileInfo::exists(url.toLocalFile())) {
+                allImages = false;
+                break;
+            }
+        }
+        if (allImages) {
+            for (const QUrl &url : mime->urls()) {
+                const QString link = linkForNewImage(notePath, url.toLocalFile(), notebookDir, error);
+                if (!link.isEmpty()) {
+                    parts << u"![](%1)"_s.arg(link);
+                }
+            }
+            return parts.join(u' ');
+        }
+    }
+    // Image data.
+    if (mime->hasImage()) {
+        const QImage image = qvariant_cast<QImage>(mime->imageData());
+        if (image.isNull()) {
+            return {};
+        }
+        const QFileInfo note(notePath);
+        const QString target = attachmentPath(note.absolutePath(), note.completeBaseName(), u"png"_s);
+        if (!image.save(target, "PNG")) {
+            if (error) {
+                *error = u"Could not save the pasted image next to the note."_s;
+            }
+            return {};
+        }
+        return u"![](%1)"_s.arg(relativeLink(note.absolutePath(), target));
+    }
+    return {};
 }
 
 Report noteMoved(const QString &oldNotePath, const QString &newNotePath, const QString &oldNotebook, const QString &newNotebook)

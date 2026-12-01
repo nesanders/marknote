@@ -92,6 +92,13 @@ public:
     void setSelectedIndices(const QVariantList &indices);
     Q_INVOKABLE QList<TreeItem *> selectedBlocks() const;
     Q_INVOKABLE void selectBlock(TreeItem *block);
+    /// Shift+click on a block's handle: selects the items from the selection's
+    /// first one to this one (list items: whole items, same list).
+    Q_INVOKABLE void extendSelection(TreeItem *block);
+    /// Ctrl+click on a block's handle: adds it to the selection or takes it out.
+    Q_INVOKABLE void toggleSelection(TreeItem *block);
+    /// Whether the block, or a block holding it (its list item), is selected.
+    Q_INVOKABLE bool isInSelection(TreeItem *block) const;
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void clearFocus();

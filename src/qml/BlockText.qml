@@ -308,6 +308,24 @@ Item {
                 return;
             }
 
+            // Ctrl+V with an image on the clipboard (a screenshot, an image copied
+            // in a browser, image files): saved/linked like Insert › Image and
+            // inserted at the cursor, one undo step. Anything else pastes as text.
+            if (event.matches(StandardKey.Paste) && NavigationController.noteFullPath.toString().length > 0) {
+                const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
+                if (images.length > 0) {
+                    if (textEdit.selectedText.length > 0) {
+                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                    }
+                    const at = textEdit.cursorPosition;
+                    const before = at > 0 && !/\s/.test(textEdit.text.charAt(at - 1)) ? " " : "";
+                    textEdit.insert(at, before + images);
+                    flushTimer();
+                    event.accepted = true;
+                    return;
+                }
+            }
+
             if (event.matches(StandardKey.SelectAll)) {
                 if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
                     model.clearFocus();
@@ -346,6 +364,17 @@ Item {
                 }
 
                 CommandManager.mergeWithPreviousBlock(root.block, textEdit.text);
+            }
+
+            // Delete at the end pulls the next block's text up (a list item: its sub-items too).
+            if (event.key === Qt.Key_Delete && !(event.modifiers & Qt.ControlModifier) && textEdit.selectedText.length === 0
+                    && textEdit.cursorPosition === textEdit.length) {
+                flushTimer();
+                if (CommandManager.mergeWithNextBlock(root.block, textEdit.text)) {
+                    textEdit.lastSavedTextParsed = true;
+                    event.accepted = true;
+                    return;
+                }
             }
 
             if (event.key === Qt.Key_Backtab) {

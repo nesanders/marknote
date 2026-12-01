@@ -222,6 +222,7 @@ QtObject {
 
     property Kirigami.Action addComment: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Add Comment…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Comment on the selected text")
         icon.name: "edit-comment"
         shortcut: "Ctrl+Alt+M"
         enabled: root.hasNote && !NavigationController.sourceMode
@@ -230,6 +231,7 @@ QtObject {
 
     property Kirigami.Action suggestEdit: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Suggest Edit…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Suggest a change to the selected text, for someone to accept or reject")
         icon.name: "document-edit"
         shortcut: "Ctrl+Alt+E"
         enabled: root.hasNote && !NavigationController.sourceMode

@@ -115,11 +115,15 @@ EditPage {
         }
         m.flushReviewSelection();
         const sel = m.reviewSelection;
-        if (!sel || !sel.valid || (kind === "comment" && sel.from === sel.to)) {
+        if (!sel || !sel.valid || sel.from === sel.to) {
             applicationWindow().showPassiveNotification(kind === "comment"
-                ? KI18n.i18nc("@info", "Select the text to comment on first.")
-                : KI18n.i18nc("@info", "Select text, or place the cursor, where you want to suggest an edit."));
+                ? KI18n.i18nc("@info", "Select the text you want to comment on, then choose Comment.")
+                : KI18n.i18nc("@info", "Select the text you want to change, then choose Suggest Edit."));
             return;
+        }
+        if (root.width <= Kirigami.Units.gridUnit * 30) {
+            // The Comments panel (where you type) needs a wider window.
+            applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Make the window wider to show the Comments panel."));
         }
         if (!Config.showReview) {
             Config.showReview = true;
@@ -1229,7 +1233,7 @@ EditPage {
 
             ToolButton {
                 icon.name: "format-list-unordered"
-                text: KI18n.i18nc("@action:button", "Unordered list")
+                text: KI18n.i18nc("@action:button", "Bulleted List")
                 display: AbstractButton.IconOnly
                 ToolTip.text: text
                 ToolTip.visible: hovered
@@ -1238,7 +1242,9 @@ EditPage {
                 onClicked: {
                     let block = richdochandler.treeModel.focusedBlock();
                     if (!block) return;
-                    if (CommandManager.isListItem(block)) {
+                    if (CommandManager.isTaskItem(block)) {
+                        CommandManager.toggleTaskItem(block); // a checklist item: back to a bullet
+                    } else if (CommandManager.isListItem(block)) {
                         CommandManager.changeListType(block, 1);
                     } else {
                         CommandManager.transformToList(block, false, 1, activeTextArea.text);
@@ -1248,7 +1254,7 @@ EditPage {
 
             ToolButton {
                 icon.name: "format-list-ordered"
-                text: KI18n.i18nc("@action:button", "Ordered list")
+                text: KI18n.i18nc("@action:button", "Numbered List")
                 display: AbstractButton.IconOnly
                 ToolTip.text: text
                 ToolTip.visible: hovered
@@ -1267,7 +1273,7 @@ EditPage {
 
             ToolButton {
                 icon.name: "view-list-details"
-                text: KI18n.i18nc("@action:button", "Checklist")
+                text: KI18n.i18nc("@action:button", "Checklist Item (on/off)")
                 display: AbstractButton.IconOnly
                 ToolTip.text: text
                 ToolTip.visible: hovered
@@ -1277,7 +1283,8 @@ EditPage {
                     let block = richdochandler.treeModel.focusedBlock();
                     if (!block) return;
                     if (CommandManager.isListItem(block)) {
-                        CommandManager.changeListType(block, 2);
+                        // This item only: a checkbox item, or back to a bullet.
+                        CommandManager.toggleTaskItem(block);
                     } else {
                         CommandManager.transformToList(block, false, 1, activeTextArea.text);
                         CommandManager.transformToChecklist(block, false, activeTextArea.text);
@@ -1594,15 +1601,18 @@ EditPage {
                         Item {
                             id: firstPage
 
+                            // Each page: its groups side by side, centred (no stretch between them).
                             RowLayout {
                                 width: swipeView.width
                                 height: swipeView.height
+                                Item { Layout.fillWidth: true }
                                 Loader {
                                     sourceComponent: textFormatGroup
                                     active: !root.canFitToolbar // Only active on mobile
                                 }
-                                Item { Layout.fillWidth: true }
+                                Kirigami.Separator { Layout.fillHeight: true }
                                 Loader { sourceComponent: headingGroup }
+                                Item { Layout.fillWidth: true }
                             }
                         }
                         Item {
@@ -1610,9 +1620,11 @@ EditPage {
                             RowLayout {
                                 height: swipeView.height
                                 width: swipeView.width
-                                Loader { sourceComponent: listFormatGroup }
                                 Item { Layout.fillWidth: true }
+                                Loader { sourceComponent: listFormatGroup }
+                                Kirigami.Separator { Layout.fillHeight: true }
                                 Loader { sourceComponent: listStyleGroup }
+                                Item { Layout.fillWidth: true }
                             }
                         }
 
@@ -1621,7 +1633,20 @@ EditPage {
                             RowLayout {
                                 height: swipeView.height
                                 width: swipeView.width
+                                Item { Layout.fillWidth: true }
                                 Loader { sourceComponent: insertGroup }
+                                Item { Layout.fillWidth: true }
+                            }
+                        }
+
+                        Item {
+                            id: fourthPage
+                            RowLayout {
+                                height: swipeView.height
+                                width: swipeView.width
+                                Item { Layout.fillWidth: true }
+                                Loader { sourceComponent: reviewGroup }
+                                Item { Layout.fillWidth: true }
                             }
                         }
 
@@ -1662,8 +1687,8 @@ EditPage {
                         Layout.bottomMargin: Kirigami.Units.largeSpacing * 2
                         Layout.topMargin: 0
                         Layout.fillWidth: true
-                        Layout.maximumWidth: Kirigami.Units.gridUnit * 20
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 20
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 24
                         Layout.alignment: Qt.AlignHCenter
                         spacing: Kirigami.Units.smallSpacing
 
@@ -1696,6 +1721,18 @@ EditPage {
                             onClicked: categorySelector.selectedIndex = 2
                             Layout.fillWidth: true
                         }
+                        ToolButton {
+                            text: KI18n.i18nc("@action:button toolbar tab: comments and suggested edits", "Review")
+                            focusPolicy: Qt.NoFocus
+                            checkable: true
+                            autoExclusive: true
+                            checked: categorySelector.selectedIndex === 3
+                            onClicked: categorySelector.selectedIndex = 3
+                            Layout.fillWidth: true
+                            ToolTip.text: KI18n.i18nc("@info:tooltip", "Comments and suggested edits")
+                            ToolTip.visible: hovered
+                            ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
                     }
 
                     Item {
@@ -1715,6 +1752,11 @@ EditPage {
                         Layout.preferredHeight: categorySelector.height
 
                         onClicked: mobileToolBarContainer.hidden = true
+                        text: KI18n.i18nc("@action:button", "Hide Toolbar")
+                        display: AbstractButton.IconOnly
+                        ToolTip.text: text
+                        ToolTip.visible: hovered
+                        ToolTip.delay: Kirigami.Units.toolTipDelay
                     }
                 }
             }
@@ -1763,6 +1805,8 @@ EditPage {
         }
     }
 
+    // Comments and suggested edits (docs/review.md). Labelled, so they are
+    // easy to find; a "Suggesting" toggle can join this group later.
     Component {
         id: reviewGroup
 
@@ -1771,10 +1815,10 @@ EditPage {
 
             ToolButton {
                 icon.name: "edit-comment"
-                text: KI18n.i18nc("@action:button", "Add Comment (Ctrl+Alt+M)")
-                display: AbstractButton.IconOnly
+                text: KI18n.i18nc("@action:button", "Comment")
+                display: AbstractButton.TextBesideIcon
                 focusPolicy: Qt.NoFocus
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Comment on the selected text (Ctrl+Alt+M)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: root.startReview("comment")
@@ -1782,9 +1826,9 @@ EditPage {
             ToolButton {
                 icon.name: "document-edit"
                 text: KI18n.i18nc("@action:button", "Suggest Edit")
-                display: AbstractButton.IconOnly
+                display: AbstractButton.TextBesideIcon
                 focusPolicy: Qt.NoFocus
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Suggest a change to the selected text, for someone to accept or reject (Ctrl+Alt+E)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: root.startReview("suggest")
@@ -1796,7 +1840,7 @@ EditPage {
                 checked: Config.showReview
                 display: text.length > 0 ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
                 focusPolicy: Qt.NoFocus
-                ToolTip.text: KI18n.i18nc("@action:button", "Show Comments")
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Show or hide the Comments panel (Ctrl+Alt+Shift+M)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 onClicked: {
