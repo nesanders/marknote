@@ -79,7 +79,8 @@ and shortly after it changes. Each sync:
    - The Doc's changes that do not overlap the note's are made in the note.
      Inserted text is escaped as Markdown, and a new paragraph continues the
      list or quote it was made in.
-   - Then the Doc is made to match the note with small edits.
+   - Then the Doc is made to match the note with small edits. They never
+     delete the Doc's last newline, which Google does not allow.
    - Where both sides changed the same text, the note wins.
    - New and changed paragraphs get their formatting. Formatting changed in the
      Doc is not read back.
@@ -87,6 +88,12 @@ and shortly after it changes. Each sync:
    - The Doc's new suggestions become markers in the note, signed with their
      author's name.
    - The note's new suggestions are made in the Doc as suggestions.
+   - A linked suggestion changed on one side since the last sync (typing on in
+     a suggested insertion, say) is replaced on the other. Each linked entry
+     keeps `sig`, its inserted texts and deleted length as both sides last
+     agreed. If the note differs from `sig`, the Doc's copy is rejected and the
+     note's is sent again. If the Doc differs, the note's copy is dropped and
+     the Doc's is taken in again.
 5. **Syncs comments.**
    - Threads are matched by id.
    - New threads, new posts and status changes go across in whichever
