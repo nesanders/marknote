@@ -557,3 +557,168 @@ export function renderHtml(html, data = {}) {
         return `</${TAGS[p.close][0]}>`;
     }).join('');
 }
+
+// ---------------------------------------------------------------------------
+// Suggesting mode (docs/review.md): an edit made while suggesting becomes
+// suggestion markers instead of changing the text.
+
+const CURSOR = '';
+
+/**
+ * Makes the edit "replace text[from, to) with insert" as a suggestion by
+ * `author`. Deleted text is wrapped in a deletion marker (text already
+ * suggested for deletion, and marker syntax, are left alone); deleting the
+ * author's own suggested insertion really deletes it. Inserted text goes into
+ * the author's insertion marker at that point, or a new one. Line breaks and
+ * code are edited directly (they cannot be suggestions). Adjacent markers of
+ * the author's of the same kind merge.
+ * opts: {author, time, id (for a new marker), dir: 'backward'|'forward'}.
+ * Returns {text, cursor} (cursor: where the caret goes), or null for no change.
+ */
+export function suggestEdit(text, from, to, insert, opts) {
+    const { body, data } = split(text);
+    if (from > to) [from, to] = [to, from];
+    to = Math.min(to, body.length);
+    from = Math.min(from, to);
+    const author = opts.author ?? '';
+    const id = opts.id;
+    if (!VALID_ID.test(id ?? '')) return null;
+    const marks = parseMarks(body);
+    const own = (m) => m.type !== 'comment' && m.id && (data.suggestions?.[m.id]?.author ?? '') === author;
+    const ls = lines(body);
+    const lineOf = (p) => ls.find((l) => p >= l.start && p <= l.end);
+    const inCode = (p) => {
+        const l = lineOf(p);
+        if (!l) return false;
+        if (l.code) return true;
+        for (const [a, b] of scanLine(l.text).code) if (p > l.start + a && p < l.start + b) return true;
+        return false;
+    };
+    const suggestionAtPos = (p) => marks.find((m) => m.type !== 'comment' && p >= m.start && p < m.end);
+    // What to do with each deleted character.
+    const kind = (p) => {
+        const ch = body[p];
+        if (ch === '\n' || ch === '\r') return 'keep';
+        const m = suggestionAtPos(p);
+        if (m) {
+            if (p < m.from || p >= m.to) return 'keep'; // syntax
+            if (m.type === 'insert' && own(m)) return 'drop';
+            return 'keep';
+        }
+        const c = marks.find((x) => x.type === 'comment' && p >= x.start && p < x.end);
+        if (c && (p < c.from || p >= c.to)) return 'keep';
+        if (inCode(p)) return 'drop';
+        return 'wrap';
+    };
+    // One character deleted next to a marker or text already suggested for
+    // deletion: skip over it to the next character that can be deleted.
+    if (!insert && to - from === 1) {
+        for (let guard = 0; guard < 200 && kind(from) === 'keep' && body[from] !== '\n' && body[from] !== '\r'; ++guard) {
+            const m = suggestionAtPos(from) ?? marks.find((x) => x.type === 'comment' && from >= x.start && from < x.end);
+            if (!m) break;
+            if (opts.dir === 'forward') {
+                // past the end of the marker (or of the comment syntax we are in)
+                const stop = m.type === 'comment' ? (from < m.from ? m.from : m.end) : m.end;
+                if (stop >= body.length || body[stop] === '\n') return null;
+                from = stop;
+            } else {
+                const stop = m.type === 'comment' ? (from >= m.to ? m.to : m.start) : m.start;
+                if (stop <= 0 || body[stop - 1] === '\n') return null;
+                from = stop - 1;
+            }
+            to = from + 1;
+        }
+    }
+    const edits = []; // {start, end, text}
+    let p = from;
+    while (p < to) {
+        const k = kind(p);
+        let q = p + 1;
+        while (q < to && kind(q) === k && body[q] !== '\n') ++q;
+        if (k === 'drop') {
+            // All of an insertion's text: the marker goes too.
+            const m = suggestionAtPos(p);
+            if (m && m.type === 'insert' && p === m.from && q === m.to) edits.push({ start: m.start, end: m.end, text: '' });
+            else edits.push({ start: p, end: q, text: '' });
+        }
+        else if (k === 'wrap') edits.push({ start: p, end: q, text: `{--${body.slice(p, q)}--}{#${id}}`, wrap: true });
+        p = q;
+    }
+    // Where the insertion goes: after the deleted text (a replacement), else at from.
+    let at = edits.some((e) => e.wrap) || from === to ? (from === to ? from : to) : from;
+    let insertEdit = null;
+    if (insert) {
+        const m = marks.find((x) => x.type !== 'comment' && at > x.start && at < x.end) ?? marks.find((x) => x.type === 'insert' && own(x) && at === x.end);
+        let mode = 'new';
+        if (m && m.type === 'insert' && own(m) && at >= m.from && at <= m.to) mode = 'inside';
+        else if (m && m.type === 'insert' && own(m) && at === m.end) {
+            mode = 'inside';
+            at = m.to;
+        } else if (m) at = m.end; // inside someone's marker or syntax: after it
+        if (inCode(at)) mode = 'direct';
+        const parts = insert.replace(/\r/g, '').split('\n').map((s) => s.replace(/\+\+\}/g, '++\\}'));
+        const wrapPart = (s, first) => (!s ? '' : mode === 'direct' || (mode === 'inside' && first) ? s : `{++${s}++}{#${id}}`);
+        let t = '';
+        parts.forEach((s, i) => {
+            if (i > 0) t += '\n';
+            t += wrapPart(s, i === 0);
+            if (i === parts.length - 1) {
+                // The caret: after the last typed character, inside its marker.
+                const w = wrapPart(s, i === 0);
+                if (w.endsWith(`++}{#${id}}`)) t = t.slice(0, t.length - `++}{#${id}}`.length) + CURSOR + `++}{#${id}}`;
+                else t += CURSOR;
+            }
+        });
+        insertEdit = { start: at, end: at, text: t };
+    }
+    if (!edits.length && !insertEdit) return null;
+    if (!insertEdit) {
+        // Caret: before the deleted text going backwards, after it going forwards.
+        const pos = opts.dir === 'forward' ? to : from;
+        const e = edits.find((x) => x.start <= pos && pos <= x.end && (x.start < pos || x.end > pos || x.start === pos));
+        if (e && opts.dir === 'forward' && pos >= e.end) e.text += CURSOR;
+        else if (e && (pos <= e.start || e.text === '')) e.text = opts.dir === 'forward' && e.text === '' && pos === e.end ? CURSOR : CURSOR + e.text;
+        else if (e) e.text = opts.dir === 'forward' ? e.text + CURSOR : CURSOR + e.text;
+        else edits.push({ start: pos, end: pos, text: CURSOR });
+    } else {
+        edits.push(insertEdit);
+    }
+    // Apply (later first; at the same point, the insertion after a deletion ending there).
+    edits.sort((a, b) => b.start - a.start || (a.end === a.start ? -1 : 1));
+    let out = body;
+    for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+    let d = data;
+    if (out.includes(`{#${id}}`) && !d.suggestions?.[id]) d = { ...d, suggestions: { ...d.suggestions, [id]: { author, time: opts.time ?? now() } } };
+    out = mergeOwn(out, d, author, id);
+    const cursor = out.indexOf(CURSOR);
+    out = out.replace(CURSOR, '');
+    const result = join(out, d);
+    return { text: result, cursor: cursor < 0 ? from : cursor };
+}
+
+/** Merges adjacent markers of the same kind by the same author (the later one into the earlier). */
+function mergeOwn(body, data, author, newId) {
+    // Never into a suggestion already sent to a Google Doc (docs/gdocs.md).
+    const ownId = (m) => m.id && (data.suggestions?.[m.id]?.author ?? '') === author && !data.suggestions?.[m.id]?.google?.length;
+    for (let guard = 0; guard < 1000; ++guard) {
+        const ms = parseMarks(body.replace(CURSOR, '')).length ? scanWithCursor(body) : [];
+        let done = true;
+        for (let i = 0; i + 1 < ms.length; ++i) {
+            const a = ms[i];
+            const b = ms[i + 1];
+            if (a.type === 'comment' || a.type !== b.type || a.end !== b.start || !ownId(a) || !ownId(b) || a.parent !== b.parent) continue;
+            const keep = a.id === newId ? b.id : a.id; // the marker that was there first
+            const [open, close] = a.type === 'insert' ? ['{++', '++}'] : ['{--', '--}'];
+            body = body.slice(0, a.start) + open + body.slice(a.from, a.to) + body.slice(b.from, b.to) + close + `{#${keep}}` + body.slice(b.end);
+            done = false;
+            break;
+        }
+        if (done) break;
+    }
+    return body;
+}
+
+/** parseMarks, treating the caret placeholder as ordinary text. */
+function scanWithCursor(body) {
+    return parseMarks(body).filter((m) => m.type !== 'comment');
+}

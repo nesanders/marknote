@@ -347,6 +347,7 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
 
     // ---- Comments and suggested edits (docs/review.md) ----
     const [docText, setDocText] = useState(null); // the editor's text, while editing
+    const [suggesting, setSuggesting] = useState(false); // suggesting mode: edits become suggestions
     useEffect(() => setDocText(null), [editing, item.id]);
     const reviewText = editing && docText !== null ? docText : split.body;
     const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
@@ -657,7 +658,8 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
             <div class="note-main" ref={mainRef}>
             {editing ? (
                 <>
-                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live}
+                    {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => setSuggesting(false)}>Back to editing</button></div>}
+                    <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus live={live} suggesting={suggesting} author={reviewName}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onImageFiles={addImages}
                         onAttachFiles={(files, pos) => addFiles(files, { pos })} />
@@ -705,6 +707,13 @@ export function NoteView({ library, item, editing, setEditing, onBack, onMenu, o
                                 <Icon name={b[2] ?? b[0]} />
                             </button>
                         )))}
+                        <span class="format-sep" aria-hidden="true" />
+                        {/* Editing / Suggesting, like Google Docs (docs/review.md). */}
+                        <button class={'mode-toggle' + (suggesting ? ' on' : '')} aria-pressed={suggesting}
+                            title={suggesting ? 'Suggesting: your edits become suggestions others can accept or reject. Click to edit directly.' : 'Editing: click to suggest edits instead (they can be accepted or rejected)'}
+                            onMouseDown={(e) => e.preventDefault()} onClick={() => setSuggesting(!suggesting)}>
+                            <Icon name={suggesting ? 'suggest' : 'edit'} size={16} /> {suggesting ? 'Suggesting' : 'Editing'}
+                        </button>
                     </div>
                 </>
             ) : (

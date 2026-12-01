@@ -71,6 +71,9 @@ nothing is saved).
   struck through, commented text highlighted. All of it is stored in the note itself,
   as CriticMarkup markers and one hidden line at the end, so it syncs and works the
   same on the desktop (see [docs/review.md](../docs/review.md)). Set your name in Settings.
+- **Suggesting mode** (the Editing / Suggesting switch in the editor's format bar), like
+  Google Docs: what you type and delete becomes suggested edits others can accept or
+  reject, shown underlined and struck through as you type.
 - **Share as Google Doc** (in the comments panel): publishes the note as a Google Doc
   and keeps them in sync while the note is open. Text edits go both ways, and
   comments, replies, resolving and suggested edits made in Google Docs show up here

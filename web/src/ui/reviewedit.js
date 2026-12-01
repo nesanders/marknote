@@ -6,13 +6,15 @@
 // are dimmed, and in live mode hidden unless the cursor is on them. The review
 // data line at the end of the note is hidden in live mode.
 
-import { StateField } from '@codemirror/state';
+import { Annotation, Facet, RangeSet, StateField, EditorState, Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 import * as Review from '../review.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 
 const syntax = Decoration.mark({ class: 'cm-rv-syntax' });
+/** Whether suggesting mode is on (then markers stay hidden at the cursor too, and the caret steps over them). */
+const suggestingOn = Facet.define({ combine: (v) => v.some(Boolean) });
 const hidden = Decoration.replace({});
 const content = {
     insert: Decoration.mark({ class: 'cm-rv-ins' }),
@@ -21,22 +23,27 @@ const content = {
     resolved: Decoration.mark({ class: 'cm-rv-anchor cm-rv-resolved' }),
 };
 
-function build(state, live) {
+function build(state, live, hiddenOnly = false) {
     const text = state.doc.toString();
     if (!text.includes('{') && !text.includes('marknote-review')) return Decoration.none;
+    const always = live && state.facet(suggestingOn);
     const { data } = Review.readData(text);
     const out = [];
     const sel = state.selection.ranges;
     for (const m of Review.parseMarks(text)) {
         const near = sel.some((r) => r.to >= m.start && r.from <= m.end);
-        const deco = live && !near ? hidden : syntax;
+        const deco = live && (!near || always) ? hidden : syntax;
+        if (hiddenOnly) {
+            if (deco === hidden) out.push(hidden.range(m.start, m.from), hidden.range(m.to, m.end));
+            continue;
+        }
         const kind = m.type === 'comment' && m.id && data.comments?.[m.id]?.status === 'resolved' ? 'resolved' : m.type;
         out.push(deco.range(m.start, m.from));
         out.push(content[kind].range(m.from, m.to));
         out.push(deco.range(m.to, m.end));
     }
     const { line } = Review.readData(text);
-    if (line >= 0) {
+    if (line >= 0 && !hiddenOnly) {
         const l = state.doc.line(line + 1);
         if (DATA_RE.test(l.text)) {
             if (live && !sel.some((r) => r.to >= l.from && r.from <= l.to)) out.push(Decoration.replace({ block: true }).range(l.from, l.to));
@@ -50,13 +57,79 @@ function build(state, live) {
 export function reviewMarks(live) {
     const field = StateField.define({
         create: (state) => build(state, live),
-        update: (value, tr) => (tr.docChanged || tr.selection ? build(tr.state, live) : value),
+        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, live) : value),
         provide: (f) => EditorView.decorations.from(f),
     });
-    return field;
+    // The caret steps over hidden marker syntax.
+    const atoms = StateField.define({
+        create: (state) => build(state, live, true),
+        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, live, true) : value),
+        provide: (f) => EditorView.atomicRanges.of((view) => view.state.field(f) ?? RangeSet.empty),
+    });
+    return [field, atoms];
 }
 
 /** The marker (comment or suggestion) with this ref, for scrolling to it. */
 export function findRef(text, ref) {
     return Review.parseMarks(text).find((m) => m.ref === ref) ?? null;
+}
+
+// ---- Suggesting mode (docs/review.md) ----
+
+
+const fromSuggesting = Annotation.define();
+
+/** Changes turning a into b: the body part and the review data line, separately (small undo steps). */
+function changesBetween(a, b) {
+    const cut = (s) => {
+        const i = s.lastIndexOf('\n<!-- marknote-review ');
+        return i < 0 ? s.length : i;
+    };
+    const parts = (x, y, offA) => {
+        let pre = 0;
+        while (pre < x.length && pre < y.length && x[pre] === y[pre]) ++pre;
+        let suf = 0;
+        while (suf < x.length - pre && suf < y.length - pre && x[x.length - 1 - suf] === y[y.length - 1 - suf]) ++suf;
+        if (pre === x.length && pre === y.length) return [];
+        return [{ from: offA + pre, to: offA + x.length - suf, insert: y.slice(pre, y.length - suf) }];
+    };
+    const ca = cut(a);
+    const cb = cut(b);
+    return [...parts(a.slice(0, ca), b.slice(0, cb), 0), ...parts(a.slice(ca), b.slice(cb), ca)];
+}
+
+/**
+ * Suggesting mode: typing, deleting and pasting become suggestions by
+ * `author()`. Other changes (to-do ticks, widgets, undo) pass through.
+ */
+export function suggestingMode(author) {
+    return [suggestingOn.of(true), EditorState.transactionFilter.of((tr) => {
+        if (!tr.docChanged || tr.annotation(fromSuggesting)) return tr;
+        if (!(tr.isUserEvent('input.type') || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop') || tr.isUserEvent('delete'))) return tr;
+        const ranges = [];
+        tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
+        let text = tr.startState.doc.toString();
+        let cursor = null;
+        const dir = tr.isUserEvent('delete.forward') ? 'forward' : 'backward';
+        const who = author() || 'Anonymous';
+        const time = Review.now();
+        // Later ranges first, so earlier positions stay valid.
+        for (const r of ranges.sort((x, y) => y.fromA - x.fromA)) {
+            const res = Review.suggestEdit(text, r.fromA, r.toA, r.text, { author: who, time, id: Review.newId('s'), dir });
+            if (!res) continue;
+            text = res.text;
+            if (cursor === null) cursor = res.cursor;
+        }
+        const old = tr.startState.doc.toString();
+        if (text === old) {
+            // Nothing to suggest (a line break, marker syntax): only move the caret, if anything.
+            return cursor === null ? [] : { selection: { anchor: cursor }, scrollIntoView: true };
+        }
+        return {
+            changes: changesBetween(old, text),
+            selection: { anchor: Math.min(cursor ?? 0, text.length) },
+            annotations: [fromSuggesting.of(true), Transaction.userEvent.of(tr.annotation(Transaction.userEvent) ?? 'input')],
+            scrollIntoView: true,
+        };
+    })];
 }
