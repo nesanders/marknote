@@ -1299,6 +1299,252 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     return SuggestBodyResult{out, data, cursor < 0 ? from : int(cursor)};
 }
 
+DirectResult directEditIn(const QString &body, int from, int to, const QString &insert, bool forward)
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(body.size()));
+    to = std::clamp(to, 0, int(body.size()));
+    if (insert.contains(u'\n')) {
+        QString cleaned = insert;
+        cleaned.remove(u'\r');
+        const QStringList parts = cleaned.split(u'\n');
+        DirectResult r = directEditIn(body, from, to, parts.first(), forward);
+        for (int i = 1; i < parts.size(); ++i) {
+            // A break inside markers' text reopens them on the next line: go on in there.
+            int reopened = 0;
+            for (const Mark &m : parseMarks(r.text)) {
+                if (m.from < r.cursor && r.cursor < m.to) {
+                    reopened += m.from - m.start;
+                }
+            }
+            const LineBreak br = lineBreakAt(r.text, r.cursor);
+            const QString t = br.text.left(br.at) + u'\n' + br.text.mid(br.at);
+            r = directEditIn(t, br.at + 1 + reopened, br.at + 1 + reopened, parts.at(i), forward);
+        }
+        return r;
+    }
+    const QList<Mark> marks = parseMarks(body);
+    // Innermost first (shortest).
+    QList<Mark> bySize = marks;
+    std::stable_sort(bySize.begin(), bySize.end(), [](const Mark &a, const Mark &b) {
+        return (a.end - a.start) < (b.end - b.start);
+    });
+    const auto isSyntax = [&](int p) {
+        for (const Mark &m : marks) {
+            if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (from == to) {
+        // Typing: out of any syntax (the innermost marker decides).
+        int pos = from;
+        for (int guard = 0; guard < 10; ++guard) {
+            const Mark *in = nullptr;
+            for (const Mark &x : bySize) {
+                if ((pos > x.start && pos < x.from) || (pos > x.to && pos < x.end)) {
+                    in = &x;
+                    break;
+                }
+            }
+            if (!in) {
+                break;
+            }
+            pos = pos < in->from ? in->from : in->end;
+        }
+        return {body.left(pos) + insert + body.mid(pos), int(pos + insert.size())};
+    }
+    QList<bool> del(body.size(), false);
+    bool any = false;
+    for (int p = from; p < to; ++p) {
+        if (!isSyntax(p)) {
+            del[p] = true;
+            any = true;
+        }
+    }
+    if (!any) {
+        // Only syntax: the next character people see.
+        int p = forward ? to : from - 1;
+        while (p >= 0 && p < body.size() && isSyntax(p)) {
+            p += forward ? 1 : -1;
+        }
+        if (p < 0 || p >= body.size()) {
+            return {body, forward ? to : from};
+        }
+        del[p] = true;
+    }
+    // Markers left with no text go as a whole (inner ones first: their syntax is an anchor's text).
+    for (const Mark &m : std::as_const(bySize)) {
+        bool empty = true;
+        for (int p = m.from; p < m.to && empty; ++p) {
+            empty = del.at(p);
+        }
+        if (empty) {
+            for (int p = m.start; p < m.end; ++p) {
+                del[p] = true;
+            }
+        }
+    }
+    // The insertion goes where the first deleted character was.
+    const int first = int(del.indexOf(true));
+    QString out;
+    out.reserve(body.size() + insert.size());
+    int cursor = 0;
+    for (int p = 0; p <= body.size(); ++p) {
+        if (p == first) {
+            out += insert;
+            cursor = int(out.size());
+        }
+        if (p < body.size() && !del.at(p)) {
+            out += body.at(p);
+        }
+    }
+    return {out, cursor};
+}
+
+Visible visibleText(const QString &md)
+{
+    QList<bool> drop(md.size(), false);
+    const auto dropRange = [&](qsizetype a, qsizetype b) {
+        for (qsizetype i = std::max<qsizetype>(0, a); i < std::min<qsizetype>(b, md.size()); ++i) {
+            drop[i] = true;
+        }
+    };
+    if (md.contains(u'{')) {
+        for (const Mark &m : parseMarks(md)) {
+            dropRange(m.start, m.from);
+            dropRange(m.to, m.end);
+        }
+    }
+    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)]*\\)"_s);
+    static const QRegularExpression link(u"(\\[)[^\\]]*(\\]\\([^)]*\\))"_s);
+    static const QRegularExpression syntax(u"\\[\\[|\\]\\]|</?[A-Za-z][^>]*>|^#{1,6}[ \\t]+|\\*+|~~|`+|\\\\(?=[!-/:-@\\[-`{-~])|(?<![\\p{L}\\p{N}])_+|_+(?![\\p{L}\\p{N}])"_s,
+                                          QRegularExpression::MultilineOption | QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression autolink(u"(<)[a-z][a-z0-9+.-]*:[^>\\s]*(>)"_s, QRegularExpression::CaseInsensitiveOption);
+    for (auto it = image.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(), m.capturedEnd());
+    }
+    for (auto it = link.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(1), m.capturedEnd(1));
+        dropRange(m.capturedStart(2), m.capturedEnd(2));
+    }
+    for (auto it = autolink.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(1), m.capturedEnd(1));
+        dropRange(m.capturedStart(2), m.capturedEnd(2));
+    }
+    for (auto it = syntax.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(), m.capturedEnd());
+    }
+    Visible v;
+    for (int i = 0; i < md.size(); ++i) {
+        if (!drop.at(i)) {
+            v.text += md.at(i) == u'\n' ? QChar(u' ') : md.at(i);
+            v.map << i;
+        }
+    }
+    return v;
+}
+
+DirectResult replaceVisible(const QString &md, int from, int to, const QString &insert)
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(md.size()));
+    to = std::clamp(to, 0, int(md.size()));
+    QList<bool> syntax(md.size(), false);
+    for (const Mark &m : parseMarks(md)) {
+        for (int p = m.start; p < m.from; ++p) {
+            syntax[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            syntax[p] = true;
+        }
+    }
+    const auto delim = [&](int p) {
+        const QChar c = md.at(p);
+        return !syntax.at(p) && (c == u'*' || c == u'_' || c == u'~' || c == u'`');
+    };
+    while (from > 0 && delim(from - 1)) {
+        --from;
+    }
+    while (to < md.size() && delim(to)) {
+        ++to;
+    }
+    // Delimiter runs in the range; paired ones (same character and length) go.
+    struct Run {
+        int start;
+        int end;
+    };
+    QList<Run> kept;
+    std::map<QString, QList<Run>> open;
+    for (int p = from; p < to;) {
+        if (!delim(p)) {
+            ++p;
+            continue;
+        }
+        int q = p;
+        while (q < to && md.at(q) == md.at(p) && !syntax.at(q)) {
+            ++q;
+        }
+        const QString key = md.mid(p, q - p);
+        auto &list = open[key];
+        if (!list.isEmpty()) {
+            list.removeLast();
+        } else {
+            list << Run{p, q};
+        }
+        p = q;
+    }
+    for (const auto &[key, list] : open) {
+        kept << list;
+    }
+    std::sort(kept.begin(), kept.end(), [](const Run &a, const Run &b) {
+        return a.start < b.start;
+    });
+    // The pieces between kept runs, right to left; the insertion in the first.
+    QList<Run> pieces;
+    int p = from;
+    for (const Run &r : std::as_const(kept)) {
+        pieces << Run{p, r.start};
+        p = r.end;
+    }
+    pieces << Run{p, to};
+    DirectResult r{md, from};
+    for (qsizetype i = pieces.size() - 1; i >= 0; --i) {
+        const Run &piece = pieces.at(i);
+        if (i > 0 && piece.start == piece.end) {
+            continue;
+        }
+        bool any = false;
+        for (int x = piece.start; x < piece.end && !any; ++x) {
+            any = !syntax.at(x);
+        }
+        if (!any && (i > 0 || insert.isEmpty())) {
+            continue; // only marker syntax: nothing to do (directEdit would delete a neighbour)
+        }
+        r = directEditIn(r.text, piece.start, any ? piece.end : piece.start, i == 0 ? insert : QString());
+    }
+    return r;
+}
+
+std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward)
+{
+    const Split sp = split(text);
+    if (std::max(from, to) > sp.body.size()) {
+        return std::nullopt;
+    }
+    const DirectResult r = directEditIn(sp.body, from, to, insert, forward);
+    return DirectResult{join(r.text, sp.data), r.cursor};
+}
+
 int skipMarkerSyntax(const QString &text, int pos, bool forward)
 {
     pos = std::clamp(pos, 0, int(text.size()));
@@ -1411,9 +1657,132 @@ QVariantMap ReviewHelper::suggestInBlock(const QString &blockText, const QString
             {u"time"_s, opts.time}};
 }
 
+QVariantMap ReviewHelper::directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const
+{
+    const Review::DirectResult r = Review::directEditIn(blockText, from, to, insert, forward);
+    return {{u"text"_s, r.text}, {u"cursor"_s, r.cursor}};
+}
+
+QVariantMap ReviewHelper::replaceVisible(const QString &md, int from, int to, const QString &insert) const
+{
+    const Review::DirectResult r = Review::replaceVisible(md, from, to, insert);
+    return {{u"text"_s, r.text}, {u"cursor"_s, r.cursor}};
+}
+
+bool ReviewHelper::inSyntax(const QString &text, int pos) const
+{
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if ((pos > m.start && pos < m.from) || (pos > m.to && pos < m.end)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ReviewHelper::touchesSyntax(const QString &text, int from, int to) const
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if ((from < m.from && to > m.start) || (from < m.end && to > m.to)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int ReviewHelper::skipSyntax(const QString &text, int pos, bool forward) const
 {
     return Review::skipMarkerSyntax(text, pos, forward);
+}
+
+namespace
+{
+QList<bool> syntaxMask(const QString &text)
+{
+    QList<bool> mask(text.size(), false);
+    if (!text.contains(u'{')) {
+        return mask;
+    }
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        for (int p = m.start; p < m.from; ++p) {
+            mask[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            mask[p] = true;
+        }
+    }
+    return mask;
+}
+}
+
+int ReviewHelper::stepCaret(const QString &text, int pos, bool forward) const
+{
+    const QList<bool> mask = syntaxMask(text);
+    int p = std::clamp(pos, 0, int(text.size()));
+    if (forward) {
+        while (p < text.size() && mask.at(p)) {
+            ++p;
+        }
+        if (p < text.size()) {
+            p += (text.at(p).isHighSurrogate() && p + 1 < text.size()) ? 2 : 1;
+        }
+    } else {
+        while (p > 0 && mask.at(p - 1)) {
+            --p;
+        }
+        if (p > 0) {
+            p -= (text.at(p - 1).isLowSurrogate() && p > 1) ? 2 : 1;
+        }
+    }
+    return p;
+}
+
+bool ReviewHelper::hasVisible(const QString &text, int from, int to) const
+{
+    const QList<bool> mask = syntaxMask(text);
+    from = std::clamp(from, 0, int(text.size()));
+    to = std::clamp(to, 0, int(text.size()));
+    for (int p = from; p < to; ++p) {
+        if (!mask.at(p)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString ReviewHelper::copyText(const QString &text, int from, int to) const
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(text.size()));
+    to = std::clamp(to, 0, int(text.size()));
+    QList<bool> drop(text.size(), false);
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if (m.start >= from && m.end <= to) {
+            continue; // whole: kept as it is
+        }
+        for (int p = m.start; p < m.from; ++p) {
+            drop[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            drop[p] = true;
+        }
+    }
+    QString out;
+    for (int p = from; p < to; ++p) {
+        if (!drop.at(p)) {
+            out += text.at(p);
+        }
+    }
+    return out;
+}
+
+void ReviewHelper::copyToClipboard(const QString &text, int from, int to) const
+{
+    QGuiApplication::clipboard()->setText(copyText(text, from, to));
 }
 
 QString ReviewHelper::clipboardText() const

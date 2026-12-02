@@ -41,6 +41,18 @@ QQC2.Menu {
         spellcheckHighlighterInstantiator?.object as Sonnet.SpellcheckHighlighter
 
     property /*list<string>*/var spellcheckSuggestions: []
+    // The misspelled word right-clicked, with Marknote's own spell checking ({word, start, end}).
+    property var misspelled: null
+    readonly property string misspelledWord: misspelled ? misspelled.word : (spellcheckHighlighter ? spellcheckHighlighter.wordUnderMouse : "")
+    function replaceMisspelled(word: string): void {
+        if (misspelled) {
+            const m = misspelled;
+            target.remove(m.start, m.end);
+            target.insert(m.start, word);
+        } else {
+            spellcheckHighlighter.replaceWord(word);
+        }
+    }
 
     Component.onCompleted: persistentSelectionSetting = persistentSelectionSetting // break binding
 
@@ -76,6 +88,20 @@ QQC2.Menu {
                 spellcheckSuggestions = (spellcheckHighlighter && mousePosition)
                     ? spellcheckHighlighter.suggestions(mousePosition)
                     : [];
+                misspelled = null;
+                if (!spellcheckHighlighter && mousePosition && Config.checkSpelling) {
+                    // Marknote's own spell checking (MarkdownSourceHighlighter): the word on that line.
+                    const pos = target.positionAt(mousePosition.x, mousePosition.y);
+                    const text = target.text;
+                    const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+                    let lineEnd = text.indexOf("\n", pos);
+                    if (lineEnd < 0) lineEnd = text.length;
+                    const w = SpellChecker.wordAt(text.slice(lineStart, lineEnd), pos - lineStart);
+                    if (w.word && w.misspelled) {
+                        misspelled = { word: w.word, start: lineStart + w.start, end: lineStart + w.end };
+                        spellcheckSuggestions = SpellChecker.suggestions(w.word);
+                    }
+                }
 
                 storeCursorAndSelection();
                 popup(target);
@@ -114,6 +140,9 @@ QQC2.Menu {
     }
 
     function __showSpellcheckActions(): bool {
+        if (misspelled !== null) {
+            return __editable();
+        }
         return __editable()
             && spellcheckHighlighter !== null
             && spellcheckHighlighter.active
@@ -151,7 +180,7 @@ QQC2.Menu {
 
         // run action, and free memory
         try {
-            runOnMenuClose = () => {};
+            runOnMenuClose();
         } catch (e) {
             console.error(e);
             console.trace();
@@ -161,6 +190,7 @@ QQC2.Menu {
         // clean up spellchecker
         spellcheckHighlighterInstantiator = null;
         spellcheckSuggestions = [];
+        misspelled = null;
     }
 
     onOpened: {
@@ -179,7 +209,7 @@ QQC2.Menu {
             onClicked: {
                 root.deselectWhenMenuClosed = false;
                 root.runOnMenuClose = () => {
-                    root.spellcheckHighlighter.replaceWord(modelData);
+                    root.replaceMisspelled(modelData);
                 };
             }
         }
@@ -195,10 +225,7 @@ QQC2.Menu {
         visible: root.__showSpellcheckActions() && root.spellcheckSuggestions.length === 0
         action: QQC2.Action {
             enabled: false
-            text: root.spellcheckHighlighter
-                ? KI18n.i18nc("@action:inmenu", 'No Suggestions for "%1"')
-                    .arg(root.spellcheckHighlighter.wordUnderMouse)
-                : ""
+            text: KI18n.i18nc("@action:inmenu", 'No Suggestions for "%1"').arg(root.misspelledWord)
         }
     }
 
@@ -209,15 +236,15 @@ QQC2.Menu {
     QQC2.MenuItem {
         visible: root.__showSpellcheckActions()
         action: QQC2.Action {
-            text: root.spellcheckHighlighter
-                ? KI18n.i18nc("@action:inmenu", 'Add "%1" to Dictionary')
-                    .arg(root.spellcheckHighlighter.wordUnderMouse)
-                : ""
+            text: KI18n.i18nc("@action:inmenu", 'Add "%1" to Dictionary').arg(root.misspelledWord)
 
             onTriggered: {
                 root.deselectWhenMenuClosed = false;
+                const word = root.misspelledWord;
+                const own = root.misspelled !== null;
                 root.runOnMenuClose = () => {
-                    root.spellcheckHighlighter.addWordToDictionary(root.spellcheckHighlighter.wordUnderMouse);
+                    if (own) SpellChecker.addToDictionary(word);
+                    else root.spellcheckHighlighter.addWordToDictionary(word);
                 };
             }
         }
@@ -229,10 +256,25 @@ QQC2.Menu {
             text: KI18n.i18nc("@action:inmenu", "Ignore")
             onTriggered: {
                 root.deselectWhenMenuClosed = false;
+                const word = root.misspelledWord;
+                const own = root.misspelled !== null;
                 root.runOnMenuClose = () => {
-                    root.spellcheckHighlighter.ignoreWord(root.spellcheckHighlighter.wordUnderMouse);
+                    if (own) SpellChecker.ignoreWord(word);
+                    else root.spellcheckHighlighter.ignoreWord(word);
                 };
             }
+        }
+    }
+
+    QQC2.MenuItem {
+        // Marknote's own spell checking (the Check Spelling setting).
+        visible: root.__editable() && !root.__hasSpellcheckCapability()
+        checkable: true
+        checked: Config.checkSpelling
+        text: KI18n.i18nc("@action:inmenu", "Check Spelling")
+        onToggled: {
+            Config.checkSpelling = checked;
+            Config.save();
         }
     }
 

@@ -3,8 +3,8 @@
 //
 // Comments and suggested edits in the editor (docs/review.md): insertions,
 // deletions and comment anchors are coloured; their markers ({++ … ++}{#id})
-// are dimmed, and in live mode hidden unless the cursor is on them. The review
-// data line at the end of the note is hidden in live mode.
+// are dimmed in the source view and hidden in live mode, where edits keep them
+// whole (directEditing). The review data line is hidden in live mode.
 
 import { Annotation, Facet, RangeSet, StateField, EditorState, Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
@@ -26,7 +26,7 @@ const content = {
 function build(state, live, hiddenOnly = false) {
     const text = state.doc.toString();
     if (!text.includes('{') && !text.includes('marknote-review')) return Decoration.none;
-    const always = live && state.facet(suggestingOn);
+    const always = live; // hidden in every mode, as in Google Docs (docs/review.md)
     const { data } = Review.readData(text);
     const out = [];
     const sel = state.selection.ranges;
@@ -66,7 +66,7 @@ export function reviewMarks(live) {
         update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, live, true) : value),
         provide: (f) => EditorView.atomicRanges.of((view) => view.state.field(f) ?? RangeSet.empty),
     });
-    return [field, atoms];
+    return live ? [field, atoms, directEditing] : [field, atoms];
 }
 
 /** The marker (comment or suggestion) with this ref, for scrolling to it. */
@@ -159,3 +159,31 @@ export function suggestingMode(author) {
         };
     })];
 }
+
+/**
+ * Editing mode (live, not suggesting), with marker syntax hidden: an edit that
+ * would cut syntax in part is made as Review.directEdit says (docs/review.md,
+ * "Editing around markers"). Other edits pass through as they are.
+ */
+const directEditing = EditorState.transactionFilter.of((tr) => {
+    if (!tr.docChanged || tr.annotation(fromSuggesting) || tr.startState.facet(suggestingOn)) return tr;
+    if (!(tr.isUserEvent('input') || tr.isUserEvent('delete'))) return tr;
+    const old = tr.startState.doc.toString();
+    if (!old.includes('{')) return tr;
+    const ranges = [];
+    tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
+    if (ranges.length !== 1) return tr;
+    const { fromA, toA, text: ins } = ranges[0];
+    const dir = tr.isUserEvent('delete.forward') ? 'forward' : 'backward';
+    const res = Review.directEdit(old, fromA, toA, ins, dir);
+    if (!res) return tr;
+    const plain = old.slice(0, fromA) + ins + old.slice(toA);
+    if (res.text === plain) return tr;
+    if (res.text === old) return { selection: { anchor: res.cursor }, scrollIntoView: true };
+    return {
+        changes: changesBetween(old, res.text),
+        selection: { anchor: Math.min(res.cursor, res.text.length) },
+        annotations: [fromSuggesting.of(true), Transaction.userEvent.of(tr.annotation(Transaction.userEvent) ?? 'input')],
+        scrollIntoView: true,
+    };
+});

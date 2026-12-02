@@ -913,6 +913,53 @@ async function demoGoogleDocMenu(browser, errors) {
     await ctx.close();
 }
 
+async function demoEditingMarkers(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Markers');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    // A suggestion written in the source view.
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.waitForSelector('.cm-source');
+    await page.locator('.cm-line').first().click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\n\nPlan B{++ new++}{#s1}\n');
+    const raw = async () => {
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const t = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-live');
+        return t;
+    };
+    await page.getByRole('button', { name: 'Source', exact: true }).click();
+    await page.waitForSelector('.cm-live');
+    // Editing (live): the syntax is hidden, even on the line with the caret.
+    const line = page.locator('.cm-line', { hasText: 'Plan' });
+    await line.click();
+    assert.equal((await line.textContent()).trim(), 'Plan B new');
+    // Backspace at the end deletes the suggestion's last letter, not its syntax; typing goes into it.
+    await page.keyboard.press('End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('at');
+    assert.match(await raw(), /Plan B\{\+\+ neat\+\+\}\{#s1\}/);
+    // Deleting all of its text removes the marker.
+    await line.click();
+    await page.keyboard.press('End');
+    for (let i = 0; i < 5; ++i) await page.keyboard.press('Backspace');
+    assert.match(await raw(), /\nPlan B\n|\nPlan B$/);
+    // Ctrl+F opens the note's search even when the focus is outside the text.
+    await page.click('.note-title');
+    await page.keyboard.press('Control+f');
+    await page.waitForSelector('.cm-search');
+    await ctx.close();
+}
+
 async function demoSuggesting(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 2200, height: 860 } }); // wide: the marked-up line must not wrap (End is per visual line)
     const page = await ctx.newPage();
@@ -1438,7 +1485,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

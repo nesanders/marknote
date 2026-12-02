@@ -49,11 +49,13 @@ void ReviewHighlighter::highlightBlock(const QString &text)
     }
     QTextCharFormat syntax;
     if (m_hide) {
-        // All but invisible: the line reads like the rendered note.
+        // Hidden: no width at all (a tiny font whose glyphs take no room,
+        // measured to leave the line exactly as wide as without the syntax),
+        // so the line reads like the rendered note; the caret steps over it.
         syntax.setForeground(Qt::transparent);
-        syntax.setFontPointSize(1);
-        syntax.setFontLetterSpacingType(QFont::AbsoluteSpacing);
-        syntax.setFontLetterSpacing(-1);
+        syntax.setFontPointSize(0.01);
+        syntax.setFontLetterSpacingType(QFont::PercentageSpacing);
+        syntax.setFontLetterSpacing(0);
     } else {
         syntax.setForeground(m_syntax);
         const qreal base = document() ? document()->defaultFont().pointSizeF() : -1;

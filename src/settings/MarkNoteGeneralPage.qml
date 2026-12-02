@@ -167,6 +167,20 @@ FormCard.FormCardPage {
         FormCard.FormDelegateSeparator {}
 
         FormCard.FormSwitchDelegate {
+            text: i18nc("@option:check", "Check spelling")
+            description: i18nc("@info", "Underline misspelled words while editing, in the system language")
+            checked: Config.checkSpelling
+            onCheckedChanged: {
+                if (Config.checkSpelling !== checked) {
+                    Config.checkSpelling = checked;
+                    Config.save();
+                }
+            }
+        }
+
+        FormCard.FormDelegateSeparator {}
+
+        FormCard.FormSwitchDelegate {
             id: fullWidthSwitch
             text: i18n("Use full editor width for the content")
             checked: Config.fullWidth

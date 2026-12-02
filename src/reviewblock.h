@@ -123,6 +123,32 @@ struct LineBreak {
 /// reopened after it with the same id; at the edge of a marker's text or in
 /// its syntax, the break moves outside the marker.
 LineBreak lineBreakAt(const QString &body, int pos);
+struct DirectResult {
+    QString text;
+    int cursor = 0;
+};
+/// Editing mode with marker syntax hidden (docs/review.md, "Editing around
+/// markers"): the edit "replace [from, to) with insert" made to the text people
+/// see. Marker syntax is never cut in part; a marker whose text is all deleted
+/// goes as a whole; a deletion touching only syntax deletes the next visible
+/// character (after when @p forward, else before). No value when the edit is
+/// outside the note's body.
+std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward = false);
+/// directEdit on a text without a review data line (a block of the editor).
+DirectResult directEditIn(const QString &body, int from, int to, const QString &insert, bool forward = false);
+struct Visible {
+    QString text; ///< what people see of a block's Markdown (soft line breaks as spaces)
+    QList<int> map; ///< for each character of text, its index in the Markdown
+};
+/// The text people see in a block's Markdown: marker syntax and the usual
+/// inline Markdown syntax (emphasis, code ticks, link targets, images, HTML
+/// tags, heading marks, escapes) left out. For finding text in the editor.
+Visible visibleText(const QString &md);
+/// Replaces [from, to) of a block's Markdown, a range of the text people see
+/// (Find › Replace): like directEditIn, and Markdown emphasis/code delimiters
+/// in the range stay balanced (a pair inside it goes, a lone one stays; ones
+/// right at its edges are taken in).
+DirectResult replaceVisible(const QString &md, int from, int to, const QString &insert);
 /// Where the caret goes from @p pos moving one step: past marker syntax ({++, ++}{#id}, …) in one go.
 int skipMarkerSyntax(const QString &text, int pos, bool forward);
 
@@ -168,6 +194,23 @@ public:
     /// The caret position after one step, past hidden marker syntax.
     /// lineBreakAt for a block's text: {text, at}.
     Q_INVOKABLE QVariantMap lineBreakAt(const QString &blockText, int pos) const;
+    /// Editing mode in a block whose marker syntax is hidden: Review::directEditIn, {text, cursor}.
+    /// Review::replaceVisible, {text, cursor}.
+    Q_INVOKABLE QVariantMap replaceVisible(const QString &md, int from, int to, const QString &insert) const;
+    Q_INVOKABLE QVariantMap directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const;
+    /// Whether @p pos lies strictly inside marker syntax (not at its edges).
+    Q_INVOKABLE bool inSyntax(const QString &text, int pos) const;
+    /// Whether [from, to) touches marker syntax.
+    Q_INVOKABLE bool touchesSyntax(const QString &text, int from, int to) const;
+    /// The caret after one step over a character people see (hidden marker
+    /// syntax skipped first); it stays next to the character it passed.
+    Q_INVOKABLE int stepCaret(const QString &text, int pos, bool forward) const;
+    /// Whether [from, to) holds any character outside marker syntax.
+    Q_INVOKABLE bool hasVisible(const QString &text, int from, int to) const;
+    /// [from, to) for the clipboard: the syntax of markers only partly in it left out.
+    Q_INVOKABLE QString copyText(const QString &text, int from, int to) const;
+    /// Copies copyText to the clipboard.
+    Q_INVOKABLE void copyToClipboard(const QString &text, int from, int to) const;
     Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
     Q_INVOKABLE QString clipboardText() const;
 };

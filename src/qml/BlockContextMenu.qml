@@ -37,10 +37,62 @@ QQC2.Menu {
         const t = EditorActions.clipboardTarget;
         root.textTarget = t && b !== null && t.block === b ? t : null;
         root.selectedSuggestions = CommandManager.suggestionsInSelection();
+        const sp = EditorActions.spellTarget;
+        root.spell = sp && b !== null && sp.block === b ? sp : null;
+        EditorActions.spellTarget = null;
+    }
+
+    // The misspelled word right-clicked ({block, start, end, word, suggestions}), or null.
+    property var spell: null
+    function correct(word: string): void {
+        EditorActions.clipboardTarget = { block: root.spell.block, start: root.spell.start, end: root.spell.end };
+        EditorActions.pendingSpelling = word;
+        EditorActions.pendingClipboard = "spell";
+        CommandManager.model.clearSelection();
+        CommandManager.model.requestFocus(root.spell.block, root.spell.start);
     }
 
     // The suggestions whose markers the selection overlaps (refs), to accept or reject at once.
     property var selectedSuggestions: []
+
+    // Spelling: suggestions for the word, then Add to Dictionary / Ignore.
+    Repeater {
+        model: root.spell && !EditorActions.viewing ? root.spell.suggestions : []
+        delegate: QQC2.MenuItem {
+            required property string modelData
+            text: modelData
+            font.bold: true
+            onTriggered: root.correct(modelData)
+        }
+    }
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu spelling", "No Suggestions")
+        visible: root.spell !== null && root.spell.suggestions.length === 0 && !root.spell.noReplace
+        height: visible ? implicitHeight : 0
+        enabled: false
+    }
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu spelling", "Add “%1” to Dictionary", root.spell ? root.spell.word : "")
+        icon.name: "list-add"
+        visible: root.spell !== null
+        height: visible ? implicitHeight : 0
+        onTriggered: SpellChecker.addToDictionary(root.spell.word)
+    }
+
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu spelling", "Ignore")
+        icon.name: "edit-clear-history"
+        visible: root.spell !== null
+        height: visible ? implicitHeight : 0
+        onTriggered: SpellChecker.ignoreWord(root.spell.word)
+    }
+
+    QQC2.MenuSeparator {
+        visible: root.spell !== null
+        height: visible ? implicitHeight : 0
+    }
 
     QQC2.MenuItem {
         text: i18nc("@action:inmenu", "Cut")

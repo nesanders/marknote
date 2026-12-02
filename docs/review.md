@@ -152,6 +152,24 @@ and replied to. Selected text or blocks holding suggestions offer to accept or
 reject every suggestion whose markers the selection touches, as one undo step;
 the Comments panel can accept or reject them all.
 
+## Editing around markers
+
+In the editors' formatted view, marker syntax (`{++`, `++}{#s1}` and so on) is
+hidden in every mode, and the caret steps over it. Edits made directly (not
+suggesting) follow these rules (`directEdit` in the shared code, cases under
+`direct` in `src/autotests/data/review.json`):
+
+- Marker syntax is never cut in part. Backspace or Delete that reaches it
+  deletes the next character people see instead.
+- A marker whose text is all deleted goes as a whole.
+- Typing at either end of a marker's text goes into it; typing at a position
+  inside its syntax goes into its text (opening syntax) or after it (closing
+  syntax).
+- A line break inside a marker's text closes the marker before it and reopens
+  it after, with the same id.
+
+The Markdown source views show the syntax as it is.
+
 ## Display
 
 Open comment anchors are highlighted, and resolved ones are not. Insertions

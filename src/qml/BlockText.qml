@@ -114,6 +114,9 @@ Item {
         visible: !root.editing
         readOnly: true
         selectByMouse: false
+        persistentSelection: true // Find shows its match here
+        selectionColor: Kirigami.Theme.highlightColor
+        selectedTextColor: Kirigami.Theme.highlightedTextColor
         padding: root.padding
         font.pointSize: root.fontSize
         font.bold: root.fontBold
@@ -179,6 +182,7 @@ Item {
             acceptedButtons: Qt.RightButton
             cursorShape: Qt.IBeamCursor
             onClicked: (mouse) => {
+                textEdit.noteSpelling(textEdit.positionAt(mouse.x, mouse.y));
                 textEdit.flushTimer(); // the note as shown, for the menu's review actions
                 textEdit.reportReviewSelection(); // for Add Comment / Suggest Edit in the menu
                 let p = root;
@@ -211,15 +215,22 @@ Item {
             }
         }
 
-        // Review markers styled in the raw text; their syntax all but hidden while suggesting.
+        // Review markers styled in the raw text, their syntax hidden (the
+        // caret steps over it, edits never cut it: directReplace).
         ReviewHighlighter {
             textDocument: textEdit.textDocument
-            hideSyntax: EditorActions.suggesting
+            hideSyntax: true
             insertColor: Kirigami.Theme.positiveTextColor
             deleteColor: Kirigami.Theme.negativeTextColor
             // Opaque, as in the rendered view (a translucent background did not show while editing).
             anchorColor: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35))
             syntaxColor: Kirigami.Theme.disabledTextColor
+        }
+
+        // Misspelled words underlined (the "Check spelling" setting).
+        SpellUnderlines {
+            target: textEdit
+            active: Config.checkSpelling && root.editing
         }
 
         // Suggesting mode: the edit "replace [from, to) with insert" becomes
@@ -241,6 +252,196 @@ Item {
             }
         }
 
+        // Editing mode in a block with review markers, whose syntax is hidden:
+        // the edit "replace [from, to) with insert" made to the text people
+        // see (Review::directEdit, docs/review.md "Editing around markers").
+        function directReplace(from: int, to: int, insert: string, forward: bool): void {
+            const r = ReviewHelper.directInBlock(textEdit.text, from, to, insert, forward);
+            if (r.text !== textEdit.text) {
+                textEdit.internalSet = true;
+                textEdit.text = r.text;
+                textEdit.internalSet = false;
+            }
+            textEdit.caretSnapping = true;
+            textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
+            textEdit.caretSnapping = false;
+            textEdit.lastCaret = textEdit.cursorPosition;
+        }
+        // Replaces [from, to) as the mode wants (a spelling correction).
+        function replaceRange(from: int, to: int, insert: string): void {
+            if (EditorActions.viewing) {
+                return;
+            }
+            if (EditorActions.suggesting) {
+                suggestReplace(from, to, insert, false);
+            } else if (textEdit.hasMarkers) {
+                directReplace(from, to, insert, false);
+            } else {
+                textEdit.remove(from, to);
+                textEdit.insert(from, insert);
+                textEdit.cursorPosition = from + insert.length;
+            }
+        }
+
+        // Whether the block has review markers (their syntax is hidden).
+        readonly property bool hasMarkers: ReviewHelper.hasMarkers(textEdit.text)
+        // The caret never rests inside hidden syntax: it moves on in the
+        // direction it was going (a click or a word jump landing there too).
+        property int lastCaret: 0
+        property bool caretSnapping: false
+        function snapCaret(): void {
+            if (textEdit.caretSnapping || !textEdit.hasMarkers) {
+                textEdit.lastCaret = textEdit.cursorPosition;
+                return;
+            }
+            const pos = textEdit.cursorPosition;
+            if (ReviewHelper.inSyntax(textEdit.text, pos)) {
+                const to = ReviewHelper.skipSyntax(textEdit.text, pos, pos >= textEdit.lastCaret);
+                textEdit.caretSnapping = true;
+                if (textEdit.selectionStart !== textEdit.selectionEnd) {
+                    textEdit.moveCursorSelection(to, TextEdit.SelectCharacters);
+                } else {
+                    textEdit.cursorPosition = to;
+                }
+                textEdit.caretSnapping = false;
+            }
+            textEdit.lastCaret = textEdit.cursorPosition;
+        }
+        // Left/Right (with Shift: the selection) one character people see at a
+        // time, and copying a selection without cutting markers; any mode.
+        function handleHiddenSyntax(event): bool {
+            if (!textEdit.hasMarkers) {
+                return false;
+            }
+            const sel = textEdit.selectionStart !== textEdit.selectionEnd;
+            if (event.matches(StandardKey.Copy)) {
+                if (sel) {
+                    ReviewHelper.copyToClipboard(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+                }
+                return true;
+            }
+            if (event.key !== Qt.Key_Left && event.key !== Qt.Key_Right) {
+                return false;
+            }
+            if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) {
+                return false; // word jumps: Qt's, then snapCaret
+            }
+            const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+            if (!shift && sel) {
+                return false; // collapses the selection
+            }
+            const pos = textEdit.cursorPosition;
+            const next = ReviewHelper.stepCaret(textEdit.text, pos, event.key === Qt.Key_Right);
+            if (next === pos) {
+                return false;
+            }
+            textEdit.caretSnapping = true;
+            if (shift) {
+                textEdit.moveCursorSelection(next, TextEdit.SelectCharacters);
+            } else {
+                textEdit.cursorPosition = next;
+            }
+            textEdit.caretSnapping = false;
+            textEdit.lastCaret = next;
+            return true;
+        }
+        // Editing mode, a block with markers: deletions, and typing over a
+        // selection or inside syntax, go through directReplace. Typing at a
+        // plain caret is Qt's own (the same result).
+        function handleDirect(event): bool {
+            if (EditorActions.suggesting || EditorActions.viewing || !textEdit.hasMarkers) {
+                return false;
+            }
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            const sel = textEdit.selectionStart !== textEdit.selectionEnd;
+            const a = textEdit.selectionStart;
+            const b = textEdit.selectionEnd;
+            const pos = textEdit.cursorPosition;
+            if (event.key === Qt.Key_Backspace) {
+                if (sel) {
+                    directReplace(a, b, "", false);
+                    return true;
+                }
+                if (!ReviewHelper.hasVisible(textEdit.text, 0, pos)) {
+                    textEdit.cursorPosition = 0; // the start of the block: merges, as usual
+                    return false;
+                }
+                directReplace(ctrl ? wordBefore(pos) : ReviewHelper.stepCaret(textEdit.text, pos, false), pos, "", false);
+                return true;
+            }
+            if (event.key === Qt.Key_Delete) {
+                if (sel) {
+                    directReplace(a, b, "", true);
+                    return true;
+                }
+                if (!ReviewHelper.hasVisible(textEdit.text, pos, textEdit.length)) {
+                    textEdit.cursorPosition = textEdit.length; // the end of the block: merges, as usual
+                    return false;
+                }
+                directReplace(pos, ctrl ? wordAfter(pos) : ReviewHelper.stepCaret(textEdit.text, pos, true), "", true);
+                return true;
+            }
+            if (event.matches(StandardKey.Cut)) {
+                smartCut();
+                return true;
+            }
+            if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127
+                    && (sel || ReviewHelper.inSyntax(textEdit.text, pos))) {
+                directReplace(a, b, event.text, false);
+                return true;
+            }
+            return false;
+        }
+
+        function extendAcrossBlocks(event): bool {
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            const pos = textEdit.cursorPosition;
+            const firstLine = textEdit.cursorRectangle.y <= textEdit.positionToRectangle(0).y + 1;
+            const lastLine = textEdit.cursorRectangle.y >= textEdit.positionToRectangle(textEdit.length).y - 1;
+            const atStart = pos === 0 || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, 0, pos));
+            const atEnd = pos === textEdit.length || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, pos, textEdit.length));
+            let delta = 0;
+            if (event.key === Qt.Key_Up && !ctrl && firstLine) delta = -1;
+            else if (event.key === Qt.Key_Down && !ctrl && lastLine) delta = 1;
+            else if (event.key === Qt.Key_Left && !ctrl && atStart) delta = -1;
+            else if (event.key === Qt.Key_Right && !ctrl && atEnd) delta = 1;
+            else if (event.key === Qt.Key_PageUp) delta = -1e6;
+            else if (event.key === Qt.Key_PageDown) delta = 1e6;
+            else if (event.key === Qt.Key_Home && ctrl) delta = -1e6;
+            else if (event.key === Qt.Key_End && ctrl) delta = 1e6;
+            if (delta === 0) {
+                return false;
+            }
+            if (Math.abs(delta) > 1 && event.key !== Qt.Key_Home && event.key !== Qt.Key_End) {
+                delta = 0; // PageUp/PageDown: set below from the view's page size
+            }
+            let p = root;
+            while (p) {
+                if (p.extendBlockSelection) {
+                    if (delta === 0) {
+                        delta = (event.key === Qt.Key_PageUp ? -1 : 1) * p.pageRows;
+                    }
+                    flushTimer();
+                    return p.extendBlockSelection(root.block, pos, delta, !textEdit.lastSavedTextParsed);
+                }
+                p = p.parent;
+            }
+            return false;
+        }
+
+        // Right-click: the misspelled word there, for the context menu's suggestions.
+        function noteSpelling(pos: int): void {
+            EditorActions.spellTarget = null;
+            if (!Config.checkSpelling || pos < 0) {
+                return;
+            }
+            const w = SpellChecker.wordAt(textEdit.text, pos);
+            if (w.word && w.misspelled) {
+                EditorActions.spellTarget = { block: root.block, start: w.start, end: w.end, word: w.word,
+                                              suggestions: SpellChecker.suggestions(w.word) };
+            }
+        }
+
         // Set while the text is changed on purpose (not by typing): the
         // suggesting safety net in onTextChanged leaves those changes alone.
         property bool internalSet: false
@@ -258,6 +459,13 @@ Item {
             }
             if (NavigationController.noteFullPath.toString().length > 0) {
                 const images = NoteMetadata.pastedImages(NavigationController.noteFullPath, NavigationController.notebookPath);
+                if (images.length > 0 && textEdit.hasMarkers && !EditorActions.suggesting) {
+                    const at0 = textEdit.selectionStart;
+                    const pre = at0 > 0 && !/\s/.test(textEdit.text.charAt(at0 - 1)) ? " " : "";
+                    directReplace(at0, textEdit.selectionEnd, pre + images, false);
+                    flushTimer();
+                    return;
+                }
                 if (images.length > 0) {
                     if (textEdit.selectedText.length > 0) {
                         textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
@@ -275,6 +483,11 @@ Item {
                 if (t.length > 0) suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, t, false);
                 return;
             }
+            if (textEdit.hasMarkers) {
+                const c = ReviewHelper.clipboardText();
+                if (c.length > 0) directReplace(textEdit.selectionStart, textEdit.selectionEnd, c, false);
+                return;
+            }
             textEdit.paste();
         }
         // Cut: a suggested deletion while suggesting.
@@ -287,6 +500,13 @@ Item {
                 if (textEdit.selectionStart !== textEdit.selectionEnd) {
                     textEdit.copy();
                     suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, "", false);
+                }
+                return;
+            }
+            if (textEdit.hasMarkers) {
+                if (textEdit.selectionStart !== textEdit.selectionEnd) {
+                    ReviewHelper.copyToClipboard(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+                    directReplace(textEdit.selectionStart, textEdit.selectionEnd, "", false);
                 }
                 return;
             }
@@ -324,13 +544,6 @@ Item {
             }
             if (event.matches(StandardKey.Cut)) {
                 smartCut();
-                return true;
-            }
-            // The caret steps over hidden marker syntax.
-            if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && !ctrl && !(event.modifiers & Qt.ShiftModifier) && !sel) {
-                const fwd = event.key === Qt.Key_Right;
-                const next = fwd ? Math.min(pos + 1, textEdit.length) : Math.max(pos - 1, 0);
-                textEdit.cursorPosition = ReviewHelper.skipSyntax(textEdit.text, next, fwd);
                 return true;
             }
             if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
@@ -405,7 +618,15 @@ Item {
         }
         onSelectionStartChanged: textEdit.caretMoved()
         onSelectionEndChanged: textEdit.caretMoved()
-        onCursorPositionChanged: textEdit.caretMoved()
+        onCursorPositionChanged: {
+            // Later: while typing, the caret moves before the text property follows.
+            if (textEdit.hasMarkers && !textEdit.caretSnapping) {
+                Qt.callLater(textEdit.snapCaret);
+            } else {
+                textEdit.lastCaret = textEdit.cursorPosition;
+            }
+            textEdit.caretMoved();
+        }
         function caretMoved(): void {
             if (!root.editing) {
                 return;
@@ -424,6 +645,10 @@ Item {
             }
             EditorActions.pendingClipboard = "";
             textEdit.select(Math.min(t.start, textEdit.length), Math.min(t.end, textEdit.length));
+            if (what === "spell") {
+                textEdit.replaceRange(Math.min(t.start, textEdit.length), Math.min(t.end, textEdit.length), EditorActions.pendingSpelling);
+                return;
+            }
             if (what === "paste") textEdit.smartPaste();
             else if (what === "cut") textEdit.smartCut();
             else textEdit.copy();
@@ -463,6 +688,11 @@ Item {
             // docs/review.md): one it falls inside is closed before it and
             // reopened after it, or the break moves just outside it.
             if (event.modifiers & Qt.ShiftModifier) {
+                if (textEdit.hasMarkers && !EditorActions.suggesting) {
+                    textEdit.directReplace(textEdit.selectionStart, textEdit.selectionEnd, "\n", false);
+                    event.accepted = true;
+                    return;
+                }
                 if (EditorActions.suggesting) {
                     textEdit.suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, "\n", false);
                     event.accepted = true;
@@ -479,6 +709,10 @@ Item {
                 return;
             }
 
+            // Enter over a selection in a block with markers: the selection goes first (without cutting markers).
+            if (textEdit.hasMarkers && !EditorActions.suggesting && textEdit.selectionStart !== textEdit.selectionEnd) {
+                textEdit.directReplace(textEdit.selectionStart, textEdit.selectionEnd, "", false);
+            }
             flushTimer();
             const br = ReviewHelper.lineBreakAt(textEdit.text, textEdit.cursorPosition);
             const blockText = br.text;
@@ -528,6 +762,18 @@ Item {
             // Ctrl+V: images as images, text as text (or a suggestion); see smartPaste.
             if (event.matches(StandardKey.Paste)) {
                 textEdit.smartPaste();
+                event.accepted = true;
+                return;
+            }
+
+            // Hidden review marker syntax: the caret steps over it, copying keeps markers whole.
+            if (textEdit.handleHiddenSyntax(event)) {
+                event.accepted = true;
+                return;
+            }
+
+            // Editing a block with markers: edits never cut their syntax.
+            if (textEdit.handleDirect(event)) {
                 event.accepted = true;
                 return;
             }
@@ -589,6 +835,14 @@ Item {
                     event.accepted = true;
                     return;
                 }
+            }
+
+            // Shift+arrows past the block's first/last line or its start/end
+            // (and Shift+PageUp/PageDown, Ctrl+Shift+Home/End) select whole
+            // blocks from this one on (BlockView.extendBlockSelection).
+            if ((event.modifiers & Qt.ShiftModifier) && !(event.modifiers & Qt.AltModifier) && textEdit.extendAcrossBlocks(event)) {
+                event.accepted = true;
+                return;
             }
 
             if (event.key === Qt.Key_Backtab) {
@@ -667,8 +921,45 @@ Item {
         }
     }
 
+    // Find in the note: the current match, selected where it shows (the
+    // rendered text, or the Markdown while the block is being edited).
+    function showSearchMatch(): void {
+        const m = root.model ? root.model.searchMatch : null;
+        if (!m || !m.term || m.row >= 0 || root.model.searchMatchedBlock !== root.block) {
+            textView.deselect();
+            return;
+        }
+        if (root.editing) {
+            textEdit.select(Math.min(m.mdStart, textEdit.length), Math.min(m.mdEnd, textEdit.length));
+            return;
+        }
+        const plain = textView.getText(0, textView.length).replace(/\u2028|\u2029|\n/g, " ").toLowerCase();
+        const term = m.term.toLowerCase();
+        let at = -1;
+        let from = 0;
+        for (let k = 0; k <= m.occurrence; ++k) {
+            at = plain.indexOf(term, from);
+            if (at < 0) {
+                break;
+            }
+            from = at + term.length;
+        }
+        if (at < 0) {
+            at = plain.indexOf(term); // the rendering differs: the first one
+        }
+        if (at >= 0) {
+            textView.select(at, at + term.length);
+        } else {
+            textView.deselect();
+        }
+    }
+
     Connections {
         target: model
+
+        function onSearchMatchedBlockChanged() {
+            root.showSearchMatch();
+        }
 
         function onReviewSelectionFlushRequested() {
             if (root.editing && textEdit.activeFocus) {
@@ -681,7 +972,7 @@ Item {
                 root.editing = true;
 
                 if (cursorPosition >= 0) {
-                    textEdit.cursorPosition = cursorPosition;
+                    textEdit.cursorPosition = Math.min(cursorPosition, textEdit.length);
                 }
 
                 textEdit.forceActiveFocus();
@@ -697,6 +988,9 @@ Item {
                 textEdit.cursorPosition = model.focusedBlockCursorPos();
 
                 textEdit.forceActiveFocus();
+            }
+            if (root && root.model && root.model.searchMatchedBlock === root.block) {
+                root.showSearchMatch();
             }
         })
     }

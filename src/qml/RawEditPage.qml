@@ -10,8 +10,8 @@ import QtQuick.Layouts
 import QtQuick
 
 import org.kde.kirigami as Kirigami
-import org.kde.marknote
 import org.kde.syntaxhighlighting
+import org.kde.marknote
 
 EditPage {
     id: root
@@ -58,6 +58,12 @@ EditPage {
                     duration: Kirigami.Units.longDuration
                     easing.type: Easing.OutInQuart
                 }
+            }
+
+            // Misspelled words underlined (the "Check spelling" setting).
+            SpellUnderlines {
+                target: textArea
+                source: true
             }
 
             HoverHandler {
@@ -162,7 +168,7 @@ EditPage {
                         point,
                         textArea,
                         /*spellcheckHighlighterInstantiator*/ null,
-                        /*mousePosition*/ null,
+                        /*mousePosition*/ point.position,
                     );
                 }
             }

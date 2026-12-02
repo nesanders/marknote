@@ -80,6 +80,142 @@ Item {
         onActivated: EditorActions.copyAction.trigger()
     }
 
+    Shortcut {
+        sequences: [StandardKey.Cut]
+        enabled: EditorActions.copyAction.enabled && !EditorActions.viewing
+        onActivated: {
+            EditorActions.copyAction.trigger();
+            EditorActions.deleteBlockAction.trigger();
+        }
+    }
+
+    // Keyboard selection across blocks (Shift+Up/Down at a block's first/last
+    // line, Shift+Left/Right at its start/end, Shift+PageUp/PageDown,
+    // Ctrl+Shift+Home/End): whole top-level blocks are selected, from the
+    // block the selection started in (the anchor) to the moving end.
+    property int kbAnchor: -1
+    property int kbCursor: -1
+    property var kbAnchorBlock: null
+    property int kbAnchorPos: 0
+    readonly property int pageRows: Math.max(1, Math.round(blockListView.height / (Kirigami.Units.gridUnit * 2.5)))
+
+    /// From a text block being edited: starts a selection of blocks @p delta rows on (±Infinity: the note's start/end).
+    /// @p reparsed: the block has edits that leaving it parses (it is replaced).
+    function extendBlockSelection(block, cursorPos: int, delta: real, reparsed: bool): bool {
+        const m = richDocumentHandler ? richDocumentHandler.treeModel : null;
+        if (!m) {
+            return false;
+        }
+        const row = m.topLevelRow(block);
+        if (row < 0) {
+            return false;
+        }
+        // Leave the block first: its edits are committed (and parsed) now.
+        m.clearFocus();
+        root.forceActiveFocus();
+        root.kbAnchor = row;
+        root.kbAnchorBlock = reparsed ? m.edgeBlockOfRow(row, false) : block;
+        root.kbAnchorPos = cursorPos;
+        root.kbCursor = Math.max(0, Math.min(m.topLevelCount() - 1, row + delta));
+        root.applyKeyboardSelection();
+        return true;
+    }
+    function applyKeyboardSelection(): void {
+        const m = richDocumentHandler.treeModel;
+        const a = Math.min(root.kbAnchor, root.kbCursor);
+        const b = Math.max(root.kbAnchor, root.kbCursor);
+        const rows = [];
+        for (let i = a; i <= b; ++i) {
+            rows.push(i);
+        }
+        m.selectedIndices = rows;
+        blockListView.positionViewAtIndex(root.kbCursor, ListView.Contain);
+    }
+    function endKeyboardSelection(row: int, atEnd: bool): void {
+        const m = richDocumentHandler.treeModel;
+        root.kbAnchor = -1;
+        m.clearSelection();
+        const target = m.edgeBlockOfRow(row, atEnd);
+        if (target) {
+            m.requestFocus(target, atEnd ? 1e9 : 0);
+        }
+    }
+
+    Keys.onPressed: (event) => {
+        const m = richDocumentHandler ? richDocumentHandler.treeModel : null;
+        if (!m || !m.hasSelection) {
+            return;
+        }
+        if (root.kbAnchor < 0) {
+            // A selection made with the mouse: extend it from its ends.
+            const sel = m.selectedIndices;
+            if (sel.length === 0) {
+                return;
+            }
+            root.kbAnchor = Math.min(...sel);
+            root.kbCursor = Math.max(...sel);
+            root.kbAnchorBlock = null;
+        }
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+        const last = m.topLevelCount() - 1;
+        let delta = 0;
+        if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) delta = -1;
+        else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) delta = 1;
+        else if (event.key === Qt.Key_PageUp) delta = -root.pageRows;
+        else if (event.key === Qt.Key_PageDown) delta = root.pageRows;
+        else if (event.key === Qt.Key_Home && ctrl) delta = -last - 1;
+        else if (event.key === Qt.Key_End && ctrl) delta = last + 1;
+        if (delta !== 0 && shift) {
+            const next = Math.max(0, Math.min(last, root.kbCursor + delta));
+            if (next === root.kbAnchor && root.kbCursor !== root.kbAnchor && root.kbAnchorBlock) {
+                // Back to where it started: the caret goes back in there.
+                const b = root.kbAnchorBlock;
+                const pos = root.kbAnchorPos;
+                root.kbAnchor = -1;
+                m.clearSelection();
+                m.requestFocus(b, pos);
+            } else {
+                root.kbCursor = next;
+                root.applyKeyboardSelection();
+            }
+            event.accepted = true;
+            return;
+        }
+        if (delta !== 0 && !shift && !ctrl) {
+            // A plain arrow ends the selection at its start or end.
+            const a = Math.min(root.kbAnchor, root.kbCursor);
+            const b = Math.max(root.kbAnchor, root.kbCursor);
+            root.endKeyboardSelection(delta < 0 ? a : b, delta > 0);
+            event.accepted = true;
+            return;
+        }
+        // Typing replaces the selected blocks with a paragraph holding the text.
+        if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+            event.accepted = true;
+            if (EditorActions.viewing) {
+                return;
+            }
+            if (EditorActions.suggesting) {
+                EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
+                return;
+            }
+            const blocks = m.selectedBlocks();
+            root.kbAnchor = -1;
+            CommandManager.insertParagraphBelow(blocks[blocks.length - 1], event.text);
+            CommandManager.removeBlocks(blocks);
+        }
+    }
+
+    Connections {
+        target: richDocumentHandler ? richDocumentHandler.treeModel : null
+        function onHasSelectionChanged() {
+            if (!richDocumentHandler.treeModel.hasSelection) {
+                root.kbAnchor = -1;
+            }
+        }
+    }
+
     property Item activeItem: root.Window.activeFocusItem
     
     onActiveItemChanged: {

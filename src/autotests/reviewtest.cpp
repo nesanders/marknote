@@ -122,6 +122,68 @@ private Q_SLOTS:
         QCOMPARE(r.at, expected[u"at"_s].toInt());
     }
 
+    void direct_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"direct"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void direct()
+    {
+        QFETCH(QJsonObject, testCase);
+        const auto r = Review::directEdit(testCase[u"input"_s].toString(), testCase[u"from"_s].toInt(), testCase[u"to"_s].toInt(),
+                                          testCase[u"insert"_s].toString(), testCase[u"dir"_s].toString() == u"forward"_s);
+        const QJsonValue expected = testCase[u"expected"_s];
+        if (expected.isNull()) {
+            QVERIFY(!r);
+            return;
+        }
+        QVERIFY(r);
+        QCOMPARE(r->text, expected[u"text"_s].toString());
+        QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
+    }
+
+    // Find in the block editor: matches in the text people see, replaced without cutting syntax.
+    void findReplace_data()
+    {
+        QTest::addColumn<QString>("md");
+        QTest::addColumn<QString>("visible");
+        QTest::addColumn<QString>("term");
+        QTest::addColumn<QString>("replacement");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("in a suggestion") << u"M recommends B{++ Test suggestion++}{#s1} and more"_s << u"M recommends B Test suggestion and more"_s
+                                         << u"test suggestion"_s << u"Z"_s << u"M recommends B{++ Z++}{#s1} and more"_s;
+        QTest::newRow("across a suggestion") << u"M recommends B{++ Test suggestion++}{#s1} and more"_s << u"M recommends B Test suggestion and more"_s
+                                             << u"B Test"_s << u"Q"_s << u"M recommends Q{++ suggestion++}{#s1} and more"_s;
+        QTest::newRow("bold half in") << u"Another **Test** suggestion: x"_s << u"Another Test suggestion: x"_s << u"test suggestion"_s << u"REPL"_s
+                                      << u"Another REPL: x"_s;
+        QTest::newRow("emphasis at the end") << u"test *suggestion* here"_s << u"test suggestion here"_s << u"test suggestion"_s << u"Z"_s << u"Z here"_s;
+        QTest::newRow("a lone delimiter stays") << u"a **bold text** b"_s << u"a bold text b"_s << u"text b"_s << u"Y"_s << u"a **bold Y**"_s;
+        QTest::newRow("link text") << u"see [the docs](https://example.com) now"_s << u"see the docs now"_s << u"the docs"_s << u"it"_s
+                                   << u"see [it](https://example.com) now"_s;
+        QTest::newRow("heading") << u"## Title here"_s << u"Title here"_s << u"title"_s << u"Name"_s << u"## Name here"_s;
+    }
+
+    void findReplace()
+    {
+        QFETCH(QString, md);
+        QFETCH(QString, visible);
+        QFETCH(QString, term);
+        QFETCH(QString, replacement);
+        QFETCH(QString, expected);
+        const Review::Visible v = Review::visibleText(md);
+        QCOMPARE(v.text, visible);
+        const qsizetype at = v.text.indexOf(term, 0, Qt::CaseInsensitive);
+        QVERIFY(at >= 0);
+        const int from = v.map.at(at);
+        const int to = v.map.at(at + term.size() - 1) + 1;
+        QCOMPARE(Review::replaceVisible(md, from, to, replacement).text, expected);
+    }
+
     void marks_data()
     {
         QTest::addColumn<QJsonObject>("testCase");

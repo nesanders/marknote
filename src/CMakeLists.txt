@@ -101,6 +101,7 @@ ecm_add_qml_module(marknote_static
         qml/BlockCode.qml
         qml/BlockTable.qml
         qml/BlockText.qml
+        qml/SpellUnderlines.qml
         qml/BlockTableCell.qml
         qml/BlockTodo.qml
         qml/BlockDatabase.qml
@@ -155,6 +156,7 @@ ecm_add_qml_module(marknote_static
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
         reviewhighlighter.h reviewhighlighter.cpp
+        spellcheck.h spellcheck.cpp
         gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
         gdocs/gdocsproject.h gdocs/gdocsproject.cpp
         gdocs/gdocsdoc.h gdocs/gdocsdoc.cpp
@@ -222,6 +224,7 @@ target_link_libraries(marknote_static
         KF6::ColorScheme
         KF6::Mime
         KF6::ItemModels
+        KF6::SonnetCore
         KirigamiApp
         KirigamiAddonsStatefulApp
         settingsplugin
