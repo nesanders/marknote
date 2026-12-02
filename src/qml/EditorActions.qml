@@ -72,6 +72,10 @@ Item {
     // focus back and run the action (pendingClipboard: "cut", "copy", "paste").
     property var clipboardTarget: null
     property string pendingClipboard: ""
+    // The misspelled word right-clicked in a text block ({block, start, end,
+    // word, suggestions}) and the correction chosen (pendingClipboard "spell").
+    property var spellTarget: null
+    property string pendingSpelling: ""
     /// The editor's mode, like Google Docs: "editing" (the default on every
     /// launch), "suggesting" (docs/review.md: edits in text blocks become
     /// suggestions) or "viewing" (read-only; comments can still be added).

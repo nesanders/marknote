@@ -136,6 +136,14 @@ Item {
             acceptedButtons: Qt.RightButton
             cursorShape: Qt.IBeamCursor
             onClicked: (mouse) => {
+                // A misspelled word there: Add to Dictionary / Ignore in the menu.
+                EditorActions.spellTarget = null;
+                if (Config.checkSpelling) {
+                    const w = SpellChecker.wordAt(textEdit.text, textEdit.positionAt(mouse.x, mouse.y));
+                    if (w.word && w.misspelled) {
+                        EditorActions.spellTarget = { block: root.block, start: w.start, end: w.end, word: w.word, suggestions: [], noReplace: true };
+                    }
+                }
                 let p = root;
                 while (p) {
                     if (p.openContextMenu) {
@@ -145,6 +153,12 @@ Item {
                     p = p.parent;
                 }
             }
+        }
+
+        // Misspelled words underlined (the "Check spelling" setting).
+        SpellUnderlines {
+            target: textEdit
+            active: Config.checkSpelling && root.editing
         }
 
         property bool isProgrammaticUpdate: false

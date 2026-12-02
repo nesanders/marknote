@@ -402,6 +402,17 @@ QtObject {
         onTriggered: root.setDensity(2)
     }
 
+    property Kirigami.Action checkSpelling: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Check Spelling")
+        icon.name: "tools-check-spelling"
+        checkable: true
+        checked: Config.checkSpelling
+        onTriggered: {
+            Config.checkSpelling = !Config.checkSpelling;
+            Config.save();
+        }
+    }
+
     property Kirigami.Action searchContents: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Filter Searches Note Text")
         icon.name: "document-preview"

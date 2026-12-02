@@ -238,6 +238,7 @@ Controls.MenuBar {
         title: KI18n.i18nc("@title:menu", "&Settings")
 
         Controls.MenuItem { action: root.actions.showMenubar }
+        Controls.MenuItem { action: root.actions.checkSpelling }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.autoSync }
         Controls.Menu {
