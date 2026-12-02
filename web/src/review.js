@@ -773,3 +773,73 @@ function mergeOwn(body, data, author, newId) {
 function scanWithCursor(body) {
     return parseMarks(body).filter((m) => m.type !== 'comment');
 }
+
+/**
+ * Editing mode, with marker syntax hidden: the edit "replace [from, to) with
+ * insert" made to the text people see (docs/review.md, "Editing around
+ * markers"). Marker syntax is never cut in part. A marker whose text is all
+ * deleted goes as a whole; a deletion that only touches syntax deletes the
+ * next character people see in `dir` instead ('backward' or 'forward').
+ * Typing next to a marker's text goes into it; typing in its syntax goes before
+ * or after the marker. Line breaks never split a marker (lineBreakAt).
+ * Returns {text, cursor}, or null when the edit is outside the note's body.
+ */
+export function directEdit(text, from, to, insert, dir = 'backward') {
+    const { body, data } = split(text);
+    if (from > to) [from, to] = [to, from];
+    if (to > body.length) return null;
+    if (insert.includes('\n')) {
+        const parts = insert.replace(/\r/g, '').split('\n');
+        let r = directEdit(text, from, to, parts[0], dir);
+        for (let i = 1; i < parts.length; ++i) {
+            const s = split(r.text);
+            // A break inside markers' text reopens them on the next line: go on in there.
+            const reopened = parseMarks(s.body).filter((m) => m.from < r.cursor && r.cursor < m.to).reduce((n, m) => n + (m.from - m.start), 0);
+            const br = lineBreakAt(s.body, r.cursor);
+            const t = join(br.text.slice(0, br.at) + '\n' + br.text.slice(br.at), s.data);
+            r = directEdit(t, br.at + 1 + reopened, br.at + 1 + reopened, parts[i], dir);
+        }
+        return r;
+    }
+    const marks = parseMarks(body);
+    const syntaxOf = (p) => marks.find((m) => (p >= m.start && p < m.from) || (p >= m.to && p < m.end)) ?? null;
+    if (from === to) {
+        // Typing: out of any syntax (the innermost marker decides).
+        let pos = from;
+        for (let guard = 0; guard < 10; ++guard) {
+            const m = marks.filter((x) => (pos > x.start && pos < x.from) || (pos > x.to && pos < x.end))
+                .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
+            if (!m) break;
+            pos = pos < m.from ? m.from : m.end;
+        }
+        return { text: join(body.slice(0, pos) + insert + body.slice(pos), data), cursor: pos + insert.length };
+    }
+    const del = new Set();
+    for (let p = from; p < to; ++p) if (!syntaxOf(p)) del.add(p);
+    if (!del.size) {
+        // Only syntax: the next character people see.
+        let p = dir === 'forward' ? to : from - 1;
+        while (p >= 0 && p < body.length && syntaxOf(p)) p += dir === 'forward' ? 1 : -1;
+        if (p < 0 || p >= body.length) return { text, cursor: dir === 'forward' ? to : from };
+        del.add(p);
+    }
+    // Markers left with no text go as a whole (inner ones first: their syntax is an anchor's text).
+    for (const m of [...marks].sort((a, b) => (a.end - a.start) - (b.end - b.start))) {
+        let empty = true;
+        for (let p = m.from; p < m.to && empty; ++p) if (!del.has(p)) empty = false;
+        if (!empty) continue;
+        for (let p = m.start; p < m.end; ++p) del.add(p);
+    }
+    // The insertion goes where the first deleted character was.
+    const first = Math.min(...del);
+    let out = '';
+    let cursor = 0;
+    for (let p = 0; p <= body.length; ++p) {
+        if (p === first) {
+            out += insert;
+            cursor = out.length;
+        }
+        if (p < body.length && !del.has(p)) out += body[p];
+    }
+    return { text: join(out, data), cursor };
+}

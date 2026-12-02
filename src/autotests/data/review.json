@@ -1084,5 +1084,139 @@
         "at": 25
       }
     }
+  ],
+  "direct": [
+    {
+      "name": "Backspace after a marker deletes its last character, not its syntax",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 18,
+      "to": 19,
+      "insert": "",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++ ne++}{#s1}Tes x\n",
+        "cursor": 10
+      }
+    },
+    {
+      "name": "Delete before a marker deletes its first character",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 4,
+      "to": 5,
+      "insert": "",
+      "dir": "forward",
+      "expected": {
+        "text": "Hi B{++new++}{#s1}Tes x\n",
+        "cursor": 7
+      }
+    },
+    {
+      "name": "typing at the end of a marker text goes into it",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 11,
+      "to": 11,
+      "insert": "er",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++ newer++}{#s1}Tes x\n",
+        "cursor": 13
+      }
+    },
+    {
+      "name": "typing in closing syntax goes after the marker",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 13,
+      "to": 13,
+      "insert": "Z",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++ new++}{#s1}ZTes x\n",
+        "cursor": 20
+      }
+    },
+    {
+      "name": "typing in opening syntax goes into the text",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 5,
+      "to": 5,
+      "insert": "Z",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++Z new++}{#s1}Tes x\n",
+        "cursor": 8
+      }
+    },
+    {
+      "name": "deleting all of a marker text removes the marker",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 7,
+      "to": 11,
+      "insert": "",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi BTes x\n",
+        "cursor": 4
+      }
+    },
+    {
+      "name": "a selection over part of a marker keeps its syntax",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 3,
+      "to": 9,
+      "insert": "",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi {++ew++}{#s1}Tes x\n",
+        "cursor": 3
+      }
+    },
+    {
+      "name": "a selection over a whole marker and more, replaced",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 3,
+      "to": 22,
+      "insert": "Bob",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi Bob x\n",
+        "cursor": 6
+      }
+    },
+    {
+      "name": "the review data line is kept",
+      "input": "Hi B{++ new++}{#s1}Tes x\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "from": 18,
+      "to": 19,
+      "insert": "",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++ ne++}{#s1}Tes x\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "cursor": 10
+      }
+    },
+    {
+      "name": "a line break inside a marker text splits the marker",
+      "input": "Hi B{++ new++}{#s1}Tes x\n",
+      "from": 9,
+      "to": 9,
+      "insert": "a\nb",
+      "dir": "backward",
+      "expected": {
+        "text": "Hi B{++ na++}{#s1}\n{++bew++}{#s1}Tes x\n",
+        "cursor": 23
+      }
+    },
+    {
+      "name": "in an anchor: a suggestion inside it",
+      "input": "A {==x {++new++}{#s1} y==}{#c1}\n",
+      "from": 9,
+      "to": 12,
+      "insert": "",
+      "dir": "backward",
+      "expected": {
+        "text": "A {==x {++w++}{#s1} y==}{#c1}\n",
+        "cursor": 10
+      }
+    }
   ]
 }
