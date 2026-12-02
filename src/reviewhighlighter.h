@@ -12,7 +12,7 @@
 /// Styles comment and suggestion markers (docs/review.md) in the raw text of
 /// a block being edited: insertions underlined, deletions struck through, both
 /// in the suggestion colour; anchors tinted; the marker syntax ({++, ++}{#id}…)
-/// dimmed, or all but hidden while suggesting.
+/// hidden (no width at all; the block editor) or dimmed.
 class ReviewHighlighter : public QSyntaxHighlighter
 {
     Q_OBJECT
@@ -41,7 +41,7 @@ protected:
 
 private:
     QPointer<QQuickTextDocument> m_document;
-    bool m_hide = false;
+    bool m_hide = true;
     QColor m_insert = QColor(0x1d, 0x83, 0x48);
     QColor m_delete = QColor(0xc0, 0x39, 0x2b);
     QColor m_anchor = QColor(246, 191, 38, 70);

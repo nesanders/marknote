@@ -1561,6 +1561,94 @@ int ReviewHelper::skipSyntax(const QString &text, int pos, bool forward) const
     return Review::skipMarkerSyntax(text, pos, forward);
 }
 
+namespace
+{
+QList<bool> syntaxMask(const QString &text)
+{
+    QList<bool> mask(text.size(), false);
+    if (!text.contains(u'{')) {
+        return mask;
+    }
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        for (int p = m.start; p < m.from; ++p) {
+            mask[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            mask[p] = true;
+        }
+    }
+    return mask;
+}
+}
+
+int ReviewHelper::stepCaret(const QString &text, int pos, bool forward) const
+{
+    const QList<bool> mask = syntaxMask(text);
+    int p = std::clamp(pos, 0, int(text.size()));
+    if (forward) {
+        while (p < text.size() && mask.at(p)) {
+            ++p;
+        }
+        if (p < text.size()) {
+            p += (text.at(p).isHighSurrogate() && p + 1 < text.size()) ? 2 : 1;
+        }
+    } else {
+        while (p > 0 && mask.at(p - 1)) {
+            --p;
+        }
+        if (p > 0) {
+            p -= (text.at(p - 1).isLowSurrogate() && p > 1) ? 2 : 1;
+        }
+    }
+    return p;
+}
+
+bool ReviewHelper::hasVisible(const QString &text, int from, int to) const
+{
+    const QList<bool> mask = syntaxMask(text);
+    from = std::clamp(from, 0, int(text.size()));
+    to = std::clamp(to, 0, int(text.size()));
+    for (int p = from; p < to; ++p) {
+        if (!mask.at(p)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString ReviewHelper::copyText(const QString &text, int from, int to) const
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(text.size()));
+    to = std::clamp(to, 0, int(text.size()));
+    QList<bool> drop(text.size(), false);
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if (m.start >= from && m.end <= to) {
+            continue; // whole: kept as it is
+        }
+        for (int p = m.start; p < m.from; ++p) {
+            drop[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            drop[p] = true;
+        }
+    }
+    QString out;
+    for (int p = from; p < to; ++p) {
+        if (!drop.at(p)) {
+            out += text.at(p);
+        }
+    }
+    return out;
+}
+
+void ReviewHelper::copyToClipboard(const QString &text, int from, int to) const
+{
+    QGuiApplication::clipboard()->setText(copyText(text, from, to));
+}
+
 QString ReviewHelper::clipboardText() const
 {
     return QGuiApplication::clipboard()->text();

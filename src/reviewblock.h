@@ -187,6 +187,15 @@ public:
     Q_INVOKABLE bool inSyntax(const QString &text, int pos) const;
     /// Whether [from, to) touches marker syntax.
     Q_INVOKABLE bool touchesSyntax(const QString &text, int from, int to) const;
+    /// The caret after one step over a character people see (hidden marker
+    /// syntax skipped first); it stays next to the character it passed.
+    Q_INVOKABLE int stepCaret(const QString &text, int pos, bool forward) const;
+    /// Whether [from, to) holds any character outside marker syntax.
+    Q_INVOKABLE bool hasVisible(const QString &text, int from, int to) const;
+    /// [from, to) for the clipboard: the syntax of markers only partly in it left out.
+    Q_INVOKABLE QString copyText(const QString &text, int from, int to) const;
+    /// Copies copyText to the clipboard.
+    Q_INVOKABLE void copyToClipboard(const QString &text, int from, int to) const;
     Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
     Q_INVOKABLE QString clipboardText() const;
 };
