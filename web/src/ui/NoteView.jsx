@@ -67,6 +67,19 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         }, 50);
         return () => clearTimeout(t);
     }, [editing]);
+    // Ctrl+F while editing opens the note's search, wherever the focus is (the
+    // editor handles it itself; reading, the browser's own find works on the page).
+    useEffect(() => {
+        if (!editing) return undefined;
+        const key = (e) => {
+            if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return;
+            if (!viewRef.current || e.target.closest?.('.cm-editor, input, textarea, select, [role="dialog"]')) return;
+            e.preventDefault();
+            actions.find(viewRef.current);
+        };
+        document.addEventListener('keydown', key);
+        return () => document.removeEventListener('keydown', key);
+    }, [editing]);
     const articleRef = useRef(null);
     const fileInput = useRef(null);
     const attachInput = useRef(null);
