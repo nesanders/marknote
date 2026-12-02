@@ -136,6 +136,19 @@ struct DirectResult {
 std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward = false);
 /// directEdit on a text without a review data line (a block of the editor).
 DirectResult directEditIn(const QString &body, int from, int to, const QString &insert, bool forward = false);
+struct Visible {
+    QString text; ///< what people see of a block's Markdown (soft line breaks as spaces)
+    QList<int> map; ///< for each character of text, its index in the Markdown
+};
+/// The text people see in a block's Markdown: marker syntax and the usual
+/// inline Markdown syntax (emphasis, code ticks, link targets, images, HTML
+/// tags, heading marks, escapes) left out. For finding text in the editor.
+Visible visibleText(const QString &md);
+/// Replaces [from, to) of a block's Markdown, a range of the text people see
+/// (Find › Replace): like directEditIn, and Markdown emphasis/code delimiters
+/// in the range stay balanced (a pair inside it goes, a lone one stays; ones
+/// right at its edges are taken in).
+DirectResult replaceVisible(const QString &md, int from, int to, const QString &insert);
 /// Where the caret goes from @p pos moving one step: past marker syntax ({++, ++}{#id}, …) in one go.
 int skipMarkerSyntax(const QString &text, int pos, bool forward);
 
@@ -182,6 +195,8 @@ public:
     /// lineBreakAt for a block's text: {text, at}.
     Q_INVOKABLE QVariantMap lineBreakAt(const QString &blockText, int pos) const;
     /// Editing mode in a block whose marker syntax is hidden: Review::directEditIn, {text, cursor}.
+    /// Review::replaceVisible, {text, cursor}.
+    Q_INVOKABLE QVariantMap replaceVisible(const QString &md, int from, int to, const QString &insert) const;
     Q_INVOKABLE QVariantMap directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const;
     /// Whether @p pos lies strictly inside marker syntax (not at its edges).
     Q_INVOKABLE bool inSyntax(const QString &text, int pos) const;

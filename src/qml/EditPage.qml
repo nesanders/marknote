@@ -172,8 +172,13 @@ Kirigami.Page {
         }
     }
 
+    // Whether Replace works on this page itself (the block editor replaces in
+    // the text people see: RichDocumentHandler.replaceRequested), rather than
+    // switching to the Markdown source.
+    property bool replacesInPlace: false
+
     function openReplace(): void {
-        if (!NavigationController.sourceMode) {
+        if (!NavigationController.sourceMode && !root.replacesInPlace) {
             root.forceActiveFocus();
             root.document.saveAs(root.noteFullPath);
             root.saved = true;
@@ -220,7 +225,7 @@ Kirigami.Page {
     }
 
     function toggleReplace(): void {
-        if (!NavigationController.sourceMode) {
+        if (!NavigationController.sourceMode && !root.replacesInPlace) {
             root.openReplace();
             return;
         }

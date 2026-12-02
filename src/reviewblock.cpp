@@ -1405,6 +1405,136 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
     return {out, cursor};
 }
 
+Visible visibleText(const QString &md)
+{
+    QList<bool> drop(md.size(), false);
+    const auto dropRange = [&](qsizetype a, qsizetype b) {
+        for (qsizetype i = std::max<qsizetype>(0, a); i < std::min<qsizetype>(b, md.size()); ++i) {
+            drop[i] = true;
+        }
+    };
+    if (md.contains(u'{')) {
+        for (const Mark &m : parseMarks(md)) {
+            dropRange(m.start, m.from);
+            dropRange(m.to, m.end);
+        }
+    }
+    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)]*\\)"_s);
+    static const QRegularExpression link(u"(\\[)[^\\]]*(\\]\\([^)]*\\))"_s);
+    static const QRegularExpression syntax(u"\\[\\[|\\]\\]|</?[A-Za-z][^>]*>|^#{1,6}[ \\t]+|\\*+|~~|`+|\\\\(?=[!-/:-@\\[-`{-~])|(?<![\\p{L}\\p{N}])_+|_+(?![\\p{L}\\p{N}])"_s,
+                                          QRegularExpression::MultilineOption | QRegularExpression::UseUnicodePropertiesOption);
+    static const QRegularExpression autolink(u"(<)[a-z][a-z0-9+.-]*:[^>\\s]*(>)"_s, QRegularExpression::CaseInsensitiveOption);
+    for (auto it = image.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(), m.capturedEnd());
+    }
+    for (auto it = link.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(1), m.capturedEnd(1));
+        dropRange(m.capturedStart(2), m.capturedEnd(2));
+    }
+    for (auto it = autolink.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(1), m.capturedEnd(1));
+        dropRange(m.capturedStart(2), m.capturedEnd(2));
+    }
+    for (auto it = syntax.globalMatch(md); it.hasNext();) {
+        const auto m = it.next();
+        dropRange(m.capturedStart(), m.capturedEnd());
+    }
+    Visible v;
+    for (int i = 0; i < md.size(); ++i) {
+        if (!drop.at(i)) {
+            v.text += md.at(i) == u'\n' ? QChar(u' ') : md.at(i);
+            v.map << i;
+        }
+    }
+    return v;
+}
+
+DirectResult replaceVisible(const QString &md, int from, int to, const QString &insert)
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(md.size()));
+    to = std::clamp(to, 0, int(md.size()));
+    QList<bool> syntax(md.size(), false);
+    for (const Mark &m : parseMarks(md)) {
+        for (int p = m.start; p < m.from; ++p) {
+            syntax[p] = true;
+        }
+        for (int p = m.to; p < m.end; ++p) {
+            syntax[p] = true;
+        }
+    }
+    const auto delim = [&](int p) {
+        const QChar c = md.at(p);
+        return !syntax.at(p) && (c == u'*' || c == u'_' || c == u'~' || c == u'`');
+    };
+    while (from > 0 && delim(from - 1)) {
+        --from;
+    }
+    while (to < md.size() && delim(to)) {
+        ++to;
+    }
+    // Delimiter runs in the range; paired ones (same character and length) go.
+    struct Run {
+        int start;
+        int end;
+    };
+    QList<Run> kept;
+    std::map<QString, QList<Run>> open;
+    for (int p = from; p < to;) {
+        if (!delim(p)) {
+            ++p;
+            continue;
+        }
+        int q = p;
+        while (q < to && md.at(q) == md.at(p) && !syntax.at(q)) {
+            ++q;
+        }
+        const QString key = md.mid(p, q - p);
+        auto &list = open[key];
+        if (!list.isEmpty()) {
+            list.removeLast();
+        } else {
+            list << Run{p, q};
+        }
+        p = q;
+    }
+    for (const auto &[key, list] : open) {
+        kept << list;
+    }
+    std::sort(kept.begin(), kept.end(), [](const Run &a, const Run &b) {
+        return a.start < b.start;
+    });
+    // The pieces between kept runs, right to left; the insertion in the first.
+    QList<Run> pieces;
+    int p = from;
+    for (const Run &r : std::as_const(kept)) {
+        pieces << Run{p, r.start};
+        p = r.end;
+    }
+    pieces << Run{p, to};
+    DirectResult r{md, from};
+    for (qsizetype i = pieces.size() - 1; i >= 0; --i) {
+        const Run &piece = pieces.at(i);
+        if (i > 0 && piece.start == piece.end) {
+            continue;
+        }
+        bool any = false;
+        for (int x = piece.start; x < piece.end && !any; ++x) {
+            any = !syntax.at(x);
+        }
+        if (!any && (i > 0 || insert.isEmpty())) {
+            continue; // only marker syntax: nothing to do (directEdit would delete a neighbour)
+        }
+        r = directEditIn(r.text, piece.start, any ? piece.end : piece.start, i == 0 ? insert : QString());
+    }
+    return r;
+}
+
 std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward)
 {
     const Split sp = split(text);
@@ -1530,6 +1660,12 @@ QVariantMap ReviewHelper::suggestInBlock(const QString &blockText, const QString
 QVariantMap ReviewHelper::directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const
 {
     const Review::DirectResult r = Review::directEditIn(blockText, from, to, insert, forward);
+    return {{u"text"_s, r.text}, {u"cursor"_s, r.cursor}};
+}
+
+QVariantMap ReviewHelper::replaceVisible(const QString &md, int from, int to, const QString &insert) const
+{
+    const Review::DirectResult r = Review::replaceVisible(md, from, to, insert);
     return {{u"text"_s, r.text}, {u"cursor"_s, r.cursor}};
 }
 

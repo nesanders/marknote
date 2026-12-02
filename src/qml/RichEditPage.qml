@@ -72,6 +72,7 @@ EditPage {
         function onPendingGoogleShareChanged() { Qt.callLater(root.takeGoogleShare) }
     }
 
+    replacesInPlace: !EditorActions.viewing
     document: RichDocumentHandler {
         id: richdochandler
 
@@ -86,6 +87,34 @@ EditPage {
 
         onTreeModelChanged: {
             CommandManager.setModel(richdochandler.treeModel);
+        }
+
+        // Find › Replace in a text block, as the editor's mode wants: a
+        // suggestion while suggesting, else a direct edit that never cuts
+        // review marker syntax (Review::directEdit). One undo step each.
+        onReplaceRequested: (block, md, ranges, text) => {
+            if (EditorActions.viewing || !block) {
+                return;
+            }
+            const m = richdochandler.treeModel;
+            let out = md;
+            // Last first: the earlier ranges keep their offsets.
+            for (let i = ranges.length - 2; i >= 0; i -= 2) {
+                if (EditorActions.suggesting) {
+                    const r = ReviewHelper.suggestInBlock(out, m.reviewData(), ranges[i], ranges[i + 1], text, false);
+                    if (r.ok) {
+                        out = r.text;
+                        if (r.newId.length > 0) {
+                            m.addPendingSuggestion(r.newId, r.author, r.time);
+                        }
+                    }
+                } else {
+                    out = ReviewHelper.replaceVisible(out, ranges[i], ranges[i + 1], text).text;
+                }
+            }
+            if (out !== md) {
+                CommandManager.parseBlock(block, out); // one undo step, the block shown anew
+            }
         }
     }
 

@@ -20,6 +20,8 @@ class MDTreeModel : public QAbstractItemModel
     Q_PROPERTY(QVariantList selectedIndices READ selectedIndices WRITE setSelectedIndices NOTIFY selectedIndicesChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY hasSelectionChanged)
     Q_PROPERTY(TreeItem *searchMatchedBlock READ searchMatchedBlock NOTIFY searchMatchedBlockChanged)
+    /// The current Find match in searchMatchedBlock: {term, occurrence (in the block), mdStart, mdEnd}.
+    Q_PROPERTY(QVariantMap searchMatch READ searchMatch NOTIFY searchMatchedBlockChanged)
     /// Comments and suggested edits (docs/review.md): the last text selection in
     /// a block being edited, as offsets into toMarkdown(): {valid, from, to, quote, snapshot}.
     Q_PROPERTY(QVariantMap reviewSelection READ reviewSelection NOTIFY reviewSelectionChanged)
@@ -109,6 +111,9 @@ public:
 
     Q_INVOKABLE TreeItem *searchMatchedBlock() const;
     void setSearchMatchedBlock(TreeItem *block);
+    QVariantMap searchMatch() const;
+    /// Sets the matched block and the match in it (notifies even for the same block).
+    void setSearchMatch(TreeItem *block, const QVariantMap &match);
 
     Q_INVOKABLE QString toMarkdown() const;
     Q_INVOKABLE bool saveToFile(const QUrl &fileUrl);
@@ -157,6 +162,7 @@ private:
     int m_focusedTableColumn = -1;
 
     TreeItem *m_searchMatchedBlock = nullptr;
+    QVariantMap m_searchMatch;
     QList<TreeItem *> m_selectedBlocksList;
     QVariantMap m_reviewSelection;
     QStringList m_resolvedComments;

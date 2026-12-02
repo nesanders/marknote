@@ -7,6 +7,7 @@
 #include "rich_documenthandler.h"
 #include "asyncdocbuilder/asyncdocbuilder.h"
 #include "mdtreemodel/treeitem.h"
+#include "reviewblock.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -202,41 +203,34 @@ void RichDocumentHandler::collectMatches(TreeItem *item, int topLevelIndex, cons
     }
 
     const MDOptions::ElementType type = item->type();
+    // Matches in the text people see (marker and Markdown syntax left out), as Markdown ranges.
+    const auto find = [&](const QString &md, bool visible, int row, int col) {
+        if (md.isEmpty()) {
+            return;
+        }
+        const Review::Visible v = visible ? Review::visibleText(md) : Review::Visible{md, {}};
+        qsizetype pos = 0;
+        int n = 0;
+        while ((pos = v.text.indexOf(searchTerm, pos, Qt::CaseInsensitive)) != -1) {
+            const qsizetype last = pos + searchTerm.length() - 1;
+            const int from = visible ? v.map.at(pos) : int(pos);
+            const int to = visible ? v.map.at(last) + 1 : int(last + 1);
+            matches.append(RichSearchMatch{item, topLevelIndex, from, to - from, row, col, n++});
+            pos += searchTerm.length();
+        }
+    };
 
     if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading) {
-        const QVariantMap map = item->data();
-        const QString text = map.value(u"md"_s).toString();
-        if (!text.isEmpty()) {
-            qsizetype pos = 0;
-            while ((pos = text.indexOf(searchTerm, pos, Qt::CaseInsensitive)) != -1) {
-                matches.append(RichSearchMatch{item, topLevelIndex, static_cast<int>(pos), static_cast<int>(searchTerm.length()), -1, -1});
-                pos += searchTerm.length();
-            }
-        }
+        find(item->data().value(u"md"_s).toString(), true, -1, -1);
     } else if (type == MDOptions::ElementType::Code) {
-        const QVariantMap map = item->data();
-        const QString text = map.value(u"text"_s).toString();
-        if (!text.isEmpty()) {
-            qsizetype pos = 0;
-            while ((pos = text.indexOf(searchTerm, pos, Qt::CaseInsensitive)) != -1) {
-                matches.append(RichSearchMatch{item, topLevelIndex, static_cast<int>(pos), static_cast<int>(searchTerm.length()), -1, -1});
-                pos += searchTerm.length();
-            }
-        }
+        find(item->data().value(u"text"_s).toString(), false, -1, -1);
     } else if (type == MDOptions::ElementType::Table) {
         const QVariantMap map = item->data();
         if (map.contains(u"mdData"_s)) {
             const QList<QVariantList> mdData = map[u"mdData"_s].value<QList<QVariantList>>();
             for (int r = 0; r < mdData.size(); ++r) {
                 for (int c = 0; c < mdData[r].size(); ++c) {
-                    const QString cellText = mdData[r][c].toString();
-                    if (!cellText.isEmpty()) {
-                        qsizetype pos = 0;
-                        while ((pos = cellText.indexOf(searchTerm, pos, Qt::CaseInsensitive)) != -1) {
-                            matches.append(RichSearchMatch{item, topLevelIndex, static_cast<int>(pos), static_cast<int>(searchTerm.length()), r, c});
-                            pos += searchTerm.length();
-                        }
-                    }
+                    find(mdData[r][c].toString(), true, r, c);
                 }
             }
         }
@@ -252,7 +246,17 @@ void RichDocumentHandler::updateCurrentMatchNavigation()
 {
     TreeItem *matchedBlock = searchMatchedBlock();
     if (m_mdTreeModel) {
-        m_mdTreeModel->setSearchMatchedBlock(matchedBlock);
+        QVariantMap match;
+        if (matchedBlock) {
+            const RichSearchMatch &m = m_richSearchMatches.at(m_richSearchCurrentMatch);
+            match = {{u"term"_s, m_richSearchTerm},
+                     {u"occurrence"_s, m.occurrence},
+                     {u"mdStart"_s, m.startPos},
+                     {u"mdEnd"_s, m.startPos + m.length},
+                     {u"row"_s, m.tableRow},
+                     {u"column"_s, m.tableCol}};
+        }
+        m_mdTreeModel->setSearchMatch(matchedBlock, match);
     }
     if (m_richSearchCurrentMatch >= 0 && m_richSearchCurrentMatch < m_richSearchMatches.size()) {
         const int topLevel = m_richSearchMatches.at(m_richSearchCurrentMatch).topLevelBlockIndex;
@@ -266,6 +270,7 @@ int RichDocumentHandler::findText(const QString &searchTerm)
     m_richSearchCurrentMatch = -1;
 
     const QString cleanTerm = searchTerm.trimmed();
+    m_richSearchTerm = cleanTerm;
     if (cleanTerm.isEmpty() || !m_mdTreeModel || !m_mdTreeModel->rootItem()) {
         if (m_mdTreeModel) {
             m_mdTreeModel->setSearchMatchedBlock(nullptr);
@@ -315,8 +320,54 @@ void RichDocumentHandler::findPrevious()
     Q_EMIT searchCurrentMatchChanged();
 }
 
+void RichDocumentHandler::replaceCurrent(const QString &replaceText)
+{
+    if (m_richSearchCurrentMatch < 0 || m_richSearchCurrentMatch >= m_richSearchMatches.size()) {
+        return;
+    }
+    const int current = m_richSearchCurrentMatch;
+    const RichSearchMatch m = m_richSearchMatches.at(current);
+    const MDOptions::ElementType type = m.block->type();
+    if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading) {
+        Q_EMIT replaceRequested(m.block, m.block->data().value(u"md"_s).toString(), {m.startPos, m.startPos + m.length}, replaceText);
+    }
+    findText(m_richSearchTerm);
+    if (!m_richSearchMatches.isEmpty()) {
+        // On to the match after the one replaced (or the same index, the next one now).
+        m_richSearchCurrentMatch = std::min<int>(current + (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading ? 0 : 1),
+                                                 m_richSearchMatches.size() - 1);
+        updateCurrentMatchNavigation();
+        Q_EMIT searchCurrentMatchChanged();
+    }
+}
+
+int RichDocumentHandler::replaceAll(const QString &replaceText)
+{
+    int replaced = 0;
+    // One edit per block, with all its matches.
+    QList<TreeItem *> blocks;
+    QHash<TreeItem *, QList<int>> ranges;
+    for (const RichSearchMatch &m : std::as_const(m_richSearchMatches)) {
+        const MDOptions::ElementType type = m.block->type();
+        if (type != MDOptions::ElementType::Paragraph && type != MDOptions::ElementType::Heading) {
+            continue;
+        }
+        if (!ranges.contains(m.block)) {
+            blocks << m.block;
+        }
+        ranges[m.block] << m.startPos << m.startPos + m.length;
+        ++replaced;
+    }
+    for (TreeItem *b : std::as_const(blocks)) {
+        Q_EMIT replaceRequested(b, b->data().value(u"md"_s).toString(), ranges.value(b), replaceText);
+    }
+    findText(m_richSearchTerm);
+    return replaced;
+}
+
 void RichDocumentHandler::clearSearch()
 {
+    m_richSearchTerm.clear();
     m_richSearchMatches.clear();
     m_richSearchCurrentMatch = -1;
     if (m_mdTreeModel) {

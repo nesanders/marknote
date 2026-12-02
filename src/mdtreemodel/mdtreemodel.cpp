@@ -824,8 +824,21 @@ void MDTreeModel::setSearchMatchedBlock(TreeItem *block)
 {
     if (m_searchMatchedBlock != block) {
         m_searchMatchedBlock = block;
+        m_searchMatch.clear();
         Q_EMIT searchMatchedBlockChanged();
     }
+}
+
+QVariantMap MDTreeModel::searchMatch() const
+{
+    return m_searchMatch;
+}
+
+void MDTreeModel::setSearchMatch(TreeItem *block, const QVariantMap &match)
+{
+    m_searchMatchedBlock = block;
+    m_searchMatch = block ? match : QVariantMap();
+    Q_EMIT searchMatchedBlockChanged();
 }
 
 bool MDTreeModel::isEmpty() const

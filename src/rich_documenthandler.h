@@ -41,6 +41,10 @@ public:
     Q_INVOKABLE void findNext() override;
     Q_INVOKABLE void findPrevious() override;
     Q_INVOKABLE void clearSearch() override;
+    /// Replace in text blocks: asks the page to make the edit (replaceRequested),
+    /// as the editor's mode wants; marker syntax is never cut.
+    Q_INVOKABLE void replaceCurrent(const QString &replaceText) override;
+    Q_INVOKABLE int replaceAll(const QString &replaceText) override;
 
 public Q_SLOTS:
     void load(const QUrl &fileUrl) override;
@@ -56,6 +60,8 @@ public:
 Q_SIGNALS:
     void treeModelChanged();
     void requestScrollToBlock(int topLevelBlockIndex);
+    /// Replace the ranges [from, to, from, to…] (in order) of a text block's Markdown @p md with @p text.
+    void replaceRequested(TreeItem *block, const QString &md, const QList<int> &ranges, const QString &text);
     void currentEmojicodeChanged();
     void popupVisibleChanged();
 
@@ -71,6 +77,7 @@ private:
         int length = 0;
         int tableRow = -1;
         int tableCol = -1;
+        int occurrence = 0; ///< the how-manieth match in its block (or cell)
     };
 
     void collectMatches(TreeItem *item, int topLevelIndex, const QString &searchTerm, QList<RichSearchMatch> &matches);
@@ -82,6 +89,7 @@ private:
     MDTreeModel *m_mdTreeModel;
     QList<RichSearchMatch> m_richSearchMatches;
     int m_richSearchCurrentMatch = -1;
+    QString m_richSearchTerm;
 
     QString m_currentEmojicode;
     bool m_popupVisible = false;

@@ -114,6 +114,9 @@ Item {
         visible: !root.editing
         readOnly: true
         selectByMouse: false
+        persistentSelection: true // Find shows its match here
+        selectionColor: Kirigami.Theme.highlightColor
+        selectedTextColor: Kirigami.Theme.highlightedTextColor
         padding: root.padding
         font.pointSize: root.fontSize
         font.bold: root.fontBold
@@ -874,8 +877,45 @@ Item {
         }
     }
 
+    // Find in the note: the current match, selected where it shows (the
+    // rendered text, or the Markdown while the block is being edited).
+    function showSearchMatch(): void {
+        const m = root.model ? root.model.searchMatch : null;
+        if (!m || !m.term || m.row >= 0 || root.model.searchMatchedBlock !== root.block) {
+            textView.deselect();
+            return;
+        }
+        if (root.editing) {
+            textEdit.select(Math.min(m.mdStart, textEdit.length), Math.min(m.mdEnd, textEdit.length));
+            return;
+        }
+        const plain = textView.getText(0, textView.length).replace(/\u2028|\u2029|\n/g, " ").toLowerCase();
+        const term = m.term.toLowerCase();
+        let at = -1;
+        let from = 0;
+        for (let k = 0; k <= m.occurrence; ++k) {
+            at = plain.indexOf(term, from);
+            if (at < 0) {
+                break;
+            }
+            from = at + term.length;
+        }
+        if (at < 0) {
+            at = plain.indexOf(term); // the rendering differs: the first one
+        }
+        if (at >= 0) {
+            textView.select(at, at + term.length);
+        } else {
+            textView.deselect();
+        }
+    }
+
     Connections {
         target: model
+
+        function onSearchMatchedBlockChanged() {
+            root.showSearchMatch();
+        }
 
         function onReviewSelectionFlushRequested() {
             if (root.editing && textEdit.activeFocus) {
@@ -904,6 +944,9 @@ Item {
                 textEdit.cursorPosition = model.focusedBlockCursorPos();
 
                 textEdit.forceActiveFocus();
+            }
+            if (root && root.model && root.model.searchMatchedBlock === root.block) {
+                root.showSearchMatch();
             }
         })
     }
