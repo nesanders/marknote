@@ -701,6 +701,46 @@ void MDTreeModel::selectAll()
     }
 }
 
+int MDTreeModel::topLevelRow(TreeItem *block) const
+{
+    TreeItem *root = m_rootItem.get();
+    while (block && block->parent() && block->parent() != root) {
+        block = block->parent();
+    }
+    return block && block->parent() == root ? block->row() : -1;
+}
+
+int MDTreeModel::topLevelCount() const
+{
+    TreeItem *root = m_rootItem.get();
+    if (!root) {
+        return 0;
+    }
+    int n = root->childCount();
+    if (n > 0 && root->child(n - 1)->type() == MDOptions::ElementType::Review) {
+        --n;
+    }
+    return n;
+}
+
+TreeItem *MDTreeModel::edgeBlockOfRow(int row, bool last) const
+{
+    TreeItem *root = m_rootItem.get();
+    if (!root || row < 0 || row >= root->childCount()) {
+        return nullptr;
+    }
+    TreeItem *item = root->child(row);
+    // Down to a block with text (as requestFocus does), its first or last.
+    while (item && item->childCount() > 0) {
+        const QVariantMap data = item->data();
+        if (data.contains(u"md"_s) || data.contains(u"text"_s)) {
+            break;
+        }
+        item = item->child(last ? item->childCount() - 1 : 0);
+    }
+    return item;
+}
+
 void MDTreeModel::clearSelection()
 {
     if (!m_selectedBlocksList.isEmpty()) {

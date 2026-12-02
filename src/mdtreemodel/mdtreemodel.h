@@ -103,6 +103,13 @@ public:
     /// Whether the block, or a block holding it (its list item), is selected.
     Q_INVOKABLE bool isInSelection(TreeItem *block) const;
     Q_INVOKABLE void selectAll();
+    /// The row of the top-level block holding @p block (-1 if none): the
+    /// rows a selection made with Shift+arrows covers.
+    Q_INVOKABLE int topLevelRow(TreeItem *block) const;
+    /// The number of top-level rows, the review data line not counted.
+    Q_INVOKABLE int topLevelCount() const;
+    /// The first (or last) text block inside top-level row @p row, to put the caret in.
+    Q_INVOKABLE TreeItem *edgeBlockOfRow(int row, bool last) const;
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void clearFocus();
 

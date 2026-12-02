@@ -393,6 +393,42 @@ Item {
             return false;
         }
 
+        function extendAcrossBlocks(event): bool {
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            const pos = textEdit.cursorPosition;
+            const firstLine = textEdit.cursorRectangle.y <= textEdit.positionToRectangle(0).y + 1;
+            const lastLine = textEdit.cursorRectangle.y >= textEdit.positionToRectangle(textEdit.length).y - 1;
+            const atStart = pos === 0 || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, 0, pos));
+            const atEnd = pos === textEdit.length || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, pos, textEdit.length));
+            let delta = 0;
+            if (event.key === Qt.Key_Up && !ctrl && firstLine) delta = -1;
+            else if (event.key === Qt.Key_Down && !ctrl && lastLine) delta = 1;
+            else if (event.key === Qt.Key_Left && !ctrl && atStart) delta = -1;
+            else if (event.key === Qt.Key_Right && !ctrl && atEnd) delta = 1;
+            else if (event.key === Qt.Key_PageUp) delta = -1e6;
+            else if (event.key === Qt.Key_PageDown) delta = 1e6;
+            else if (event.key === Qt.Key_Home && ctrl) delta = -1e6;
+            else if (event.key === Qt.Key_End && ctrl) delta = 1e6;
+            if (delta === 0) {
+                return false;
+            }
+            if (Math.abs(delta) > 1 && event.key !== Qt.Key_Home && event.key !== Qt.Key_End) {
+                delta = 0; // PageUp/PageDown: set below from the view's page size
+            }
+            let p = root;
+            while (p) {
+                if (p.extendBlockSelection) {
+                    if (delta === 0) {
+                        delta = (event.key === Qt.Key_PageUp ? -1 : 1) * p.pageRows;
+                    }
+                    flushTimer();
+                    return p.extendBlockSelection(root.block, pos, delta, !textEdit.lastSavedTextParsed);
+                }
+                p = p.parent;
+            }
+            return false;
+        }
+
         // Right-click: the misspelled word there, for the context menu's suggestions.
         function noteSpelling(pos: int): void {
             EditorActions.spellTarget = null;
@@ -801,6 +837,14 @@ Item {
                 }
             }
 
+            // Shift+arrows past the block's first/last line or its start/end
+            // (and Shift+PageUp/PageDown, Ctrl+Shift+Home/End) select whole
+            // blocks from this one on (BlockView.extendBlockSelection).
+            if ((event.modifiers & Qt.ShiftModifier) && !(event.modifiers & Qt.AltModifier) && textEdit.extendAcrossBlocks(event)) {
+                event.accepted = true;
+                return;
+            }
+
             if (event.key === Qt.Key_Backtab) {
                 if (root.block.parent.data.type === MDOptions.ElementType.ListItem) {
                     flushTimer();
@@ -928,7 +972,7 @@ Item {
                 root.editing = true;
 
                 if (cursorPosition >= 0) {
-                    textEdit.cursorPosition = cursorPosition;
+                    textEdit.cursorPosition = Math.min(cursorPosition, textEdit.length);
                 }
 
                 textEdit.forceActiveFocus();
