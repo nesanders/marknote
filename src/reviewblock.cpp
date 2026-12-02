@@ -1299,6 +1299,122 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     return SuggestBodyResult{out, data, cursor < 0 ? from : int(cursor)};
 }
 
+DirectResult directEditIn(const QString &body, int from, int to, const QString &insert, bool forward)
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    from = std::clamp(from, 0, int(body.size()));
+    to = std::clamp(to, 0, int(body.size()));
+    if (insert.contains(u'\n')) {
+        QString cleaned = insert;
+        cleaned.remove(u'\r');
+        const QStringList parts = cleaned.split(u'\n');
+        DirectResult r = directEditIn(body, from, to, parts.first(), forward);
+        for (int i = 1; i < parts.size(); ++i) {
+            // A break inside markers' text reopens them on the next line: go on in there.
+            int reopened = 0;
+            for (const Mark &m : parseMarks(r.text)) {
+                if (m.from < r.cursor && r.cursor < m.to) {
+                    reopened += m.from - m.start;
+                }
+            }
+            const LineBreak br = lineBreakAt(r.text, r.cursor);
+            const QString t = br.text.left(br.at) + u'\n' + br.text.mid(br.at);
+            r = directEditIn(t, br.at + 1 + reopened, br.at + 1 + reopened, parts.at(i), forward);
+        }
+        return r;
+    }
+    const QList<Mark> marks = parseMarks(body);
+    // Innermost first (shortest).
+    QList<Mark> bySize = marks;
+    std::stable_sort(bySize.begin(), bySize.end(), [](const Mark &a, const Mark &b) {
+        return (a.end - a.start) < (b.end - b.start);
+    });
+    const auto isSyntax = [&](int p) {
+        for (const Mark &m : marks) {
+            if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (from == to) {
+        // Typing: out of any syntax (the innermost marker decides).
+        int pos = from;
+        for (int guard = 0; guard < 10; ++guard) {
+            const Mark *in = nullptr;
+            for (const Mark &x : bySize) {
+                if ((pos > x.start && pos < x.from) || (pos > x.to && pos < x.end)) {
+                    in = &x;
+                    break;
+                }
+            }
+            if (!in) {
+                break;
+            }
+            pos = pos < in->from ? in->from : in->end;
+        }
+        return {body.left(pos) + insert + body.mid(pos), int(pos + insert.size())};
+    }
+    QList<bool> del(body.size(), false);
+    bool any = false;
+    for (int p = from; p < to; ++p) {
+        if (!isSyntax(p)) {
+            del[p] = true;
+            any = true;
+        }
+    }
+    if (!any) {
+        // Only syntax: the next character people see.
+        int p = forward ? to : from - 1;
+        while (p >= 0 && p < body.size() && isSyntax(p)) {
+            p += forward ? 1 : -1;
+        }
+        if (p < 0 || p >= body.size()) {
+            return {body, forward ? to : from};
+        }
+        del[p] = true;
+    }
+    // Markers left with no text go as a whole (inner ones first: their syntax is an anchor's text).
+    for (const Mark &m : std::as_const(bySize)) {
+        bool empty = true;
+        for (int p = m.from; p < m.to && empty; ++p) {
+            empty = del.at(p);
+        }
+        if (empty) {
+            for (int p = m.start; p < m.end; ++p) {
+                del[p] = true;
+            }
+        }
+    }
+    // The insertion goes where the first deleted character was.
+    const int first = int(del.indexOf(true));
+    QString out;
+    out.reserve(body.size() + insert.size());
+    int cursor = 0;
+    for (int p = 0; p <= body.size(); ++p) {
+        if (p == first) {
+            out += insert;
+            cursor = int(out.size());
+        }
+        if (p < body.size() && !del.at(p)) {
+            out += body.at(p);
+        }
+    }
+    return {out, cursor};
+}
+
+std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward)
+{
+    const Split sp = split(text);
+    if (std::max(from, to) > sp.body.size()) {
+        return std::nullopt;
+    }
+    const DirectResult r = directEditIn(sp.body, from, to, insert, forward);
+    return DirectResult{join(r.text, sp.data), r.cursor};
+}
+
 int skipMarkerSyntax(const QString &text, int pos, bool forward)
 {
     pos = std::clamp(pos, 0, int(text.size()));
@@ -1409,6 +1525,35 @@ QVariantMap ReviewHelper::suggestInBlock(const QString &blockText, const QString
             {u"newId"_s, added ? opts.id : QString()},
             {u"author"_s, opts.author},
             {u"time"_s, opts.time}};
+}
+
+QVariantMap ReviewHelper::directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const
+{
+    const Review::DirectResult r = Review::directEditIn(blockText, from, to, insert, forward);
+    return {{u"text"_s, r.text}, {u"cursor"_s, r.cursor}};
+}
+
+bool ReviewHelper::inSyntax(const QString &text, int pos) const
+{
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if ((pos > m.start && pos < m.from) || (pos > m.to && pos < m.end)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ReviewHelper::touchesSyntax(const QString &text, int from, int to) const
+{
+    if (from > to) {
+        std::swap(from, to);
+    }
+    for (const Review::Mark &m : Review::parseMarks(text)) {
+        if ((from < m.from && to > m.start) || (from < m.end && to > m.to)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 int ReviewHelper::skipSyntax(const QString &text, int pos, bool forward) const

@@ -123,6 +123,19 @@ struct LineBreak {
 /// reopened after it with the same id; at the edge of a marker's text or in
 /// its syntax, the break moves outside the marker.
 LineBreak lineBreakAt(const QString &body, int pos);
+struct DirectResult {
+    QString text;
+    int cursor = 0;
+};
+/// Editing mode with marker syntax hidden (docs/review.md, "Editing around
+/// markers"): the edit "replace [from, to) with insert" made to the text people
+/// see. Marker syntax is never cut in part; a marker whose text is all deleted
+/// goes as a whole; a deletion touching only syntax deletes the next visible
+/// character (after when @p forward, else before). No value when the edit is
+/// outside the note's body.
+std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward = false);
+/// directEdit on a text without a review data line (a block of the editor).
+DirectResult directEditIn(const QString &body, int from, int to, const QString &insert, bool forward = false);
 /// Where the caret goes from @p pos moving one step: past marker syntax ({++, ++}{#id}, …) in one go.
 int skipMarkerSyntax(const QString &text, int pos, bool forward);
 
@@ -168,6 +181,12 @@ public:
     /// The caret position after one step, past hidden marker syntax.
     /// lineBreakAt for a block's text: {text, at}.
     Q_INVOKABLE QVariantMap lineBreakAt(const QString &blockText, int pos) const;
+    /// Editing mode in a block whose marker syntax is hidden: Review::directEditIn, {text, cursor}.
+    Q_INVOKABLE QVariantMap directInBlock(const QString &blockText, int from, int to, const QString &insert, bool forward) const;
+    /// Whether @p pos lies strictly inside marker syntax (not at its edges).
+    Q_INVOKABLE bool inSyntax(const QString &text, int pos) const;
+    /// Whether [from, to) touches marker syntax.
+    Q_INVOKABLE bool touchesSyntax(const QString &text, int from, int to) const;
     Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
     Q_INVOKABLE QString clipboardText() const;
 };

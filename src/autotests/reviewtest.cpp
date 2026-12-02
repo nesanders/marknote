@@ -122,6 +122,31 @@ private Q_SLOTS:
         QCOMPARE(r.at, expected[u"at"_s].toInt());
     }
 
+    void direct_data()
+    {
+        QTest::addColumn<QJsonObject>("testCase");
+        const auto cases = fixtures()[u"direct"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const auto &c : cases) {
+            QTest::newRow(c[u"name"_s].toString().toUtf8().constData()) << c.toObject();
+        }
+    }
+
+    void direct()
+    {
+        QFETCH(QJsonObject, testCase);
+        const auto r = Review::directEdit(testCase[u"input"_s].toString(), testCase[u"from"_s].toInt(), testCase[u"to"_s].toInt(),
+                                          testCase[u"insert"_s].toString(), testCase[u"dir"_s].toString() == u"forward"_s);
+        const QJsonValue expected = testCase[u"expected"_s];
+        if (expected.isNull()) {
+            QVERIFY(!r);
+            return;
+        }
+        QVERIFY(r);
+        QCOMPARE(r->text, expected[u"text"_s].toString());
+        QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
+    }
+
     void marks_data()
     {
         QTest::addColumn<QJsonObject>("testCase");
