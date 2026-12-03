@@ -204,6 +204,8 @@ Controls.MenuBar {
     Controls.Menu {
         title: KI18n.i18nc("@title:menu", "&Note")
 
+        Controls.MenuItem { action: root.actions.newSubPage }
+        Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.renameNote }
         Controls.MenuItem { action: root.actions.setIcon }
         Controls.MenuItem { action: root.actions.editTags }

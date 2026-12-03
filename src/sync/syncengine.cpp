@@ -195,6 +195,15 @@ bool SyncEngine::trashLocal(const QString &relativePath, QString *error)
         *error = u"Cannot move %1 to the trash"_s.arg(relativePath);
         return false;
     }
+    // Folders it leaves empty go too (a folder renamed or moved elsewhere, a
+    // note's sub-pages folder: docs/pages.md); they are only tracked while empty.
+    QString folder = QFileInfo(relativePath).path();
+    while (!folder.isEmpty() && folder != u"."_s && QDir(absolute(folder)).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)) {
+        if (!QDir().rmdir(absolute(folder))) {
+            break;
+        }
+        folder = QFileInfo(folder).path();
+    }
     return true;
 }
 

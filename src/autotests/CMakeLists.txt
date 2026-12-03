@@ -135,3 +135,9 @@ ecm_add_test(attachmenttest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
+
+ecm_add_test(subpagestest.cpp
+    TEST_NAME subpagestest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)

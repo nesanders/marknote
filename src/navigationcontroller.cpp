@@ -183,6 +183,19 @@ void NavigationController::noteRenamed(const QUrl &oldUrl, const QUrl &newUrl)
     const QString cleanOld = QDir::cleanPath(oldAbsPath);
     const QString currentAbs = absoluteNotePath();
 
+    // The open note is under the renamed folder, or among the renamed note's
+    // sub-pages ("X.md" renamed: its folder "X" was renamed too, docs/pages.md).
+    const auto subPagesFolder = [](const QString &path) {
+        const QFileInfo info(path);
+        return path.endsWith(u".md"_s) ? info.absolutePath() + u'/' + info.completeBaseName() : path;
+    };
+    const QString oldFolder = subPagesFolder(cleanOld);
+    if (!cleanOld.isEmpty() && currentAbs.startsWith(oldFolder + u'/')) {
+        const QString newCurrent = subPagesFolder(QDir::cleanPath(newAbsPath)) + currentAbs.mid(oldFolder.length());
+        noteRenamed(QUrl::fromLocalFile(currentAbs), QUrl::fromLocalFile(newCurrent));
+        return;
+    }
+
     if (!cleanOld.isEmpty() && cleanOld == currentAbs) {
         QString newRel = QDir::cleanPath(newAbsPath);
         const QString cleanNotebook = QDir::cleanPath(m_notebookPath);

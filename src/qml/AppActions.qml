@@ -103,6 +103,13 @@ QtObject {
         onTriggered: root.notesPage()?.startRename(NavigationController.absoluteNotePath)
     }
 
+    property Kirigami.Action newSubPage: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "New Sub-page…")
+        icon.name: "document-new"
+        enabled: root.hasNote
+        onTriggered: root.notesPage()?.openNewSubPageDialog(NavigationController.absoluteNotePath)
+    }
+
     property Kirigami.Action setIcon: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Set Icon…")
         icon.name: "preferences-desktop-emoticons"
