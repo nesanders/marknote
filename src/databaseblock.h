@@ -113,6 +113,10 @@ public:
     Q_INVOKABLE QString setCell(const QString &markdown, int row, const QString &col, const QVariant &value) const;
     Q_INVOKABLE QString addRow(const QString &markdown, const QVariantMap &values) const;
     Q_INVOKABLE QString deleteRow(const QString &markdown, int row) const;
+    /// An empty row above (or below) row @p row.
+    Q_INVOKABLE QString insertRow(const QString &markdown, int row, bool below) const;
+    /// A copy of row @p row, right below it.
+    Q_INVOKABLE QString duplicateRow(const QString &markdown, int row) const;
     Q_INVOKABLE QString moveRow(const QString &markdown, int row, int to) const;
     Q_INVOKABLE QString addColumn(const QString &markdown, const QString &name, const QString &type) const;
     Q_INVOKABLE QString deleteColumn(const QString &markdown, const QString &col) const;

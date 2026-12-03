@@ -126,6 +126,28 @@ private Q_SLOTS:
         QVERIFY(!DatabaseBlock::pasteRange(md, 0, {0}, 0, u"Nope"_s, u"x"_s));
     }
 
+    void helperRowEdits()
+    {
+        DatabaseHelper helper;
+        const QString md = u"<!-- marknote-db {\"columns\":{\"Done\":{\"type\":\"checkbox\"},\"Name\":{\"type\":\"text\"}},\"view\":{}} -->\n"
+                                "| Name | Done |\n| --- | --- |\n| a | [x] |\n| b | [ ] |"_s;
+        const auto names = [&](const QString &m) {
+            QStringList out;
+            for (const auto &r : helper.parse(m)[u"rows"_s].toList()) {
+                out << r.toList().first().toString() + u':' + r.toList().last().toString();
+            }
+            return out;
+        };
+        QCOMPARE(names(helper.insertRow(md, 1, false)), (QStringList{u"a:[x]"_s, u":[ ]"_s, u"b:[ ]"_s}));
+        QCOMPARE(names(helper.insertRow(md, 1, true)), (QStringList{u"a:[x]"_s, u"b:[ ]"_s, u":[ ]"_s}));
+        QCOMPARE(names(helper.insertRow(md, 0, false)), (QStringList{u":[ ]"_s, u"a:[x]"_s, u"b:[ ]"_s}));
+        QCOMPARE(names(helper.duplicateRow(md, 0)), (QStringList{u"a:[x]"_s, u"a:[x]"_s, u"b:[ ]"_s}));
+        QCOMPARE(names(helper.deleteRow(md, 0)), (QStringList{u"b:[ ]"_s}));
+        // Out of range: unchanged.
+        QCOMPARE(helper.insertRow(md, 2, false), md);
+        QCOMPARE(helper.duplicateRow(md, -1), md);
+    }
+
     void helperEdits()
     {
         DatabaseHelper helper;

@@ -452,6 +452,21 @@ std::optional<QString> applyLf(const QString &body, const QJsonObject &op)
             row << normalizeCell(c.type, jsStringOrEmpty(values.value(c.name)));
         }
         db.rows << row;
+    } else if (type == u"insertRow"_s) {
+        if (!rowOk(u"row"_s)) {
+            return std::nullopt;
+        }
+        QStringList row;
+        for (const Column &c : std::as_const(db.columns)) {
+            row << normalizeCell(c.type, QString());
+        }
+        db.rows.insert(intOf(u"row"_s, &ok) + (op.value(u"below"_s).toBool() ? 1 : 0), row);
+    } else if (type == u"duplicateRow"_s) {
+        if (!rowOk(u"row"_s)) {
+            return std::nullopt;
+        }
+        const int r = intOf(u"row"_s, &ok);
+        db.rows.insert(r + 1, db.rows.at(r));
     } else if (type == u"deleteRow"_s) {
         if (!rowOk(u"row"_s)) {
             return std::nullopt;
@@ -1041,6 +1056,16 @@ QString DatabaseHelper::addRow(const QString &markdown, const QVariantMap &value
 QString DatabaseHelper::deleteRow(const QString &markdown, int row) const
 {
     return run(markdown, {{u"type"_s, u"deleteRow"_s}, {u"row"_s, row}});
+}
+
+QString DatabaseHelper::insertRow(const QString &markdown, int row, bool below) const
+{
+    return run(markdown, {{u"type"_s, u"insertRow"_s}, {u"row"_s, row}, {u"below"_s, below}});
+}
+
+QString DatabaseHelper::duplicateRow(const QString &markdown, int row) const
+{
+    return run(markdown, {{u"type"_s, u"duplicateRow"_s}, {u"row"_s, row}});
 }
 
 QString DatabaseHelper::moveRow(const QString &markdown, int row, int to) const
