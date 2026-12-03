@@ -960,6 +960,78 @@ async function demoEditingMarkers(browser, errors) {
     await ctx.close();
 }
 
+async function demoPages(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Launch');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    // ":" offers emoji; Enter picks one. ":tada:" typed in full becomes 🎉.
+    await page.keyboard.type('\nGo :fir');
+    await page.waitForSelector('.cm-tooltip-autocomplete li:has-text(":fire:")');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(' and :tada: ');
+    await page.waitForFunction(() => document.querySelector('.cm-content').textContent.includes('Go 🔥 and 🎉'));
+    // /page: a new sub-page, linked from here.
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('/page');
+    await page.waitForSelector('.cm-tooltip-autocomplete li:has-text("Page…")');
+    await page.keyboard.press('Enter');
+    await page.fill('.dialog input[type="search"]', 'Budget');
+    await page.click('.dialog .new-subpage');
+    await page.waitForSelector('.dialog', { state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.cm-content').textContent.includes('Budget'));
+    // The tree: Launch has a sub-page, Budget, under it (the folder is not shown).
+    const launch = page.locator('.tree .row', { hasText: 'Launch' });
+    await launch.locator('.twisty-button').click();
+    await page.waitForSelector('.tree .row:has-text("Budget")');
+    assert.equal(await page.locator('.tree .row.folder', { hasText: 'Launch' }).count(), 0);
+    const depth = (r) => r.evaluate((el) => getComputedStyle(el).getPropertyValue('--depth').trim());
+    assert.equal(await depth(page.locator('.tree .row', { hasText: 'Budget' })), '1');
+    // The rendered note shows a page chip that opens the sub-page.
+    await setMode(page, 'Viewing');
+    const chip = page.locator('.rendered a.page-chip', { hasText: 'Budget' });
+    await chip.waitFor();
+    assert.equal(await chip.evaluate((a) => a.classList.contains('missing')), false);
+    await shot(page, 'page-chip');
+    await chip.click();
+    await page.waitForFunction(() => document.querySelector('.note-title')?.textContent === 'Budget');
+    // Renaming the parent takes its sub-pages folder along; the link still resolves (same folder name).
+    await page.locator('.tree .row', { hasText: 'Launch' }).locator('.row-menu').click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    await page.fill('.dialog input', 'Launch plan');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.tree .row:has-text("Launch plan")');
+    await page.waitForSelector('.tree .row:has-text("Budget")');
+    const names = await page.evaluate(() => [...window.marknoteDemo.drive.nodes.values()].filter((f) => !f.trashed).map((f) => f.name));
+    assert.ok(names.includes('Launch plan') && !names.includes('Launch'), 'the folder was renamed too');
+    // Dropping a note onto a note makes it a sub-page.
+    {
+        const a = await page.locator('.tree .row', { hasText: 'Recipes' }).boundingBox();
+        const b = await page.locator('.tree .row', { hasText: 'Launch plan' }).boundingBox();
+        await page.mouse.move(a.x + 60, a.y + a.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(a.x + 80, a.y + a.height / 2 + 10, { steps: 3 });
+        await page.mouse.move(b.x + 80, b.y + b.height / 2, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForSelector('.toast:has-text("Moved “Recipes” under “Launch plan”")');
+        await page.waitForFunction(() => getComputedStyle([...document.querySelectorAll('.tree .row')].find((r) => r.textContent.includes('Recipes'))).getPropertyValue('--depth').trim() === '1');
+    }
+    // Deleting the parent says how many sub-pages go with it.
+    await page.locator('.tree .row', { hasText: 'Launch plan' }).locator('.row-menu').click();
+    await page.getByRole('menuitem', { name: 'Delete Note…' }).click();
+    await page.waitForSelector('.dialog:has-text("its 2 sub-pages")');
+    await page.click('.dialog button.danger');
+    await page.waitForSelector('.tree .row:has-text("Budget")', { state: 'detached' });
+    await ctx.close();
+}
+
 async function demoSuggesting(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 2200, height: 860 } }); // wide: the marked-up line must not wrap (End is per visual line)
     const page = await ctx.newPage();
@@ -1485,7 +1557,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

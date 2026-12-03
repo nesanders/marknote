@@ -320,24 +320,45 @@ export function UnlockDialog({ library, name, onClose }) {
 }
 
 /** Insert › Note link: pick a note of this notebook; onPick gets the Markdown link. */
-export function NoteLinkPicker({ library, from, onPick, onClose }) {
+export function NoteLinkPicker({ library, from, onPick, onClose, onCreate = null }) {
     const [q, setQ] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const pathOf = (i) => library.pathOf?.(i.id) ?? i.path;
     const notes = [...library.items.values()]
-        .filter((i) => !i.isFolder && i.id !== from.id && i.path)
-        .filter((i) => !q || i.title.toLowerCase().includes(q.toLowerCase()) || i.path.toLowerCase().includes(q.toLowerCase()))
+        .filter((i) => !i.isFolder && i.id !== from.id && pathOf(i))
+        .filter((i) => !q || i.title.toLowerCase().includes(q.toLowerCase()) || pathOf(i).toLowerCase().includes(q.toLowerCase()))
         .sort((a, b) => a.title.localeCompare(b.title));
-    const pick = (n) => onPick(`[${n.title.replace(/[[\]]/g, '')}](${noteLinkHref(from.path ?? '', n.path)})`);
+    const link = (n) => `[${n.title.replace(/[[\]]/g, '')}](${noteLinkHref(pathOf(from) ?? '', pathOf(n))})`;
+    const pick = (n) => onPick(link(n));
+    const title = q.trim() || 'Untitled';
+    // A new sub-page of this note (docs/pages.md), linked from here.
+    const create = async () => {
+        setBusy(true);
+        try {
+            pick(await onCreate(title));
+        } catch (e) {
+            setError(e.message);
+            setBusy(false);
+        }
+    };
     return (
-        <Dialog title="Insert Note Link" onClose={onClose}>
-            <input type="search" placeholder="Find a note" aria-label="Find a note" value={q} autoFocus onInput={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && notes[0] && pick(notes[0])} />
+        <Dialog title="Link to a Page" onClose={onClose}>
+            <input type="search" placeholder="Find a note, or name a new sub-page" aria-label="Find a note" value={q} autoFocus onInput={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && (notes[0] ? pick(notes[0]) : onCreate && !busy && create())} />
             <div class="note-pick" role="listbox" aria-label="Notes">
                 {notes.length ? notes.slice(0, 200).map((n) => (
                     <button role="option" class="sheet-item" onClick={() => pick(n)}>
-                        <ItemIcon item={n} /> <span class="sheet-label">{n.title}<small class="sheet-hint">{n.path.replace(/\.md$/, '')}</small></span>
+                        <ItemIcon item={n} /> <span class="sheet-label">{n.title}<small class="sheet-hint">{pathOf(n).replace(/\.md$/, '')}</small></span>
                     </button>
                 )) : <p class="hint">No notes match.</p>}
+                {onCreate && (
+                    <button role="option" class="sheet-item new-subpage" disabled={busy} onClick={create}>
+                        <Icon name="plus" /> <span class="sheet-label">New sub-page “{title}”<small class="sheet-hint">Under “{from.title}”</small></span>
+                    </button>
+                )}
             </div>
+            {error && <p class="error">{error}</p>}
         </Dialog>
     );
 }

@@ -244,6 +244,34 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (!editing) flush();
     }, [editing]);
 
+    // Links to notes are page chips: the note's icon and the link text (docs/pages.md).
+    const pageChips = (root) => {
+        for (const a of root.querySelectorAll('a[data-note-link]:not([data-chip])')) {
+            const href = a.getAttribute('data-note-link') ?? '';
+            let path = href.split('#')[0];
+            try {
+                path = decodeURIComponent(path);
+            } catch {
+                // as written
+            }
+            if (!/\.md$/i.test(path) || a.querySelector('img')) continue;
+            a.dataset.chip = '1';
+            const target = library.noteAt(item.id, href);
+            a.classList.add('page-chip');
+            const icon = document.createElement('span');
+            icon.className = 'page-chip-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            const emoji = target?.icon && !/^[a-z0-9-]+$/i.test(target.icon) ? target.icon : '';
+            if (emoji) icon.textContent = emoji;
+            else icon.classList.add('note-box');
+            a.prepend(icon);
+            if (!target) {
+                a.classList.add('missing');
+                a.title = 'Note not found';
+            }
+        }
+    };
+
     const onChange = (body) => {
         setDocText(body);
         pending.current = body;
@@ -256,7 +284,10 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
 
     // Math, diagrams and images, once the HTML is in the page.
     useEffect(() => {
-        if (!editing && articleRef.current) enhance(articleRef.current, { images: resolveImage, attachments: resolveAttachment }).catch(() => {});
+        if (!editing && articleRef.current) {
+            enhance(articleRef.current, { images: resolveImage, attachments: resolveAttachment }).catch(() => {});
+            pageChips(articleRef.current);
+        }
     }, [html, editing, revision]);
 
     // Saves a body changed in the rendered view (ticks, to-do edits).
@@ -812,7 +843,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => chooseMode('editing')}>Back to editing</button></div>}
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
-                        onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onImageFiles={addImages}
+                        onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onImageFiles={addImages}
                         onAttachFiles={(files, pos) => addFiles(files, { pos })} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
@@ -844,7 +875,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                             onPick={(md) => {
                                 setNotePicker(false);
                                 if (viewRef.current) actions.insert(viewRef.current, md);
-                            }} />
+                            }}
+                            onCreate={library.online && !item.id.startsWith('local-') ? (title) => library.createSubpage(item.id, title) : null} />
                     )}
                     {/* The desktop's formatting toolbar: tabs (Format, Lists, Insert, Review), one group at a time, undo/redo on the right. */}
                     <div class="format-bar" role="toolbar" aria-label="Formatting">

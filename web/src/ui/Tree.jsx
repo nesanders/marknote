@@ -22,7 +22,7 @@ const TOUCH_SLOP = 10;
 
 /**
  * Drag and drop, like the desktop tree: onto a folder moves into it, onto a
- * note moves next to it, onto empty space moves to the top level.
+ * note moves under it (a sub-page), onto empty space moves to the top level.
  * Mouse: press and move. Touch: hold, then move (hold and release = menu).
  */
 function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
@@ -44,18 +44,29 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
             const over = library.items.get(row.dataset.id);
             if (!over) return null;
             // Manual order: the upper or lower part of a row places before or after it.
-            if (manual && over.id !== item.id && !(item.isFolder && library.isInside(item.id, over.id))) {
+            // A note can't go under itself or its own sub-pages.
+            const ownSub = library.subpagesFolder(item.id);
+            const underSelf = over.id === item.id || (ownSub && library.isInside(ownSub.id, over.id)) || (item.isFolder && library.isInside(item.id, over.id));
+            if (manual && !underSelf) {
                 const r = row.getBoundingClientRect();
                 const rel = (y - r.top) / r.height;
-                const zone = over.isFolder ? (rel < 0.25 ? 'before' : rel > 0.75 ? 'after' : null) : (rel < 0.5 ? 'before' : 'after');
+                // The middle of a row: into the folder, or under the note (a sub-page).
+                const zone = rel < 0.25 ? 'before' : rel > 0.75 ? 'after' : null;
                 if (zone) {
                     const where = over.parentId ? library.items.get(over.parentId).title : library.notebook.name;
                     return { parentId: over.parentId, rowId: over.id, place: zone, overId: over.id,
                         label: `${zone === 'before' ? 'above' : 'below'} “${over.title}”${over.parentId !== item.parentId ? ` in ${where}` : ''}` };
                 }
             }
-            parentId = over.isFolder ? over.id : over.parentId;
-            rowId = over.isFolder ? over.id : over.parentId;
+            if (!over.isFolder) {
+                // Onto a note: under it, as a sub-page (docs/pages.md).
+                if (underSelf) return null;
+                const sub = library.subpagesFolder(over.id);
+                if (sub && sub.id === item.parentId) return { parentId: sub.id, rowId: over.id, same: true };
+                return { parentId: sub?.id ?? null, rowId: over.id, intoNote: over.id, label: over.title };
+            }
+            parentId = over.id;
+            rowId = over.id;
         }
         if (parentId === item.parentId) return { parentId, rowId, same: true };
         if (item.isFolder && parentId && library.isInside(item.id, parentId)) return null;
@@ -84,7 +95,7 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
             if (target?.rowId !== d.target?.rowId) {
                 clearTimeout(hoverTimer.current);
                 const folder = target?.rowId && library.items.get(target.rowId);
-                if (folder?.isFolder) hoverTimer.current = setTimeout(() => expand(folder.id), 700);
+                if (folder?.isFolder || target?.intoNote) hoverTimer.current = setTimeout(() => expand(folder.id), 700);
             }
             return { ...d, x, y, target };
         });
@@ -95,6 +106,7 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
         clearTimeout(hoverTimer.current);
         setDrag((d) => {
             if (d && commit && d.target?.place) onPlace(d.item, d.target.overId, d.target.place === 'after');
+            else if (d && commit && d.target?.intoNote) onMove(d.item, null, d.target.intoNote);
             else if (d && commit && d.target && !d.target.same) onMove(d.item, d.target.parentId);
             return null;
         });
@@ -211,19 +223,28 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
     return { drag, treeRef, rowHandlers };
 }
 
-function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, settings, filtering, handlers, dropTarget, dropPlace, dragging }) {
+function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, settings, filtering, handlers, dropTarget, dropPlace, dragging, hasSubpages }) {
     const isOpen = filtering || expanded;
+    const expandable = item.isFolder || hasSubpages;
     return (
-        <div role="treeitem" aria-expanded={item.isFolder ? isOpen : undefined} aria-selected={selected} data-id={item.id}
+        <div role="treeitem" aria-expanded={expandable ? isOpen : undefined} aria-selected={selected} data-id={item.id}
             class={'row' + (selected ? ' selected' : '') + (item.isFolder ? ' folder' : '') + (dropTarget ? ' drop-target' : '') + (dropPlace ? ' drop-' + dropPlace : '') + (dragging ? ' dragging' : '')}
             style={{ '--depth': depth }} tabIndex={0}
             onClick={() => (item.isFolder ? onToggle(item) : onOpen(item))}
             onKeyDown={(e) => {
                 if (e.key === 'Enter') item.isFolder ? onToggle(item) : onOpen(item);
+                if (hasSubpages && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && (e.key === 'ArrowRight') !== isOpen) onToggle(item);
                 if (e.key === 'F2' || e.key === 'ContextMenu') onMenu(item);
             }}
             {...handlers}>
-            <span class="twisty" aria-hidden="true">{item.isFolder && <span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span>}</span>
+            {hasSubpages
+                ? <button class="twisty twisty-button" aria-label={isOpen ? `Hide the sub-pages of ${item.title}` : `Show the sub-pages of ${item.title}`} tabIndex={-1}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onToggle(item);
+                    }}><span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span></button>
+                : <span class="twisty" aria-hidden="true">{item.isFolder && <span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span>}</span>}
             <span class="row-icon"><ItemIcon item={item} /></span>
             <span class="row-text">
                 <span class="row-title">{item.title}{item.pending && <span class="pending-dot" title="Waiting to upload" />}</span>
@@ -252,14 +273,19 @@ export function Tree({ library, visible, selectedId, settings, setSettings, onOp
 
     const rows = [];
     const walk = (parentId, depth) => {
-        for (const item of sortItems(library.children(parentId), settings.sort, library.orderOf(parentId))) {
-            if (visible && !visible.has(item.id)) continue;
+        // Sub-pages folders are shown as their note's children, not as folders.
+        const items = library.children(parentId).filter((c) => !library.isSubpagesFolder(c));
+        for (const item of sortItems(items, settings.sort, library.orderOf(parentId))) {
+            const sub = item.isFolder ? null : library.subpagesFolder(item.id);
+            const hasSubpages = Boolean(sub && library.children(sub.id).length);
+            if (visible && !visible.has(item.id) && !(sub && visible.has(sub.id))) continue;
             rows.push(<Row key={item.id} item={item} depth={depth} expanded={!!expanded[item.id]} selected={item.id === selectedId}
                 onToggle={toggle} onOpen={onOpen} onMenu={onMenu} settings={settings} filtering={!!visible}
                 handlers={rowHandlers(item)} dropTarget={drag?.target && !drag.target.same && !drag.target.place && drag.target.rowId === item.id}
                 dropPlace={drag?.target?.place && drag.target.overId === item.id ? drag.target.place : null}
-                dragging={drag?.item.id === item.id} />);
+                dragging={drag?.item.id === item.id} hasSubpages={hasSubpages} />);
             if (item.isFolder && (visible || expanded[item.id])) walk(item.id, depth + 1);
+            else if (hasSubpages && (visible ? visible.has(sub.id) : expanded[item.id])) walk(sub.id, depth + 1);
         }
     };
     walk(null, 0);

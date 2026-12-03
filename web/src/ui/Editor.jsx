@@ -13,6 +13,8 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { livePreview } from './livepreview.js';
 import { slashSource } from './slash.js';
+import { emojiSource, emojiShortcodes } from './emojicomplete.js';
+import { loadEmoji } from '../emoji.js';
 import { blockHandles } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
@@ -134,7 +136,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onImageFiles, onAttachFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onImageFiles, onAttachFiles }) {
     const host = useRef(null);
     const caretRef = useRef(onCaret);
     caretRef.current = onCaret;
@@ -150,6 +152,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     attachRef.current = resolveAttachment;
     const fileRef = useRef(onFile);
     fileRef.current = onFile;
+    const pageRef = useRef(onPage);
+    pageRef.current = onPage;
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
     const mode = useRef(new Compartment());
@@ -160,7 +164,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
-        const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.()) }];
+        const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.()) }, { autocomplete: emojiSource }];
+        loadEmoji().catch(() => {}); // for ":tada:" typed in full
         const view = new EditorView({
             parent: host.current,
             state: EditorState.create({
@@ -177,6 +182,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     EditorState.languageData.of(() => slashData),
                     mode.current.of(preview()),
                     suggestMode.current.of(suggestExt()),
+                    emojiShortcodes,
                     blockHandles(),
                     clickBelowToContinue(),
                     EditorView.domEventHandlers({

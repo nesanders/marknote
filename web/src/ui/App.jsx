@@ -570,7 +570,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         let notes = 0;
         for (const i of library.items.values()) {
             if (visible && !visible.has(i.id)) continue;
-            if (i.isFolder) ++folders;
+            if (i.isFolder) folders += library.isSubpagesFolder(i) ? 0 : 1; // sub-pages folders are not shown as folders
             else ++notes;
         }
         return { folders, notes };
@@ -633,6 +633,17 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                 setFocusNote(item.id); // a new note: ready to type
             }} onClose={() => setDialog(null)} />,
     );
+    // A sub-page of a note (docs/pages.md).
+    const newSubpage = (parent) => setDialog(
+        <PromptDialog title="New Sub-page" label={`Name (under “${parent.title}”)`} initial="" okText="Create" hint={library.online ? null : 'Needs a connection.'}
+            onOk={async (name) => {
+                const item = await library.createSubpage(parent.id, name);
+                setSettings((s) => ({ ...s, expanded: { ...s.expanded, [parent.id]: true } }));
+                openNote(item);
+                setEditing(true);
+                setFocusNote(item.id);
+            }} onClose={() => setDialog(null)} />,
+    );
     const newFolder = (parentId) => setDialog(
         <PromptDialog title="New Folder" label="Name" okText="Create" hint={library.online ? null : 'Needs a connection.'}
             onOk={async (name) => {
@@ -646,7 +657,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
     const remove = (item) => setDialog(
         <ConfirmDialog title={item.isFolder ? 'Delete Folder' : 'Delete Note'} danger okText="Move to Trash"
-            message={item.isFolder ? `Move “${item.title}” and everything in it to the Google Drive trash?` : `Move “${item.title}” to the Google Drive trash? You can restore it from there.`}
+            message={item.isFolder ? `Move “${item.title}” and everything in it to the Google Drive trash?`
+                : library.subpageCount(item.id) ? `Move “${item.title}” and its ${library.subpageCount(item.id)} sub-page${library.subpageCount(item.id) === 1 ? '' : 's'} to the Google Drive trash? You can restore them from there.`
+                    : `Move “${item.title}” to the Google Drive trash? You can restore it from there.`}
             onOk={async () => {
                 await library.trash(item.id);
                 if (noteId && !library.items.has(noteId)) {
@@ -709,6 +722,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             { label: 'Delete Folder…', icon: 'trash', danger: true, action: () => remove(item), disabled: !library.online },
         ] : [
             { label: 'Open', icon: 'eye', action: () => openNote(item) },
+            { label: 'New Sub-page…', icon: 'plus', action: () => newSubpage(item), disabled: !library.online || item.pending || item.id.startsWith('local-') },
             { label: 'Rename…', icon: 'rename', action: () => rename(item), disabled: !library.online || item.pending },
             { label: 'Move…', icon: 'move', action: () => move(item), disabled: !library.online || item.pending },
             { label: 'Set Icon…', icon: 'smile', action: () => pickIcon(item) },
@@ -743,15 +757,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
 
     const openPath = (href, from) => {
-        const base = from.path.split('/').slice(0, -1);
-        for (const part of href.split('#')[0].split('/')) {
-            if (part === '..') base.pop();
-            else if (part && part !== '.') base.push(part);
-        }
-        const path = base.join('/');
-        const target = [...library.items.values()].find((i) => !i.isFolder && (i.path === path || i.path === path + '.md'));
+        const target = library.noteAt(from.id, href);
         if (target) openNote(target);
-        else toast(`No note at “${path}” in this notebook.`, 'warning');
+        else toast(`No note at “${href.split('#')[0]}” in this notebook.`, 'warning');
     };
 
     // ---- layout ----
@@ -837,9 +845,19 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                         }
                         library.placeInOrder(item.id, overId, after).catch((e) => toast(e.message, 'error'));
                     }}
-                    onMove={(item, parentId) => {
+                    onMove={(item, parentId, underNote) => {
                         if (!library.online) {
                             toast('Moving needs a connection.', 'warning');
+                            return;
+                        }
+                        if (underNote) {
+                            const note = library.items.get(underNote);
+                            library.moveUnder(item.id, underNote)
+                                .then(() => {
+                                    setSettings((s) => ({ ...s, expanded: { ...s.expanded, [underNote]: true } }));
+                                    toast(`Moved “${item.title}” under “${note?.title}”.`);
+                                })
+                                .catch((e) => toast(e.message, 'error'));
                             return;
                         }
                         library.move(item.id, parentId)

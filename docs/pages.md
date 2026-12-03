@@ -75,8 +75,9 @@ in a pop-up, as in Slack and GitHub. The list is `shared/emoji.json`:
 `[emoji, shortcodes, name, keywords]`, from
 [Emojibase](https://emojibase.dev) (MIT) with GitHub shortcodes.
 
-- Matches: shortcodes first (prefix, then anywhere), then names, then
-  keywords; at most 8 are shown.
+- Matches: shortcodes that start with the text (an exact one first, then
+  shorter ones), shortcodes that contain it, then names, then keywords; at
+  most 8 are shown.
 - Enter, Tab or a click inserts the emoji in place of `:` and the typed
   letters. Escape or a space closes the pop-up and keeps the text.
 - Typing a whole shortcode and its closing colon (`:tada:`) replaces it with
