@@ -50,7 +50,8 @@ A rename or move does not rewrite links in other notes.
 
 A link to a note in the notebook (a relative link whose target ends in `.md`,
 not an image) is shown as a **page chip** in the rendered note and in the
-editors' formatted view: a rounded chip with the target note's icon (its
+editors' formatted view, including database cells, to-do items and table
+cells: a rounded chip with the target note's icon (its
 `icon:`, or a note icon) and the link text. Clicking it opens the note. A
 link whose target does not exist is shown struck through in a muted chip,
 with the tooltip "Note not found". The Markdown is unchanged: a plain link.
