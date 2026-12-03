@@ -242,6 +242,15 @@ void NoteBooksModel::moveNote(const QString &noteUri, const QString &notebookPat
         return;
     }
 
+    // Its sub-pages folder goes with it (docs/pages.md).
+    const QString subPages = QFileInfo(notePath).absolutePath() + u'/' + QFileInfo(notePath).completeBaseName();
+    const bool hasSubPages = QFileInfo(subPages).isDir();
+    const QString newSubPages = QDir::cleanPath(QDir(notebookPath).filePath(QFileInfo(subPages).fileName()));
+    if (hasSubPages && QFileInfo::exists(newSubPages)) {
+        Vaults::instance()->reportError(i18n("“%1” already exists in that notebook.", QFileInfo(subPages).fileName()));
+        return;
+    }
+
     // Between notebooks with different encryption the note is re-written:
     // decrypted from the old notebook, encrypted (or not) for the new one.
     // Both need to be unlocked, so nothing is left unreadable.
@@ -249,11 +258,24 @@ void NoteBooksModel::moveNote(const QString &noteUri, const QString &notebookPat
     const QString toVault = Vaults::notebookOf(QDir(notebookPath).filePath(fileName));
     QString plaintext;
     const bool reencrypt = fromVault != toVault;
+    QHash<QString, QString> subPageTexts; // relative path in the folder → plain text
     if (reencrypt) {
         QString error;
         if ((!toVault.isEmpty() && Vaults::instance()->isLocked(toVault)) || NoteIO::read(notePath, &plaintext, &error) != NoteIO::Status::Ok) {
             Vaults::instance()->reportError(i18n("Unlock both notebooks before moving a note between them."));
             return;
+        }
+        if (hasSubPages) {
+            QDirIterator it(subPages, {u"*.md"_s}, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QString path = it.next();
+                QString text;
+                if (NoteIO::read(path, &text, &error) != NoteIO::Status::Ok) {
+                    Vaults::instance()->reportError(i18n("Unlock both notebooks before moving a note between them."));
+                    return;
+                }
+                subPageTexts.insert(QDir(subPages).relativeFilePath(path), text);
+            }
         }
     }
 
@@ -276,7 +298,20 @@ void NoteBooksModel::moveNote(const QString &noteUri, const QString &notebookPat
         const QString rel = QDir(m_directory->path()).relativeFilePath(notePath);
         oldNotebook = QDir(m_directory->path()).filePath(rel.section(u'/', 0, 0));
     }
-    const auto report = ImageLinks::noteMoved(notePath, newPath, oldNotebook, QDir::cleanPath(notebookPath));
+    auto report = ImageLinks::noteMoved(notePath, newPath, oldNotebook, QDir::cleanPath(notebookPath));
+    if (hasSubPages) {
+        if (QFile::rename(subPages, newSubPages)) {
+            for (auto it = subPageTexts.cbegin(); it != subPageTexts.cend(); ++it) {
+                QString error;
+                if (!NoteIO::write(newSubPages + u'/' + it.key(), it.value(), &error)) {
+                    qWarning() << "Failed to re-encrypt moved sub-page" << it.key() << error;
+                }
+            }
+            report.add(ImageLinks::folderMoved(subPages, newSubPages, oldNotebook, QDir::cleanPath(notebookPath)));
+        } else {
+            qWarning() << "Failed to move the sub-pages of" << notePath;
+        }
+    }
     NoteMetadata::instance()->endRewrite(report.changedNotes);
 }
 

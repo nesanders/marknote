@@ -137,6 +137,25 @@ private Q_SLOTS:
         QVERIFY(raw(nb + u"/Deep/Plans.md"_s).startsWith(u"---\nmarknote-encrypted: 1\n"_s));
     }
 
+    // docs/pages.md: file and folder names are not encrypted, so sub-pages pair up as usual.
+    void testSubPagesInAnEncryptedNotebook()
+    {
+        auto *v = Vaults::instance();
+        const QString nb = freshNotebook();
+        QVERIFY(!v->encryptNotebook(nb, u"pw-long-enough"_s).isEmpty());
+        NotesModel model;
+        model.setPath(nb);
+        const QString child = model.addSubPage(QUrl::fromLocalFile(nb + u"/Plans.md"_s), u"Budget"_s);
+        QCOMPARE(child, nb + u"/Plans/Budget.md"_s);
+        QVERIFY(raw(child).startsWith(u"---\nmarknote-encrypted: 1\n"_s));
+        QVERIFY(NoteIO::readText(child).contains(u"# Budget"_s));
+        const QModelIndex plans = model.indexForPath(nb + u"/Plans.md"_s);
+        QCOMPARE(model.rowCount(plans), 1);
+        QVERIFY(!model.indexForPath(nb + u"/Plans"_s).isValid());
+        QVERIFY(!model.renameNote(QUrl::fromLocalFile(nb + u"/Plans.md"_s), u"Trip"_s).isEmpty());
+        QCOMPARE(NoteIO::readText(nb + u"/Trip/Budget.md"_s).contains(u"# Budget"_s), true);
+    }
+
     void testChangePasswordAndRemoveEncryption()
     {
         auto *v = Vaults::instance();
@@ -177,6 +196,14 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(open + u"/Shopping.md"_s));
         QVERIFY(raw(secret + u"/Shopping.md"_s).startsWith(u"---\nmarknote-encrypted: 1\n"_s));
         QVERIFY(!raw(secret + u"/Shopping.md"_s).contains(u"Eggs"_s));
+
+        // With its sub-pages (docs/pages.md): they go along, encrypted too.
+        write(open + u"/Trip.md"_s, "# Trip\n");
+        write(open + u"/Trip/Hotels.md"_s, "# Hotels\n\nRitz\n");
+        model.moveNote(QUrl::fromLocalFile(open + u"/Trip.md"_s).toString(), secret);
+        QVERIFY(!QFileInfo::exists(open + u"/Trip"_s));
+        QVERIFY(raw(secret + u"/Trip/Hotels.md"_s).startsWith(u"---\nmarknote-encrypted: 1\n"_s));
+        QVERIFY(NoteIO::readText(secret + u"/Trip/Hotels.md"_s).contains(u"Ritz"_s));
 
         // Encrypted note out to a plain notebook: decrypted, readable there.
         model.moveNote(QUrl::fromLocalFile(secret + u"/Plans.md"_s).toString(), open);
