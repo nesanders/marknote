@@ -25,12 +25,15 @@ FormCard.FormCardDialog {
     property url parentFolder
     /// 0 = note, 1 = folder
     property int initialType: 0
+    /// Creating a sub-page (docs/pages.md): a note only, in parentFolder (made if needed).
+    property bool subPage: false
 
     readonly property bool duplicateName: mode === NoteMetadataDialog.Mode.Add && nameInput.text.length > 0
         && !!root.model
         && root.model.existsIn(root.parentFolder, nameInput.text, typeSelector.selectedIndex === 1)
 
-    title: mode === NotebookMetadataDialog.Mode.Add ? KI18n.i18nc("@title:window", "Add New") : KI18n.i18nc("@title:window", "Edit Note")
+    title: subPage ? KI18n.i18nc("@title:window", "New Sub-page")
+        : mode === NotebookMetadataDialog.Mode.Add ? KI18n.i18nc("@title:window", "Add New") : KI18n.i18nc("@title:window", "Edit Note")
     standardButtons: Controls.Dialog.Save | Controls.Dialog.Cancel
 
     function updateSaveButton(): void {
@@ -41,7 +44,7 @@ FormCard.FormCardDialog {
     }
 
     onOpened: {
-        typeSelector.selectedIndex = root.initialType
+        typeSelector.selectedIndex = root.subPage ? 0 : root.initialType
         nameInput.forceActiveFocus()
         updateSaveButton()
     }
@@ -78,6 +81,7 @@ FormCard.FormCardDialog {
     }
     FormCard.FormRadioSelectorDelegate {
         id: typeSelector
+        visible: !root.subPage
         consistentWidth: true
           actions: [
               Kirigami.Action {

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "../notesmodel.h"
 #include "../sync/localfolderbackend.h"
 #include "../sync/syncengine.h"
 
@@ -229,6 +230,43 @@ private Q_SLOTS:
         QVERIFY(!QFileInfo::exists(remote + u"/Empty"_s));
         syncDevice(b);
         QVERIFY(!QFileInfo::exists(b + u"/Empty"_s));
+    }
+
+    // docs/pages.md: renaming or moving a note with sub-pages renames its
+    // folder too; the other device ends up with the same files, none left behind.
+    void testNoteWithSubPagesRenamedAndMoved()
+    {
+        write(a + u"/Plan.md"_s, "plan");
+        write(a + u"/Plan/Budget.md"_s, "budget");
+        write(a + u"/Plan/Venues.md"_s, "venues");
+        write(a + u"/Plan/Venues/Lisbon.md"_s, "lisbon");
+        write(a + u"/Archive/Old.md"_s, "old");
+        QVERIFY(syncDevice(a).ok());
+        QVERIFY(syncDevice(b).ok());
+        QCOMPARE(files(b), files(a));
+
+        NotesModel model;
+        model.setPath(a);
+        QVERIFY(!model.renameNote(QUrl::fromLocalFile(a + u"/Plan.md"_s), u"Launch"_s).isEmpty());
+        SyncResult r = syncDevice(a);
+        QVERIFY2(r.ok(), qPrintable(r.errors.join(u"; "_s)));
+        QCOMPARE(r.uploaded, 4);
+        QCOMPARE(r.deletedRemote, 4);
+        QVERIFY(!QFileInfo::exists(remote + u"/Plan"_s));
+        QCOMPARE(read(remote + u"/Launch/Venues/Lisbon.md"_s), QByteArray("lisbon"));
+
+        r = syncDevice(b);
+        QVERIFY(r.ok());
+        QCOMPARE(files(b), files(a));
+        QVERIFY(!QFileInfo::exists(b + u"/Plan"_s));
+
+        QVERIFY(model.moveEntry(QUrl::fromLocalFile(a + u"/Launch.md"_s), QUrl::fromLocalFile(a + u"/Archive"_s)));
+        QVERIFY(syncDevice(a).ok());
+        QVERIFY(syncDevice(b).ok());
+        QCOMPARE(files(b), (QStringList{u"Archive/Launch.md"_s, u"Archive/Launch/Budget.md"_s, u"Archive/Launch/Venues.md"_s,
+                                        u"Archive/Launch/Venues/Lisbon.md"_s, u"Archive/Old.md"_s}));
+        QVERIFY(!QFileInfo::exists(b + u"/Launch"_s));
+        QVERIFY(!QFileInfo::exists(remote + u"/Launch"_s));
     }
 
     void testSyncStateIsNotSynced()

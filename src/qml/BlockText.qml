@@ -8,6 +8,7 @@ import QtQuick.Window
 
 import org.kde.kirigami as Kirigami
 import org.kde.marknote
+import org.kde.ki18n
 
 Item {
     id: root
@@ -85,7 +86,11 @@ Item {
                                        Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString(),
                                        Kirigami.Theme.negativeTextColor.toString()) // deletions red, insertions green;
     }
-    readonly property string styledHtml: root.reviewedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+    // Links to notes as page chips (docs/pages.md): the note's icon, no underline.
+    readonly property string notePath: NavigationController.noteFullPath.toString()
+    readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
+        : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
+    readonly property string styledHtml: root.chippedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
 
     function getFontWeight(arg): int {
         let level = headingLevel(arg);
@@ -100,6 +105,73 @@ Item {
             return Font.Normal;
         default:
             return root.fontBold ? Font.Bold : Font.Normal;
+        }
+    }
+
+    PageChips {
+        id: pageChips
+        textDocument: textView.textDocument
+        notePath: root.notePath
+    }
+
+    // The chips' rounded backgrounds (behind the text) and theme icons.
+    Repeater {
+        model: root.editing ? [] : pageChips.chips
+        delegate: Item {
+            id: chip
+            required property var modelData
+            z: -1
+            // Layout changes (width, text) move the chips.
+            readonly property var a: textView.width > 0 && textView.contentHeight > 0 ? textView.positionToRectangle(modelData.start) : Qt.rect(0, 0, 0, 0)
+            readonly property var b: textView.width > 0 && textView.contentHeight > 0 ? textView.positionToRectangle(modelData.end) : Qt.rect(0, 0, 0, 0)
+            readonly property bool wrapped: b.y > a.y + 1
+            readonly property real pad: Math.round(Kirigami.Units.smallSpacing / 2)
+            readonly property color fill: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, modelData.missing ? 0.05 : 0.09))
+            readonly property color edge: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.2))
+            anchors.fill: textView
+
+            Rectangle {
+                x: chip.a.x - chip.pad
+                y: chip.a.y
+                width: (chip.wrapped ? textView.width - textView.rightPadding : chip.b.x) - chip.a.x + chip.pad * 2
+                height: chip.a.height
+                radius: Kirigami.Units.cornerRadius
+                color: chip.fill
+                border.width: 1
+                border.color: chip.edge
+            }
+            Rectangle {
+                visible: chip.wrapped
+                x: textView.leftPadding - chip.pad
+                y: chip.b.y
+                width: chip.b.x - textView.leftPadding + chip.pad * 2
+                height: chip.b.height
+                radius: Kirigami.Units.cornerRadius
+                color: chip.fill
+                border.width: 1
+                border.color: chip.edge
+            }
+            readonly property real iconSize: Math.round(Math.min(chip.a.height * 0.75, Kirigami.Units.iconSizes.smallMedium))
+            Kirigami.Icon {
+                visible: chip.modelData.placeholder && chip.modelData.icon.length > 0
+                x: chip.a.x
+                y: chip.a.y + (chip.a.height - height) / 2
+                width: chip.iconSize
+                height: chip.iconSize
+                source: chip.modelData.icon
+            }
+            // A note without an icon: the plain square of the note list.
+            Rectangle {
+                visible: chip.modelData.placeholder && chip.modelData.icon.length === 0
+                width: Math.round(chip.iconSize * 0.75)
+                height: width
+                x: chip.a.x + (chip.iconSize - width) / 2
+                y: chip.a.y + (chip.a.height - height) / 2
+                radius: Math.max(2, width / 5)
+                color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.12)
+                border.width: 1
+                border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, chip.modelData.missing ? 0.15 : 0.3)
+            }
         }
     }
 
@@ -131,25 +203,40 @@ Item {
         cursorShape: hoveringLink ? Qt.PointingHandCursor : Qt.IBeamCursor
 
         property bool hoveringLink: false
+        // A page chip under the mouse: a click opens its note (no Ctrl needed).
+        property string hoveredPage: ""
+        property bool hoveredPageMissing: false
 
         onPositionChanged: (mouse) => {
             let link = textView.linkAt(mouse.x, mouse.y);
-            hoveringLink = (link.length > 0) && (mouse.modifiers & Qt.ControlModifier);
+            const page = link.length > 0 && PageLinkHelper.isPageLink(link);
+            hoveredPage = page ? link : "";
+            hoveredPageMissing = page && !PageLinkHelper.exists(link, root.notePath);
+            hoveringLink = (link.length > 0) && ((mouse.modifiers & Qt.ControlModifier) || (page && !hoveredPageMissing));
         }
 
         onExited: {
             hoveringLink = false;
+            hoveredPage = "";
         }
+
+        ToolTip.visible: hoveredPage.length > 0 && hoveredPageMissing
+        ToolTip.text: KI18n.i18nc("@info:tooltip a link to a note that does not exist", "Note not found")
+        ToolTip.delay: Kirigami.Units.toolTipDelay
 
         onClicked: (mouse) => {
             let link = textView.linkAt(mouse.x, mouse.y);
+            if (link.length > 0 && PageLinkHelper.isPageLink(link) && EditorActions.openPageLink(link)) {
+                return;
+            }
             if (link.length > 0 && (mouse.modifiers & Qt.ControlModifier)) {
                 CommandManager.handleLink(link);
                 return;
             }
 
-            let clickIndex = textView.positionAt(mouse.x, mouse.y);
-            const cursorPosition = CommandManager.getCursorInMdString(textView.getText(0, textView.text.length), root.md, clickIndex);
+            // The chips' icons are not in the Markdown.
+            const shown = pageChips.withoutIcons(textView.getText(0, textView.text.length), textView.positionAt(mouse.x, mouse.y));
+            const cursorPosition = CommandManager.getCursorInMdString(shown.text, root.md, shown.index);
 
             model.requestFocus(root.block, cursorPosition);
         }

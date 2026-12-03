@@ -404,6 +404,7 @@ Kirigami.ScrollablePage {
         property url fileUrl
         property string noteName
         property bool isFolder
+        property int subPages: 0
 
         dialogType: Components.MessageDialog.Warning
         title: isFolder? KI18n.i18nc("@title:window", "Delete Folder") : KI18n.i18nc("@title:window", "Delete Note")
@@ -422,8 +423,11 @@ Kirigami.ScrollablePage {
                     NavigationController.notePath = '';
                 }
             } else {
-                let isCurrentNote = (cleanPath(notePath) === root.activeAbsolutePath)
-                                 || (fileUrl.toString() === NavigationController.noteFullPath.toString());
+                const activePath = root.activeAbsolutePath;
+                const subFolder = cleanPath(notePath).replace(/\.[^./]*$/, "");
+                let isCurrentNote = (cleanPath(notePath) === activePath)
+                                 || (fileUrl.toString() === NavigationController.noteFullPath.toString())
+                                 || (removeDialog.subPages > 0 && activePath.startsWith(subFolder + "/"));
 
                 pageNotesModel.deleteNote(fileUrl);
 
@@ -438,7 +442,11 @@ Kirigami.ScrollablePage {
         subtitle: { if (isFolder) {
                     KI18n.i18n("Are you sure you want to delete the folder <b> %1 </b>? This will delete all notes contained in <b>%2</b> definitively.", removeDialog.noteName, removeDialog.notePath)
                 } else {
-                    KI18n.i18n("Are you sure you want to delete the note <b> %1 </b>? This will delete the file <b>%2</b> definitively.", removeDialog.noteName, removeDialog.notePath)
+                    removeDialog.subPages > 0
+                        ? KI18n.i18np("Are you sure you want to delete the note <b> %2 </b> and its sub-page? This will delete the file <b>%3</b> and its sub-pages folder definitively.",
+                                      "Are you sure you want to delete the note <b> %2 </b> and its %1 sub-pages? This will delete the file <b>%3</b> and its sub-pages folder definitively.",
+                                      removeDialog.subPages, removeDialog.noteName, removeDialog.notePath)
+                        : KI18n.i18n("Are you sure you want to delete the note <b> %1 </b>? This will delete the file <b>%2</b> definitively.", removeDialog.noteName, removeDialog.notePath)
 
                 }
             }
@@ -641,15 +649,11 @@ Kirigami.ScrollablePage {
         if (src.substring(0, src.lastIndexOf("/")) === dest) {
             return; // already there
         }
-        const newPath = dest + src.substring(src.lastIndexOf("/"));
         const active = root.activeAbsolutePath;
+        // A note's sub-pages folder ("X.md" → "X") moves with it.
+        const srcFolder = pageNotesModel.subPagesFolder("file://" + src, false) || src;
         if (pageNotesModel.moveEntry("file://" + src, "file://" + dest)) {
-            if (active === src) {
-                NavigationController.noteRenamed("file://" + src, "file://" + newPath);
-            } else if (active.startsWith(src + "/")) {
-                // The open note was inside the moved folder.
-                NavigationController.noteRenamed("file://" + active, "file://" + newPath + active.substring(src.length));
-            }
+            root.followMove(active, src, srcFolder, dest);
         }
     }
 
@@ -666,7 +670,54 @@ Kirigami.ScrollablePage {
         removeDialog.notePath = path;
         removeDialog.fileUrl = url;
         removeDialog.isFolder = isFolder;
+        removeDialog.subPages = isFolder ? 0 : pageNotesModel.subPageCount(url);
         removeDialog.open();
+    }
+
+    /// "New Sub-page…" (docs/pages.md): a note in @p notePath's sub-pages folder.
+    function openNewSubPageDialog(notePath: string): void {
+        if (noteMetadataDialogComponent.status !== Component.Ready) {
+            return;
+        }
+        const folder = pageNotesModel.subPagesFolder("file://" + root.cleanPath(notePath), false);
+        if (folder.length === 0) {
+            return;
+        }
+        const dialog = noteMetadataDialogComponent.createObject(root, {
+            mode: NoteMetadataDialog.Mode.Add,
+            model: pageNotesModel,
+            initialType: 0,
+            subPage: true,
+            parentFolder: "file://" + folder
+        }) as NoteMetadataDialog;
+        dialog.open();
+    }
+
+    /// Move @p source into the sub-pages of the note @p targetPath (dropping a note on a note).
+    function moveIntoNote(source: string, targetPath: string): void {
+        const target = root.cleanPath(targetPath);
+        const folder = target.replace(/\.[^./]*$/, "");
+        const src = root.cleanPath(source);
+        if (src.length === 0 || src === target || src.substring(0, src.lastIndexOf("/")) === folder) {
+            return;
+        }
+        const active = root.activeAbsolutePath;
+        const srcFolder = src.replace(/\.[^./]*$/, "");
+        if (pageNotesModel.moveIntoNote("file://" + src, "file://" + target)) {
+            root.followMove(active, src, srcFolder, folder);
+        }
+    }
+
+    /// Keep the editor on the open note after @p src (and its sub-pages folder @p srcFolder) moved into @p dest.
+    function followMove(active: string, src: string, srcFolder: string, dest: string): void {
+        const newPath = dest + src.substring(src.lastIndexOf("/"));
+        const newFolder = dest + srcFolder.substring(srcFolder.lastIndexOf("/"));
+        if (active === src) {
+            NavigationController.noteRenamed("file://" + src, "file://" + newPath);
+        } else if (active.startsWith(srcFolder + "/")) {
+            // The open note was inside the moved folder, or among the note's sub-pages.
+            NavigationController.noteRenamed("file://" + active, "file://" + newFolder + active.substring(srcFolder.length));
+        }
     }
 
     KItemModels.KDescendantsProxyModel {
@@ -925,6 +976,15 @@ Kirigami.ScrollablePage {
             property Delegates.RoundedItemDelegate delegateItem
 
             Kirigami.Action {
+                text: KI18n.i18nc("@action:inmenu", "New Sub-page…")
+                icon.name: "document-new"
+                visible: menu.delegateItem ? !menu.delegateItem.isFolder : false
+                onTriggered: root.openNewSubPageDialog(menu.delegateItem.normPath)
+            }
+
+            Kirigami.Action { separator: true }
+
+            Kirigami.Action {
                 text: KI18n.i18nc("@action:inmenu", "Rename")
                 icon.name: "edit-rename"
                 onTriggered: {
@@ -1058,13 +1118,7 @@ Kirigami.ScrollablePage {
             Action {
                 text: KI18n.i18nc("@action:inmenu", "Delete")
                 icon.name: "delete"
-                onTriggered: {
-                    removeDialog.noteName = menu.delegateItem.name;
-                    removeDialog.notePath = menu.delegateItem.path;
-                    removeDialog.fileUrl = menu.delegateItem.fileUrl;
-                    removeDialog.isFolder = menu.delegateItem.isFolder;
-                    removeDialog.open()
-                }
+                onTriggered: root.confirmDelete(menu.delegateItem.name, menu.delegateItem.path, menu.delegateItem.fileUrl, menu.delegateItem.isFolder)
             }
         }
 
@@ -1174,8 +1228,8 @@ Kirigami.ScrollablePage {
             Keys.onLeftPressed: if (kDescendantExpandable && kDescendantExpanded) {
                 notesProxyModel.toggleChildren(index);
             }
-            Keys.onReturnPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, kDescendantExpandable, path) }
-            Keys.onEnterPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, kDescendantExpandable, path) }
+            Keys.onReturnPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
+            Keys.onEnterPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
             Keys.onPressed: (event) => {
                 if (event.key === Qt.Key_F2 && !renameField.enabled) {
                     renameField.enabled = true;
@@ -1225,7 +1279,7 @@ Kirigami.ScrollablePage {
                 z: 99
                 keys: ["application/x-marknote-note"]
 
-                // Folders take the note; dropping on a note moves it next to that note.
+                // Folders take the note; a note takes it as a sub-page (moveIntoNote).
                 readonly property string destination: delegateItem.isFolder ? delegateItem.normPath : delegateItem.parentDir
 
                 function sourcePath(drag): string {
@@ -1238,10 +1292,8 @@ Kirigami.ScrollablePage {
                     }
                     const h = delegateItem.height;
                     const rel = y + dropArea.y; // the area is larger than a folder row
-                    if (delegateItem.isFolder) {
-                        return rel < h * 0.25 ? "before" : (rel > h * 0.75 ? "after" : "into");
-                    }
-                    return rel < h / 2 ? "before" : "after";
+                    // Folders take the note; so do notes, as a sub-page.
+                    return rel < h * 0.3 ? "before" : (rel > h * 0.7 ? "after" : "into");
                 }
 
                 onEntered: (drag) => {
@@ -1269,8 +1321,10 @@ Kirigami.ScrollablePage {
                     }
                     if (root.manualOrder && delegateItem.dropZone !== "into") {
                         root.placeNear(noteUri, delegateItem.normPath, delegateItem.dropZone === "after");
-                    } else {
+                    } else if (delegateItem.isFolder) {
                         root.moveInto(noteUri, dropArea.destination);
+                    } else {
+                        root.moveIntoNote(noteUri, delegateItem.normPath);
                     }
                     drop.acceptProposedAction();
                 }
@@ -1610,9 +1664,11 @@ Kirigami.ScrollablePage {
 
                 notesList.currentIndex = delegateItem.index;
 
-                if (delegateItem.kDescendantExpandable || delegateItem.isFolder) {
-                    pageNotesModel.fetchMore(path);
-                    notesProxyModel.toggleChildren(index);
+                // A folder opens and closes; a note opens (its sub-pages: the expander).
+                if (delegateItem.isFolder) {
+                    if (delegateItem.kDescendantExpandable) {
+                        notesProxyModel.toggleChildren(index);
+                    }
                 } else {
                     root.activateItem(index, false, path);
                 }

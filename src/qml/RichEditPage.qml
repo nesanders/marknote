@@ -329,15 +329,72 @@ EditPage {
         }
     }
 
+    // Insert note link and "/page" (docs/pages.md): a relative link to a
+    // note, or to a new sub-page of this one.
     NoteLinkDialog {
         id: noteLinkDialog
-        implicitWidth: Kirigami.Units.gridUnit * 20
-
         parent: root.overlay
-        onAccepted: {
-            let alias = noteAlias ? noteAlias : noteName;
-            let markdownLink = `[${alias}](marknote://note/${noteName})`;
-            restoreInsertTargetAndInsert(markdownLink);
+        notePath: root.noteFullPath.toString()
+        notebookPath: NavigationController.notebookPath
+        /// The "/page" line was empty: the link becomes that paragraph.
+        property bool replaceTarget: false
+        /// The selected text, as the link's text (else the note's title).
+        property string linkText: ""
+        /// Where the target block is (its parent and row), as it is replaced when parsed.
+        property var targetParent: null
+        property int targetRow: -1
+        onNotePicked: (path) => root.insertPageLink(path)
+        onCreateRequested: (title) => root.createSubPageAndLink(title)
+    }
+
+    function openPageLinkDialog(replaceTarget: bool, linkText: string): void {
+        noteLinkDialog.replaceTarget = replaceTarget;
+        noteLinkDialog.linkText = linkText;
+        const block = root.insertTargetBlock;
+        noteLinkDialog.targetParent = block ? block.parent : null;
+        noteLinkDialog.targetRow = block && block.parent ? block.parent.children.indexOf(block) : -1;
+        noteLinkDialog.open();
+    }
+
+    function insertPageLink(path: string): void {
+        // The block left editing when the dialog opened, and was parsed anew
+        // (a new item in the same place): find it again.
+        if (noteLinkDialog.targetParent && noteLinkDialog.targetRow >= 0) {
+            const again = noteLinkDialog.targetParent.children[noteLinkDialog.targetRow];
+            if (again) {
+                root.insertTargetBlock = again;
+            }
+        }
+        let md = PageLinkHelper.markdownLink(root.noteFullPath.toString(), path);
+        const text = noteLinkDialog.linkText.replace(/[\[\]\n]/g, "").trim();
+        if (text.length > 0) {
+            md = "[" + text + md.substring(md.indexOf("]("));
+        }
+        if (noteLinkDialog.replaceTarget && root.insertTargetBlock) {
+            CommandManager.replaceBlock(root.insertTargetBlock, md); // one undo step
+        } else {
+            root.restoreInsertTargetAndInsert(md);
+        }
+    }
+
+    function createSubPageAndLink(title: string): void {
+        // This note is saved first, so it and its new sub-pages folder agree.
+        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
+            root.activeTextArea.flushTimer();
+        }
+        if (root.document.fileUrl.toString().length > 0) {
+            root.document.saveAs(root.document.fileUrl);
+            root.saved = true;
+        }
+        if (notesSearchModel.path !== NavigationController.notebookPath) {
+            notesSearchModel.path = NavigationController.notebookPath;
+        }
+        const folder = notesSearchModel.subPagesFolder(root.noteFullPath, false);
+        let name = title.replace(/[\/\\]/g, "-").replace(/^\.+/, "").trim();
+        name = notesSearchModel.freeNoteName(folder, name);
+        const created = notesSearchModel.addSubPage(root.noteFullPath, name);
+        if (created.length > 0) {
+            root.insertPageLink(created);
         }
     }
 
@@ -630,10 +687,78 @@ EditPage {
         }
     }
 
+    // ":" emoji shortcodes (docs/pages.md): what is offered for the text before the caret.
+    property int emojiStart: -1
+    property int emojiTextLength: -1
+
+    /// Whether ":" may offer emoji in the block being edited (not in code).
+    function emojiAllowed(): bool {
+        const focused = CommandManager.model ? CommandManager.model.focusedBlock() : null;
+        return !!root.activeTextArea && !!focused && focused.type !== MDOptions.ElementType.Code && !EditorActions.viewing;
+    }
+
+    function checkForEmoji(): void {
+        const area = root.activeTextArea;
+        if (!root.emojiAllowed()) {
+            emojierPopup.close();
+            return;
+        }
+        const t = EmojiHelper.trigger(area.text, area.cursorPosition);
+        const matches = t.start >= 0 ? EmojiHelper.match(t.query) : [];
+        if (matches.length === 0) {
+            emojierPopup.close();
+            return;
+        }
+        root.emojiStart = t.start;
+        emojierPopup.matches = matches;
+        if (!emojierPopup.opened) {
+            emojierPopup.open();
+        }
+    }
+
+    /// A whole ":shortcode:" just typed becomes its emoji.
+    function completeEmoji(area, length: int): void {
+        if (area !== root.activeTextArea || !root.emojiAllowed() || area.length !== length) {
+            return;
+        }
+        const grew = root.emojiTextLength >= 0 && length > root.emojiTextLength;
+        root.emojiTextLength = length;
+        if (!grew) {
+            return;
+        }
+        const c = EmojiHelper.completed(area.text, area.cursorPosition);
+        if (c.start >= 0) {
+            // Not from inside the text area's own signal: just after it.
+            const code = area.text.substring(c.start, area.cursorPosition);
+            const end = area.cursorPosition;
+            EmojiHelper.soon(() => {
+                if (area === root.activeTextArea && area.text.substring(c.start, end) === code) {
+                    root.replaceForEmoji(area, c.start, end, c.emoji);
+                }
+            });
+        }
+    }
+
+    function replaceForEmoji(area, from: int, to: int, emoji: string): void {
+        emojierPopup.close();
+        const caret = area.cursorPosition;
+        if (typeof area.replaceRange === "function") {
+            area.replaceRange(from, to, emoji); // as the editor's mode wants (suggesting…)
+        } else {
+            area.remove(from, to);
+            area.insert(from, emoji);
+            area.cursorPosition = from + emoji.length;
+        }
+        if (caret > to) {
+            area.cursorPosition = caret - (to - from) + emoji.length; // typed on meanwhile
+        }
+        root.emojiTextLength = area.length;
+    }
+    onActiveTextAreaChanged: root.emojiTextLength = root.activeTextArea ? root.activeTextArea.length : -1
+
     EmojierPopup {
         id: emojierPopup
         parent: root.Overlay.overlay
-        filterText: root.document.currentEmojicode
 
         x: {
             if (!root.activeTextArea || !parent) return 0;
@@ -668,22 +793,6 @@ EditPage {
             return Math.max(minY, Math.min(targetY, maxY));
         }
 
-        Connections {
-            target: root.document
-            function onPopupVisibleChanged(): void {
-                if (emojierPopup.visibleItemsCount === 0) {
-                    root.document.popupVisible = false;
-                    return;
-                }
-
-                if (root.document.popupVisible) {
-                    emojierPopup.open();
-                } else {
-                    emojierPopup.close();
-                }
-            }
-        }
-
         onOpened: {
             EditorActions.activePopup = emojierPopup;
         }
@@ -692,20 +801,16 @@ EditPage {
             if (EditorActions.activePopup === emojierPopup) {
                 EditorActions.activePopup = null;
             }
-            root.document.popupVisible = false;
         }
 
-        onEmojiSelected: (emojichar) => {
-            if (!root.activeTextArea) return;
-            let charsToReplace = root.document.currentEmojicode.length + 1;
-            let pos = root.activeTextArea.cursorPosition;
-            let text = root.activeTextArea.text;
-            let before = text.substring(0, pos - charsToReplace);
-            let after = text.substring(pos);
-            root.activeTextArea.text = before + emojichar + after;
-            root.activeTextArea.cursorPosition = before.length + emojichar.length;
-            root.document.popupVisible = false;
-            root.document.currentEmojicode = "";
+        onEmojiSelected: (emoji) => {
+            const area = root.activeTextArea;
+            if (!area || root.emojiStart < 0) {
+                emojierPopup.close();
+                return;
+            }
+            root.replaceForEmoji(area, root.emojiStart, area.cursorPosition, emoji);
+            root.emojiStart = -1;
         }
     }
 
@@ -835,6 +940,16 @@ EditPage {
             root.startAttach(currentBlock, wasEmpty);
             return;
         }
+        if (item.type === "page") {
+            // The link goes where the "/page" was, or becomes the empty paragraph.
+            root.insertTargetBlock = currentBlock;
+            root.insertTargetCursorPos = slashPos;
+            root.insertTargetSelectionStart = slashPos;
+            root.insertTargetSelectionEnd = slashPos;
+            root.insertTargetSelectedText = "";
+            root.openPageLinkDialog(wasEmpty, "");
+            return;
+        }
         if (item.type === "attachment") {
             // An empty attachment block, in place of the empty paragraph (one undo step).
             if (wasEmpty) {
@@ -946,7 +1061,7 @@ EditPage {
         target: root.activeTextArea
         function onCursorPositionChanged(): void {
             if (root.activeTextArea) {
-                root.document.checkForShortcode(root.activeTextArea.text, root.activeTextArea.cursorPosition);
+                root.checkForEmoji();
                 root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition);
             }
         }
@@ -954,7 +1069,9 @@ EditPage {
             root.saved = false;
             saveTimer.restart();
             if (root.activeTextArea) {
-                root.document.checkForShortcode(root.activeTextArea.text, root.activeTextArea.cursorPosition);
+                // (The caret moved before the text changed: both are current here.)
+                root.completeEmoji(root.activeTextArea, root.activeTextArea.length);
+                root.checkForEmoji();
                 root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition);
             }
         }
@@ -994,7 +1111,7 @@ EditPage {
         sequence: "Ctrl+Space"
         onActivated: {
             if (root.activeTextArea) {
-                root.document.checkForShortcode(root.activeTextArea.text, root.activeTextArea.cursorPosition);
+                root.checkForEmoji();
             }
         }
     }
@@ -1360,9 +1477,7 @@ EditPage {
                 enabled: !!activeTextArea
                 onClicked: {
                     saveInsertTarget();
-                    noteLinkDialog.noteAlias = insertTargetSelectedText;
-                    noteLinkDialog.noteName = "";
-                    noteLinkDialog.open();
+                    root.openPageLinkDialog(false, insertTargetSelectedText);
                 }
 
                 ToolTip.text: text

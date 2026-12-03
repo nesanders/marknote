@@ -29,15 +29,16 @@ const BLOCKS = [
     ['Divider', 'Blocks', '---', '---\n‸'],
     ['Math', 'Blocks', '$$', '$$\n‸\n$$'],
     ['Diagram (Mermaid)', 'Blocks', '```mermaid', '```mermaid\ngraph TD\n    A[Start] --> B[Next]‸\n```'],
+    ['Page…', 'Blocks', 'link a note', null],
     ['Image…', 'Blocks', '![]()', null],
     ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n‸'],
     ['File…', 'Blocks', '📎', null],
 ];
 
 const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks'].map((name, rank) => [name, { name, rank }]));
-const KEYWORDS = { Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
+const KEYWORDS = { 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
-export function slashSource(onImage, onFile) {
+export function slashSource(onImage, onFile, onPage) {
     return (context) => {
         const line = context.state.doc.lineAt(context.pos);
         const before = context.state.sliceDoc(line.from, context.pos);
@@ -68,7 +69,7 @@ export function slashSource(onImage, onFile) {
                     const applyFrom = afterSlash - 1;
                     if (insert === null) {
                         view.dispatch({ changes: { from: applyFrom, to: applyTo, insert: '' } });
-                        (label === 'File…' ? onFile : onImage)?.();
+                        (label === 'File…' ? onFile : label === 'Page…' ? onPage : onImage)?.();
                         return;
                     }
                     // A divider or table right under a paragraph line needs a blank line first.

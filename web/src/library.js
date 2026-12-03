@@ -655,6 +655,52 @@ export class Library extends EventTarget {
         return [...this.items.values()].filter((i) => i.parentId === parentId);
     }
 
+    // ---- Sub-pages (docs/pages.md): a note's folder of the same name, next to it ----
+
+    /** The sub-pages folder of a note, or null. */
+    subpagesFolder(id) {
+        const item = this.items.get(id);
+        if (!item || item.isFolder) return null;
+        const name = noteName(item.name);
+        return this.children(item.parentId).find((c) => c.isFolder && c.name === name) ?? null;
+    }
+
+    /** Whether a folder is some note's sub-pages folder (the tree shows it under that note). */
+    isSubpagesFolder(item) {
+        return Boolean(item?.isFolder) && this.children(item.parentId).some((c) => !c.isFolder && noteName(c.name) === item.name);
+    }
+
+    /** How many notes are under a note (its sub-pages, theirs, and notes in plain folders among them). */
+    subpageCount(id) {
+        const folder = this.subpagesFolder(id);
+        if (!folder) return 0;
+        const count = (fid) => this.children(fid).reduce((n, c) => n + (c.isFolder ? count(c.id) : 1), 0);
+        return count(folder.id);
+    }
+
+    /** The note's sub-pages folder, made if there is none yet. */
+    async ensureSubpagesFolder(id) {
+        const existing = this.subpagesFolder(id);
+        if (existing) return existing;
+        const item = this.items.get(id);
+        const file = await this.guard(() => this.drive.createFolder(item.parentId ?? this.notebook.id, noteName(item.name)));
+        return this.addItem(file, item.parentId);
+    }
+
+    /** A new sub-page of a note. */
+    async createSubpage(id, title) {
+        const folder = await this.ensureSubpagesFolder(id);
+        return this.createNote(folder.id, title);
+    }
+
+    /** Moves a note or folder under a note (into its sub-pages folder). */
+    async moveUnder(id, noteId) {
+        const own = this.subpagesFolder(id);
+        if (id === noteId || (own && this.isInside(own.id, this.items.get(noteId)?.parentId))) throw new Error('A note cannot be moved under itself.');
+        const folder = await this.ensureSubpagesFolder(noteId);
+        return this.move(id, folder.id);
+    }
+
     siblingsNames(parentId) {
         return new Set(this.children(parentId).map((i) => i.name));
     }
@@ -693,6 +739,28 @@ export class Library extends EventTarget {
         const parts = [];
         for (let i = this.items.get(id); i; i = i.parentId ? this.items.get(i.parentId) : null) parts.unshift(i.name);
         return parts.join('/');
+    }
+
+    /** The note a relative link from a note points to (docs/pages.md), or null. */
+    noteAt(fromId, href) {
+        let raw = href.split('#')[0];
+        try {
+            raw = decodeURIComponent(raw);
+        } catch {
+            // keep it as written
+        }
+        const base = this.pathOf(fromId).split('/').slice(0, -1);
+        for (const part of raw.split('/')) {
+            if (part === '..') base.pop();
+            else if (part && part !== '.') base.push(part);
+        }
+        const path = base.join('/');
+        for (const i of this.items.values()) {
+            if (i.isFolder) continue;
+            const p = this.pathOf(i.id);
+            if (p === path || p === path + NOTE_SUFFIX) return i;
+        }
+        return null;
     }
 
     resolveImage(noteId, src) {
@@ -943,9 +1011,21 @@ export class Library extends EventTarget {
         const item = this.items.get(id);
         const names = this.siblingsNames(item.parentId);
         names.delete(item.name);
+        const sub = this.subpagesFolder(id);
+        if (sub) names.delete(sub.name);
         const name = uniqueName(title, names, item.isFolder ? '' : NOTE_SUFFIX);
         if (name === item.name) return item;
+        if (sub && names.has(noteName(name))) throw new Error(`A folder “${noteName(name)}” already exists here.`);
         await this.guard(() => this.drive.rename(id, name));
+        if (sub) {
+            // Its sub-pages folder follows (docs/pages.md).
+            await this.guard(() => this.drive.rename(sub.id, noteName(name)));
+            const order = this.orderOf(item.parentId);
+            if (order.includes(sub.name)) await this.editFolderDirectory(item.parentId, { [ORDER_KEY]: formatConfigList(order.map((n) => (n === sub.name ? noteName(name) : n))) }).catch(() => {});
+            sub.name = noteName(name);
+            sub.title = sub.name;
+            this.reindexFiles();
+        }
         const order = this.orderOf(item.parentId);
         if (order.includes(item.name)) {
             const next = order.map((n) => (n === item.name ? name : n));
@@ -1004,6 +1084,9 @@ export class Library extends EventTarget {
         if (item.isFolder && this.isInside(id, toParentId)) throw new Error('A folder cannot be moved into itself.');
         const names = this.siblingsNames(toParentId);
         if (names.has(item.name)) throw new Error(`“${item.title}” already exists there.`);
+        const sub = this.subpagesFolder(id);
+        if (sub && this.isInside(sub.id, toParentId)) throw new Error('A note cannot be moved under itself.');
+        if (sub && names.has(sub.name)) throw new Error(`A folder “${sub.name}” already exists there.`);
         const to = toParentId ?? this.notebook.id;
         // A note's own attachments and images go with it (unless the name is taken there).
         const destDir = toParentId ? this.pathOf(toParentId) : '';
@@ -1011,6 +1094,12 @@ export class Library extends EventTarget {
         await this.guard(() => this.drive.move(id, item.driveParentId, to));
         item.parentId = toParentId;
         item.driveParentId = to;
+        if (sub) {
+            // Its sub-pages go with it.
+            await this.guard(() => this.drive.move(sub.id, sub.driveParentId, to));
+            sub.parentId = toParentId;
+            sub.driveParentId = to;
+        }
         for (const f of own) {
             try {
                 await this.guard(() => this.drive.move(f.id, f.parentId, to));
@@ -1019,7 +1108,7 @@ export class Library extends EventTarget {
                 // the note moved; this file stays where it was
             }
         }
-        if (item.isFolder || own.length) this.reindexFiles();
+        if (item.isFolder || sub || own.length) this.reindexFiles();
         this.emit('tree');
         item.movedFiles = own.length;
         return item;
@@ -1027,6 +1116,11 @@ export class Library extends EventTarget {
 
     async trash(id) {
         const item = this.items.get(id);
+        const sub = this.subpagesFolder(id);
+        if (sub && !sub.id.startsWith('local-')) {
+            // Its sub-pages go too (the confirmation said so).
+            await this.trash(sub.id);
+        }
         if (id.startsWith('local-')) {
             await this.store.del('outbox', id);
         } else {

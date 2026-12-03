@@ -233,8 +233,11 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                     if (c.name === 'URL') url = c;
                 }
                 if (marks.length >= 2) {
+                    // A link to a note is a page chip (docs/pages.md).
+                    const href = url ? state.sliceDoc(url.from, url.to).replace(/^<|>$/g, '') : '';
+                    const page = href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && /\.md(#.*)?$/i.test(href);
                     add(marks[0].from, marks[0].to, hidden);
-                    add(marks[0].to, marks[1].from, mark('cm-link'));
+                    add(marks[0].to, marks[1].from, mark(page ? 'cm-link cm-page-link' : 'cm-link'));
                     add(marks[1].from, to, hidden); // "](url)"
                 }
                 return false;

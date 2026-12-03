@@ -1,122 +1,90 @@
 // SPDX-FileCopyrightText: 2026 Siddharth Chopra <contact.sid.chopra@gmail.com>
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier:  GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import org.kde.marknote
 import org.kde.kirigamiaddons.delegates
 
-Popup{
+/// The ":" emoji pop-up (docs/pages.md): up to 8 matches, emoji, :shortcode: and name.
+Popup {
     id: root
-    property alias filterText: sourceModel.searchText
+    /// [{emoji, code, name}] (EmojiHelper.match)
+    property var matches: []
     property alias visibleItemsCount: listView.count
 
-    signal emojiSelected(string emojichar)
+    signal emojiSelected(string emoji)
 
-    onVisibleItemsCountChanged: {
-        if (visibleItemsCount === 0 && visible){
-            close()
-        }
-        listView.currentIndex = 0
-        listView.positionViewAtIndex(0, ListView.Beginning)
-    }
-
-    onClosed: {
-        listView.currentIndex = 0
-        listView.positionViewAtIndex(0, ListView.Beginning)
-    }
-    onOpened: {
-        // adding just as fallback in case onClosed one doesn't handle it
-        listView.currentIndex = 0
-        listView.positionViewAtIndex(0, ListView.Beginning)
-    }
-
-    function renderEmoji(code: string): string {
-        if (!code) {
-            return ""
-        }
-        const codePoints = code.split("-").map(c => parseInt(c, 16));
-        return String.fromCodePoint.apply(null, codePoints);
-    }
+    onMatchesChanged: listView.currentIndex = 0
+    onOpened: listView.currentIndex = 0
 
     function moveSelectionUp(): void {
-        if (listView.currentIndex !== 0) {
+        if (listView.currentIndex > 0) {
             listView.currentIndex--;
         }
     }
 
     function moveSelectionDown(): void {
-        if (listView.currentIndex !== visibleItemsCount - 1) {
+        if (listView.currentIndex < visibleItemsCount - 1) {
             listView.currentIndex++;
         }
     }
 
     function selectCurrent(): void {
-        if (listView.currentItem){
-            listView.currentItem.selectEmoji();
+        const m = root.matches[listView.currentIndex];
+        if (m) {
+            root.emojiSelected(m.emoji);
         }
     }
 
-    EmojierProxyModel {
-        id: sourceModel
-    }
-
     padding: Kirigami.Units.smallSpacing
+    // The editor keeps the keyboard; Up/Down/Enter/Tab/Escape come as shortcuts.
+    focus: false
+    closePolicy: Popup.CloseOnPressOutside
 
-    contentItem: Item {
-        implicitWidth: Kirigami.Units.gridUnit * 15
-        implicitHeight: Kirigami.Units.gridUnit * 15
+    contentItem: ListView {
+        id: listView
+        implicitWidth: Kirigami.Units.gridUnit * 18
+        implicitHeight: contentHeight
+        model: root.matches
+        interactive: false
+        currentIndex: 0
 
-        ListView {
-            id: listView
-            anchors.fill: parent
-            model: sourceModel
-            clip: true
-            currentIndex: 0
+        delegate: RoundedItemDelegate {
+            id: entry
+            required property var modelData
+            required property int index
+            width: ListView.view.width
+            highlighted: ListView.isCurrentItem
+            padding: Kirigami.Units.smallSpacing
+            topInset: 0
+            bottomInset: 0
+            onClicked: root.emojiSelected(modelData.emoji)
 
-            delegate: RoundedItemDelegate {
-                width: ListView.view.width
-                height: Kirigami.Units.gridUnit * 2
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.mediumSpacing
 
-                padding: 0
-                leftInset: 0
-                rightInset: 0
-                topInset: 0
-                bottomInset: 0
-
-                highlighted: ListView.isCurrentItem
-
-                contentItem: RowLayout {
-                    spacing: Kirigami.Units.largeSpacing
-
-                    Label {
-                        text: root.renderEmoji(model.emojicode)
-                        font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.5)
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 1.5
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                    }
-
-                    Label{
-                        text: ":" + model.shortcode + ":"
-                        font.pointSize: Kirigami.Theme.defaultFont.pointSize
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        verticalAlignment: Text.AlignVCenter
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                    }
+                Label {
+                    text: entry.modelData.emoji
+                    textFormat: Text.PlainText
+                    font.pointSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.4)
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 1.5
+                    horizontalAlignment: Text.AlignHCenter
                 }
-
-                function selectEmoji(): void {
-                    const emojichar = root.renderEmoji(model.emojicode);
-                    root.emojiSelected(emojichar);
+                Label {
+                    text: ":" + entry.modelData.code + ":"
+                    textFormat: Text.PlainText
+                    font.family: Kirigami.Theme.fixedWidthFont.family
                 }
-
-                onClicked: {
-                    selectEmoji();
+                Label {
+                    Layout.fillWidth: true
+                    text: entry.modelData.name
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: entry.highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.disabledTextColor
+                    horizontalAlignment: Text.AlignRight
                 }
             }
         }

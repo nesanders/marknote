@@ -121,6 +121,8 @@ ecm_add_qml_module(marknote_static
         tocmodel.cpp tocmodel.h
         emojiermodel.h emojiermodel.cpp
         emojierproxymodel.h emojierproxymodel.cpp
+        emoji.h emoji.cpp emoji.qrc
+        pagelinks.h pagelinks.cpp
         commandbarhelper.cpp commandbarhelper.h
         mermaid/mermaidrenderer.h
         mermaid/jsenginemermaidrenderer.h mermaid/jsenginemermaidrenderer.cpp

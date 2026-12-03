@@ -1,0 +1,7 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <!-- docs/pages.md: the emoji list both apps use. -->
+    <qresource prefix="/marknote">
+        <file alias="emoji.json">../shared/emoji.json</file>
+    </qresource>
+</RCC>
