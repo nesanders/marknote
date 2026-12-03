@@ -96,6 +96,30 @@ Item {
         }
     }
 
+    /// Opens the note a page link (docs/pages.md) in the open note points to.
+    /// Returns false when there is no such note.
+    function openPageLink(href: string): bool {
+        const path = PageLinkHelper.resolve(href, NavigationController.noteFullPath.toString());
+        if (path.length === 0 || !PageLinkHelper.exists(href, NavigationController.noteFullPath.toString())) {
+            return false;
+        }
+        let notebook = NavigationController.notebookPath;
+        if (notebook.endsWith("/")) notebook = notebook.slice(0, -1);
+        if (!path.startsWith(notebook + "/")) {
+            // Another notebook: the top folder of the storage it is in.
+            let storage = Config.storage.toString().replace(/^file:\/\//, "");
+            if (storage.endsWith("/")) storage = storage.slice(0, -1);
+            if (!path.startsWith(storage + "/")) {
+                return false;
+            }
+            const rest = path.substring(storage.length + 1);
+            notebook = storage + "/" + rest.substring(0, rest.indexOf("/"));
+            NavigationController.notebookPath = notebook;
+        }
+        NavigationController.notePath = path.substring(notebook.length + 1);
+        return true;
+    }
+
     function handleKeyEvent(event): bool {
         if (!activePopup || !activePopup.opened) {
             return false;

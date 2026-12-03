@@ -329,15 +329,72 @@ EditPage {
         }
     }
 
+    // Insert note link and "/page" (docs/pages.md): a relative link to a
+    // note, or to a new sub-page of this one.
     NoteLinkDialog {
         id: noteLinkDialog
-        implicitWidth: Kirigami.Units.gridUnit * 20
-
         parent: root.overlay
-        onAccepted: {
-            let alias = noteAlias ? noteAlias : noteName;
-            let markdownLink = `[${alias}](marknote://note/${noteName})`;
-            restoreInsertTargetAndInsert(markdownLink);
+        notePath: root.noteFullPath.toString()
+        notebookPath: NavigationController.notebookPath
+        /// The "/page" line was empty: the link becomes that paragraph.
+        property bool replaceTarget: false
+        /// The selected text, as the link's text (else the note's title).
+        property string linkText: ""
+        /// Where the target block is (its parent and row), as it is replaced when parsed.
+        property var targetParent: null
+        property int targetRow: -1
+        onNotePicked: (path) => root.insertPageLink(path)
+        onCreateRequested: (title) => root.createSubPageAndLink(title)
+    }
+
+    function openPageLinkDialog(replaceTarget: bool, linkText: string): void {
+        noteLinkDialog.replaceTarget = replaceTarget;
+        noteLinkDialog.linkText = linkText;
+        const block = root.insertTargetBlock;
+        noteLinkDialog.targetParent = block ? block.parent : null;
+        noteLinkDialog.targetRow = block && block.parent ? block.parent.children.indexOf(block) : -1;
+        noteLinkDialog.open();
+    }
+
+    function insertPageLink(path: string): void {
+        // The block left editing when the dialog opened, and was parsed anew
+        // (a new item in the same place): find it again.
+        if (noteLinkDialog.targetParent && noteLinkDialog.targetRow >= 0) {
+            const again = noteLinkDialog.targetParent.children[noteLinkDialog.targetRow];
+            if (again) {
+                root.insertTargetBlock = again;
+            }
+        }
+        let md = PageLinkHelper.markdownLink(root.noteFullPath.toString(), path);
+        const text = noteLinkDialog.linkText.replace(/[\[\]\n]/g, "").trim();
+        if (text.length > 0) {
+            md = "[" + text + md.substring(md.indexOf("]("));
+        }
+        if (noteLinkDialog.replaceTarget && root.insertTargetBlock) {
+            CommandManager.replaceBlock(root.insertTargetBlock, md); // one undo step
+        } else {
+            root.restoreInsertTargetAndInsert(md);
+        }
+    }
+
+    function createSubPageAndLink(title: string): void {
+        // This note is saved first, so it and its new sub-pages folder agree.
+        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
+            root.activeTextArea.flushTimer();
+        }
+        if (root.document.fileUrl.toString().length > 0) {
+            root.document.saveAs(root.document.fileUrl);
+            root.saved = true;
+        }
+        if (notesSearchModel.path !== NavigationController.notebookPath) {
+            notesSearchModel.path = NavigationController.notebookPath;
+        }
+        const folder = notesSearchModel.subPagesFolder(root.noteFullPath, false);
+        let name = title.replace(/[\/\\]/g, "-").replace(/^\.+/, "").trim();
+        name = notesSearchModel.freeNoteName(folder, name);
+        const created = notesSearchModel.addSubPage(root.noteFullPath, name);
+        if (created.length > 0) {
+            root.insertPageLink(created);
         }
     }
 
@@ -833,6 +890,16 @@ EditPage {
 
         if (item.type === "file") {
             root.startAttach(currentBlock, wasEmpty);
+            return;
+        }
+        if (item.type === "page") {
+            // The link goes where the "/page" was, or becomes the empty paragraph.
+            root.insertTargetBlock = currentBlock;
+            root.insertTargetCursorPos = slashPos;
+            root.insertTargetSelectionStart = slashPos;
+            root.insertTargetSelectionEnd = slashPos;
+            root.insertTargetSelectedText = "";
+            root.openPageLinkDialog(wasEmpty, "");
             return;
         }
         if (item.type === "attachment") {
@@ -1360,9 +1427,7 @@ EditPage {
                 enabled: !!activeTextArea
                 onClicked: {
                     saveInsertTarget();
-                    noteLinkDialog.noteAlias = insertTargetSelectedText;
-                    noteLinkDialog.noteName = "";
-                    noteLinkDialog.open();
+                    root.openPageLinkDialog(false, insertTargetSelectedText);
                 }
 
                 ToolTip.text: text
