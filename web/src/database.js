@@ -313,6 +313,15 @@ function applyLf(body, op) {
     case 'addRow':
         db.rows.push(db.columns.map((c) => normalizeCell(c.type, op.values?.[c.name] ?? '')));
         break;
+    case 'insertRow':
+        // An empty row above row N, or below it.
+        if (!rowOk(op.row)) return null;
+        db.rows.splice(op.row + (op.below ? 1 : 0), 0, db.columns.map((c) => normalizeCell(c.type, '')));
+        break;
+    case 'duplicateRow':
+        if (!rowOk(op.row)) return null;
+        db.rows.splice(op.row + 1, 0, [...db.rows[op.row]]);
+        break;
     case 'deleteRow':
         if (!rowOk(op.row)) return null;
         db.rows.splice(op.row, 1);

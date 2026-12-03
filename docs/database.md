@@ -112,6 +112,12 @@ checkbox: `[x]`, `x`, `yes`, `true`, `1` and `done` become ticked; from checkbox
 to text or select: `Yes` or empty; to select: the values in use become the
 choices) and drops filter conditions that no longer fit.
 
+Rows can be added at the end (`addRow`), inserted above or below a row
+(`insertRow`, empty), duplicated (`duplicateRow`, the copy goes right below),
+moved (`moveRow`) and deleted (`deleteRow`). In both apps a row's handle, at
+its left, and a right-click on the row open its menu: Insert Row Above,
+Insert Row Below, Duplicate Row, Delete Row.
+
 The view is part of the note, so it syncs with it: everyone sees the same
 filters, sorts and groups.
 
