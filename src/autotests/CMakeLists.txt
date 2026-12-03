@@ -147,3 +147,9 @@ ecm_add_test(pagelinkstest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
+
+ecm_add_test(emojitest.cpp
+    TEST_NAME emojitest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
