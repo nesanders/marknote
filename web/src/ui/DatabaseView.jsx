@@ -10,6 +10,9 @@
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import * as Database from '../database.js';
+import { Icon } from './icons.jsx';
+import { decorateChips } from './pagechips.js';
+import { renderInlineMarkdown } from '../markdown.js';
 
 export const TYPE_LABELS = { text: 'Text', number: 'Number', select: 'Select', date: 'Date', checkbox: 'Checkbox' };
 const TYPE_GLYPHS = { text: 'Aa', number: '#', select: '▾', date: '📅', checkbox: '☑' };
@@ -94,8 +97,41 @@ function Cell({ db, col, k, row, line, onOp }) {
     case 'number':
         return <input type="text" inputMode="decimal" class="db-input db-number" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
     default:
-        return <input type="text" class="db-input" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
+        return <TextCell key={key} k={key} value={value} label={col.name} blur={blur} enter={enter} />;
     }
+}
+
+/**
+ * A text cell: a link to a note shows as a page chip (docs/pages.md) until
+ * the cell is edited. Click the chip to open the note, elsewhere to edit.
+ */
+function TextCell({ k, value, label, blur, enter }) {
+    const [editing, setEditing] = useState(false);
+    const shown = useRef(null);
+    const rich = !editing && /\[[^\]\n]*\]\([^)\n]+\)/.test(value);
+    useLayoutEffect(() => {
+        if (rich && shown.current) decorateChips(shown.current, { clicks: true });
+    });
+    if (rich) {
+        return (
+            <div class="db-input db-rich" tabIndex={0} role="textbox" aria-label={label} data-key={k}
+                onClick={(e) => !e.target.closest('a') && setEditing(true)}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'F2' || (e.key.length === 1 && !e.ctrlKey && !e.metaKey)) {
+                        if (e.key !== 'Enter' && e.key !== 'F2') return setEditing(true);
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditing(true);
+                    }
+                }}
+                ref={shown} dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(value) }} />
+        );
+    }
+    return <input type="text" class="db-input" data-key={k} value={value} aria-label={label} autoFocus={editing}
+        onBlur={(e) => {
+            blur(e);
+            setEditing(false);
+        }} onKeyDown={enter} />;
 }
 
 const cellAt = (el) => {
@@ -181,6 +217,38 @@ function onTablePaste(e, db, order, groupOf, line, onOp) {
     });
     pendingFocus = { line, key: `${at.row}:${at.k}`, sel: null };
     onOp(ops);
+}
+
+/** A row's menu (docs/database.md): insert above or below, duplicate, delete. */
+function RowMenu({ menu, onOp, close }) {
+    const ref = useRef(null);
+    useEffect(() => {
+        const away = (e) => !ref.current?.contains(e.target) && close();
+        const key = (e) => e.key === 'Escape' && close();
+        document.addEventListener('pointerdown', away);
+        document.addEventListener('keydown', key);
+        ref.current?.querySelector('button')?.focus();
+        return () => {
+            document.removeEventListener('pointerdown', away);
+            document.removeEventListener('keydown', key);
+        };
+    }, []);
+    const run = (op) => {
+        close();
+        onOp(op);
+    };
+    // On screen, whatever the scroll position (fixed, kept inside the window).
+    const x = Math.min(menu.x, window.innerWidth - 200);
+    const y = Math.min(menu.y, window.innerHeight - 170);
+    return (
+        <div class="db-row-menu" role="menu" aria-label="Row actions" ref={ref} style={{ left: `${Math.max(4, x)}px`, top: `${Math.max(4, y)}px` }}>
+            <button type="button" role="menuitem" onClick={() => run({ type: 'insertRow', row: menu.row, below: false })}>Insert Row Above</button>
+            <button type="button" role="menuitem" onClick={() => run({ type: 'insertRow', row: menu.row, below: true })}>Insert Row Below</button>
+            <button type="button" role="menuitem" onClick={() => run({ type: 'duplicateRow', row: menu.row })}>Duplicate Row</button>
+            <hr />
+            <button type="button" role="menuitem" class="danger-text" onClick={() => run({ type: 'deleteRow', row: menu.row })}>Delete Row</button>
+        </div>
+    );
 }
 
 /** The menu of a column header: rename, type, choices, move, delete. */
@@ -329,6 +397,7 @@ export function DatabaseView({ markdown, line, onOp }) {
     const ui = uiState.get(line) ?? { panel: null, collapsed: new Set() };
     const [panel, setPanelState] = useState(ui.panel); // 'filter' | 'sort' | 'group' | {col: k}
     const [collapsed, setCollapsedState] = useState(ui.collapsed);
+    const [rowMenu, setRowMenu] = useState(null); // {row, x, y}
     const setPanel = (p) => {
         uiState.set(line, { ...ui, panel: p, collapsed });
         setPanelState(p);
@@ -363,10 +432,23 @@ export function DatabaseView({ markdown, line, onOp }) {
     const nFilter = countConditions(view.filter);
     const toggle = (p) => setPanel(panel === p ? null : p);
 
+    // A row's menu: from its handle, or a right-click on the row.
+    const openRowMenu = (r, x, y) => setRowMenu({ row: r, x, y });
     const rowEl = (r, depth) => (
-        <tr class="db-row">
+        <tr class={'db-row' + (rowMenu?.row === r ? ' menu-open' : '')} onContextMenu={(e) => {
+            if (e.target.closest('input[type="text"]') && e.target.selectionStart !== e.target.selectionEnd) return; // copy/paste a selection as usual
+            e.preventDefault();
+            openRowMenu(r, e.clientX, e.clientY);
+        }}>
+            <td class="db-handle">
+                <button type="button" class="db-grip" aria-label="Row actions" title="Row actions (or right-click the row)" aria-haspopup="menu"
+                    onClick={(e) => {
+                        const b = e.currentTarget.getBoundingClientRect();
+                        openRowMenu(r, b.left, b.bottom);
+                    }}><Icon name="grip" size={16} /></button>
+            </td>
             {db.columns.map((c, k) => <td class={'db-cell type-' + c.type} style={k === 0 && depth ? { paddingLeft: `${depth * 1.1 + 0.3}rem` } : undefined}><Cell db={db} col={c} k={k} row={r} line={line} onOp={onOp} /></td>)}
-            <td class="db-actions"><button type="button" class="db-x" aria-label="Delete row" title="Delete row" onClick={() => onOp({ type: 'deleteRow', row: r })}>×</button></td>
+            <td class="db-actions" />
         </tr>
     );
     const body = [];
@@ -388,7 +470,7 @@ export function DatabaseView({ markdown, line, onOp }) {
             const vals = { ...values, [g.col]: col?.type === 'checkbox' ? Database.isChecked(g.value) : g.value };
             body.push(
                 <tr class={'db-group depth-' + Math.min(depth, 3)}>
-                    <td colSpan={db.columns.length + 1} style={{ paddingLeft: `${depth * 1.1 + 0.3}rem` }}>
+                    <td colSpan={db.columns.length + 2} style={{ paddingLeft: `${depth * 1.1 + 0.3}rem` }}>
                         <button type="button" class="db-group-toggle" aria-expanded={!closed} onClick={() => {
                             const next = new Set(collapsed);
                             if (closed) next.delete(key);
@@ -439,6 +521,7 @@ export function DatabaseView({ markdown, line, onOp }) {
                 <table class="db-table" onKeyDown={(e) => onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
                     <thead>
                         <tr>
+                            <th class="db-handle" aria-hidden="true" />
                             {db.columns.map((c, k) => (
                                 <th class={'type-' + c.type}>
                                     <button type="button" class="db-colhead" aria-expanded={panel?.col === k} onClick={() => setPanel(panel?.col === k ? null : { col: k })} title={`${TYPE_LABELS[c.type]} column`}>
@@ -458,6 +541,7 @@ export function DatabaseView({ markdown, line, onOp }) {
                 pendingFocus = { line, key: `${db.rows.length}:0`, sel: null };
                 onOp({ type: 'addRow' });
             }}>+ New row</button>
+            {rowMenu && <RowMenu menu={rowMenu} onOp={onOp} close={() => setRowMenu(null)} />}
         </div>
     );
 }

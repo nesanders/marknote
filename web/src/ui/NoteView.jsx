@@ -14,6 +14,7 @@ import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
 import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu } from './dialogs.jsx';
+import { setPageContext, decorateChips } from './pagechips.js';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
@@ -244,33 +245,9 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (!editing) flush();
     }, [editing]);
 
-    // Links to notes are page chips: the note's icon and the link text (docs/pages.md).
-    const pageChips = (root) => {
-        for (const a of root.querySelectorAll('a[data-note-link]:not([data-chip])')) {
-            const href = a.getAttribute('data-note-link') ?? '';
-            let path = href.split('#')[0];
-            try {
-                path = decodeURIComponent(path);
-            } catch {
-                // as written
-            }
-            if (!/\.md$/i.test(path) || a.querySelector('img')) continue;
-            a.dataset.chip = '1';
-            const target = library.noteAt(item.id, href);
-            a.classList.add('page-chip');
-            const icon = document.createElement('span');
-            icon.className = 'page-chip-icon';
-            icon.setAttribute('aria-hidden', 'true');
-            const emoji = target?.icon && !/^[a-z0-9-]+$/i.test(target.icon) ? target.icon : '';
-            if (emoji) icon.textContent = emoji;
-            else icon.classList.add('note-box');
-            a.prepend(icon);
-            if (!target) {
-                a.classList.add('missing');
-                a.title = 'Note not found';
-            }
-        }
-    };
+    // Links to notes are page chips (docs/pages.md), here and in database cells.
+    setPageContext({ find: (href) => library.noteAt(item.id, href), open: (href) => onOpenPath(href, item) });
+    const pageChips = (root) => decorateChips(root);
 
     const onChange = (body) => {
         setDocText(body);

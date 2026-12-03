@@ -259,7 +259,18 @@ function renderParts(body, blocks, today) {
 
 let hooked = false;
 
+/** One line of Markdown as inline HTML (a database cell), sanitized like a note. */
+export function renderInlineMarkdown(text) {
+    ensureHook();
+    return DOMPurify.sanitize(md.renderInline(text, { references: {} }), { ADD_ATTR: ['target'], FORBID_TAGS: ['style', 'form'] });
+}
+
 export function renderMarkdown(body) {
+    ensureHook();
+    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-rv', 'data-sl', 'data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
+}
+
+function ensureHook() {
     if (!hooked && typeof window !== 'undefined') {
         DOMPurify.addHook('afterSanitizeAttributes', (node) => {
             if (node.tagName === 'A') {
@@ -274,7 +285,6 @@ export function renderMarkdown(body) {
         });
         hooked = true;
     }
-    return DOMPurify.sanitize(renderWithTodos(body), { ADD_ATTR: ['data-rv', 'data-sl', 'data-line', 'target', 'data-src', 'data-tex', 'loading', 'data-attachment', 'data-name'], FORBID_TAGS: ['style', 'form'] });
 }
 
 /** Toggle the checkbox of the list item starting at a body line. */
