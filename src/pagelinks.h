@@ -48,6 +48,11 @@ inline constexpr QChar iconEnd = QChar(0x2060);
  * in @p mutedColor, struck through.
  */
 QString renderHtml(const QString &html, const QString &notePath, const QString &linkColor, const QString &mutedColor);
+
+/// One line of inline Markdown (a database cell, a to-do item) as HTML, parsed
+/// like the note @p notePath's own blocks; text that is not a paragraph
+/// ("1. a", "# a") is shown as written.
+QString inlineHtml(const QString &markdown, const QString &notePath);
 }
 
 /// Page links for QML: chips in rendered blocks, and the `/page` picker.
@@ -66,6 +71,8 @@ public:
     Q_INVOKABLE QString resolve(const QString &href, const QString &note) const;
     Q_INVOKABLE bool exists(const QString &href, const QString &note) const;
     Q_INVOKABLE QString renderHtml(const QString &html, const QString &note, const QString &linkColor, const QString &mutedColor) const;
+    /// One line of inline Markdown as HTML (PageLinks::inlineHtml), for renderHtml.
+    Q_INVOKABLE QString inlineHtml(const QString &markdown, const QString &note) const;
     /// "[Title](relative/path.md)" from @p fromNote to @p toNote.
     Q_INVOKABLE QString markdownLink(const QString &fromNote, const QString &toNote) const;
     /**

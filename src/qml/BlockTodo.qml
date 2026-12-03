@@ -387,6 +387,24 @@ BlockTemplate {
                                     leftPadding: 0
                                     font.pointSize: root.fontSize
                                     font.family: Config.editorFont.family
+                                    // Hidden behind the rendered text until it is edited.
+                                    color: itemRendered.visible ? "transparent" : Kirigami.Theme.textColor
+
+                                    // Markdown in the item (links, emphasis…): rendered, page links as chips.
+                                    InlineMarkdownView {
+                                        id: itemRendered
+                                        anchors.fill: parent
+                                        visible: !itemField.activeFocus && itemRendered.hasMarkup(itemField.text)
+                                        markdown: visible ? itemField.text : ""
+                                        font.pointSize: root.fontSize
+                                        font.family: Config.editorFont.family
+                                        verticalAlignment: TextEdit.AlignVCenter
+                                        leftPadding: itemField.leftPadding
+                                        onClicked: (index) => {
+                                            itemField.forceActiveFocus();
+                                            itemField.cursorPosition = Math.max(0, Math.min(index, itemField.length));
+                                        }
+                                    }
 
                                     onTextEdited: {
                                         root.pendingEdit = { line: openRow.modelData.line, text: text };
