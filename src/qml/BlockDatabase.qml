@@ -27,7 +27,17 @@ BlockTemplate {
     readonly property var result: DatabaseHelper.query(dbMd)
 
     readonly property int fontSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
-    readonly property real rowHeight: Math.max(Math.round(fontSize * 2.6), Kirigami.Units.gridUnit * 1.6)
+    // Comfortable rows (Notion: about 33px).
+    readonly property real rowHeight: Math.max(Math.round(fontSize * 3.3), Math.round(Kirigami.Units.gridUnit * 1.85))
+    // Light 1px grid lines, between cells only: no outer frame on the sides.
+    readonly property color gridColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.09)
+
+    component GridLines: Item {
+        property bool withTop: false
+        Rectangle { visible: parent.withTop; anchors.top: parent.top; width: parent.width; height: 1; color: root.gridColor }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: root.gridColor }
+        Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: root.gridColor }
+    }
 
     /// Group headers the user folded, by path ("Status=Doing/Urgent=[x]").
     property var collapsed: ({})
@@ -783,11 +793,8 @@ BlockTemplate {
         implicitWidth: root.columnWidth(cell.col.type)
         implicitHeight: root.rowHeight
 
-        Rectangle {
+        GridLines {
             anchors.fill: parent
-            color: "transparent"
-            border.width: 1
-            border.color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
         }
 
         Loader {
@@ -1024,8 +1031,11 @@ BlockTemplate {
                                 width: root.columnWidth(head.modelData.type)
                                 height: root.rowHeight
                                 color: headHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
-                                border.width: 1
-                                border.color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
+
+                                GridLines {
+                                    anchors.fill: parent
+                                    withTop: true
+                                }
 
                                 HoverHandler {
                                     id: headHover
@@ -1052,10 +1062,11 @@ BlockTemplate {
                                         implicitHeight: Kirigami.Units.iconSizes.small
                                         opacity: 0.6
                                     }
+                                    // Muted, as in Notion.
                                     QQC2.Label {
                                         text: head.modelData.name
                                         font.pointSize: root.fontSize
-                                        font.bold: true
+                                        color: Kirigami.Theme.disabledTextColor
                                         elide: Text.ElideRight
                                         horizontalAlignment: head.modelData.type === "number" ? Text.AlignRight : Text.AlignLeft
                                         Layout.fillWidth: true
@@ -1177,6 +1188,11 @@ BlockTemplate {
                                     Item {
                                         width: cells.width
                                         height: cells.height
+                                        // The hovered row: a light tint.
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            color: rowHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.03) : "transparent"
+                                        }
                                         Row {
                                             id: cells
                                             Repeater {

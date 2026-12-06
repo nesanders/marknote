@@ -12,6 +12,6 @@ BlockTemplate {
     isFinalBlock: false
 
     blockComponent: Item {
-        width: Kirigami.Units.smallSpacing
+        width: 0 // the items' markers line up with the text column
     }
 }

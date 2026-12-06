@@ -492,8 +492,9 @@ BlockTemplate {
                                     }
                                 }
 
-                                QQC2.CheckBox {
+                                TaskCheckBox {
                                     id: openCheck
+                                    Layout.alignment: Qt.AlignVCenter
                                     checked: false
                                     onClicked: root.commit(TodoHelper.toggle(root.base(), openRow.modelData.line))
 
@@ -508,8 +509,12 @@ BlockTemplate {
                                     Layout.fillWidth: true
                                     text: openRow.modelData.text
                                     placeholderText: i18nc("@info:placeholder", "To-do")
+                                    placeholderTextColor: Kirigami.Theme.disabledTextColor
                                     background: null
                                     leftPadding: 0
+                                    // Compact rows, as in Notion.
+                                    topPadding: Math.round(Kirigami.Units.smallSpacing * 0.75)
+                                    bottomPadding: Math.round(Kirigami.Units.smallSpacing * 0.75)
                                     font.pointSize: root.fontSize
                                     font.family: Config.editorFont.family
                                     // Hidden behind the rendered text until it is edited.
@@ -647,21 +652,30 @@ BlockTemplate {
                 Layout.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing // under the checkboxes, past the grips
                 spacing: Kirigami.Units.smallSpacing
 
+                // A muted "+", where the checkboxes are (Notion's "New").
                 Kirigami.Icon {
                     source: "list-add"
-                    Layout.leftMargin: Kirigami.Units.smallSpacing
-                    Layout.rightMargin: Kirigami.Units.smallSpacing
+                    Layout.preferredWidth: openCheckWidth.implicitWidth
                     implicitWidth: Kirigami.Units.iconSizes.small
                     implicitHeight: Kirigami.Units.iconSizes.small
-                    opacity: 0.4
+                    isMask: true
+                    color: Kirigami.Theme.disabledTextColor
+
+                    TaskCheckBox {
+                        id: openCheckWidth // only measures
+                        visible: false
+                    }
                 }
 
                 QQC2.TextField {
                     id: addField
                     Layout.fillWidth: true
                     placeholderText: i18nc("@info:placeholder", "Add item")
+                    placeholderTextColor: Kirigami.Theme.disabledTextColor
                     background: null
                     leftPadding: 0
+                    topPadding: Math.round(Kirigami.Units.smallSpacing * 0.75)
+                    bottomPadding: Math.round(Kirigami.Units.smallSpacing * 0.75)
                     font.pointSize: root.fontSize
                     font.family: Config.editorFont.family
 
@@ -719,7 +733,7 @@ BlockTemplate {
                     Layout.leftMargin: Kirigami.Units.gridUnit + Kirigami.Units.smallSpacing
                     spacing: Kirigami.Units.smallSpacing
 
-                    QQC2.CheckBox {
+                    TaskCheckBox {
                         checked: true
                         onClicked: root.commit(TodoHelper.toggle(root.base(), doneRow.modelData.line))
 
