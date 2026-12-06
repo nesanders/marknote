@@ -22,9 +22,10 @@ import { databaseBlocks } from './databaseedit.jsx';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
 
 const markdownStyle = HighlightStyle.define([
-    { tag: t.heading1, fontWeight: '700', fontSize: '1.45em' },
-    { tag: t.heading2, fontWeight: '700', fontSize: '1.25em' },
-    { tag: [t.heading3, t.heading4, t.heading5, t.heading6], fontWeight: '700', fontSize: '1.08em' },
+    { tag: t.heading1, fontWeight: '600', fontSize: '1.875em' },
+    { tag: t.heading2, fontWeight: '600', fontSize: '1.5em' },
+    { tag: t.heading3, fontWeight: '600', fontSize: '1.25em' },
+    { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '600', fontSize: '1.05em' },
     { tag: t.strong, fontWeight: '700' },
     { tag: t.emphasis, fontStyle: 'italic' },
     { tag: t.strikethrough, textDecoration: 'line-through' },
@@ -122,10 +123,11 @@ export const actions = {
 
 const theme = EditorView.theme({
     '&': { height: '100%', fontSize: 'calc(1rem * var(--font-scale))', backgroundColor: 'var(--view-bg)', color: 'var(--text)' },
-    '.cm-scroller': { fontFamily: 'var(--sans)', lineHeight: '1.6', padding: '0.75rem 0', position: 'relative' },
+    '.cm-scroller': { fontFamily: 'var(--sans)', lineHeight: '1.5', padding: '0.75rem 0', position: 'relative' },
     // Room on the left for the block grip.
     // Room under the text to click in (see endclick.js), even in a long note.
-    '.cm-content': { maxWidth: '52rem', margin: '0 auto', padding: '0 1rem 35vh 2.25rem', caretColor: 'var(--accent)' },
+    // A column of about 720px, as in Notion; the block handles sit in its left margin.
+    '.cm-content': { maxWidth: '48rem', margin: '0 auto', padding: '0 1.5rem 35vh 3.25rem', caretColor: 'var(--accent)' },
     '.cm-gutters': { display: 'none' },
     '.cm-activeLine': { backgroundColor: 'transparent' },
     '&.cm-focused': { outline: 'none' },

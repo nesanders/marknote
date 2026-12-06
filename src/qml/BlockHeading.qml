@@ -11,9 +11,18 @@ BlockTemplate {
     id: root
 
     isFinalBlock: true
+    readonly property int level: root.block.data.level ?? 3
+    // The note's title: a level 1 heading first in the note (after md4qt's
+    // invisible anchor block, which is always row 0).
+    readonly property bool isTitle: root.isTopLevel && root.index <= 1 && level === 1
+    readonly property real sizeFactor: isTitle ? 2.5 : level === 1 ? 1.875 : level === 2 ? 1.5 : level === 3 ? 1.25 : 1
     // More room above a heading than below it, so it reads with what follows.
-    topMargin: (root.block.data.level ?? 3) <= 2 ? Kirigami.Units.gridUnit : Kirigami.Units.largeSpacing * 1.5
-    bottomMargin: Kirigami.Units.smallSpacing
+    topMargin: isTitle ? Kirigami.Units.smallSpacing
+             : level === 1 ? Kirigami.Units.gridUnit * 1.5
+             : level === 2 ? Kirigami.Units.gridUnit * 1.1
+             : Kirigami.Units.gridUnit * 0.7
+    bottomMargin: isTitle ? Kirigami.Units.largeSpacing * 1.5 : Math.round(Kirigami.Units.smallSpacing / 2)
+    firstLineHeight: Math.round(Config.editorFont.pointSize * Config.editorZoom / 100 * 1.333 * 1.4 * sizeFactor)
 
     readonly property var blockData: root.block.data
 
@@ -25,5 +34,6 @@ BlockTemplate {
         block: root.block
         delegateModel: root.delegateModel
         index: root.index
+        isTitle: root.isTitle
     }
 }

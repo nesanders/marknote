@@ -60,16 +60,36 @@ Item {
         }
     }
 
-    TextEdit {
-        id: textView
-
-        anchors.fill: parent
-        text: ReviewHelper.hasMarkers(root.html ?? "")
+    readonly property string reviewedHtml: ReviewHelper.hasMarkers(root.html ?? "")
               ? ReviewHelper.renderHtml(root.html, root.model ? (root.model.resolvedComments ?? []) : [],
                                         Kirigami.Theme.positiveTextColor.toString(),
                                         Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString(),
                                        Kirigami.Theme.negativeTextColor.toString()) // deletions red, insertions green
-              : root.html
+              : (root.html ?? "")
+    // Links to notes as page chips (docs/pages.md), as in text blocks.
+    readonly property string notePath: NavigationController.noteFullPath.toString()
+    readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
+        : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
+
+    PageChips {
+        id: pageChips
+        textDocument: textView.textDocument
+        notePath: root.notePath
+    }
+
+    PageChipLayer {
+        id: chipLayer
+        anchors.fill: textView
+        z: -1
+        view: textView
+        chips: root.editing ? [] : pageChips.chips
+    }
+
+    TextEdit {
+        id: textView
+
+        anchors.fill: parent
+        text: root.chippedHtml
         textFormat: Text.RichText
         color: root.color
         wrapMode: root.wrapMode
@@ -89,25 +109,40 @@ Item {
         cursorShape: hoveringLink ? Qt.PointingHandCursor : Qt.IBeamCursor
 
         property bool hoveringLink: false
+        // A page chip under the mouse: a click opens its note (no Ctrl needed).
+        property string hoveredPage: ""
+        property bool hoveredPageMissing: false
 
         onPositionChanged: (mouse) => {
-            let link = textView.linkAt(mouse.x, mouse.y);
-            hoveringLink = (link.length > 0) && (mouse.modifiers & Qt.ControlModifier);
+            let link = chipLayer.linkAt(mouse.x, mouse.y);
+            const page = link.length > 0 && PageLinkHelper.isPageLink(link);
+            hoveredPage = page ? link : "";
+            hoveredPageMissing = page && !PageLinkHelper.exists(link, root.notePath);
+            hoveringLink = (link.length > 0) && ((mouse.modifiers & Qt.ControlModifier) || (page && !hoveredPageMissing));
         }
 
         onExited: {
             hoveringLink = false;
+            hoveredPage = "";
         }
 
+        ToolTip.visible: hoveredPage.length > 0 && hoveredPageMissing
+        ToolTip.text: i18nc("@info:tooltip a link to a note that does not exist", "Note not found")
+        ToolTip.delay: Kirigami.Units.toolTipDelay
+
         onClicked: (mouse) => {
-            let link = textView.linkAt(mouse.x, mouse.y);
+            let link = chipLayer.linkAt(mouse.x, mouse.y);
+            if (link.length > 0 && PageLinkHelper.isPageLink(link) && EditorActions.openPageLink(link)) {
+                return;
+            }
             if (link.length > 0 && (mouse.modifiers & Qt.ControlModifier)) {
                 CommandManager.handleLink(link);
                 return;
             }
 
-            let clickIndex = textView.positionAt(mouse.x, mouse.y);
-            const cursorPosition = CommandManager.getCursorInMdString(textView.getText(0, textView.text.length), root.md, clickIndex);
+            // The chips' icons are not in the Markdown.
+            const shown = pageChips.withoutIcons(textView.getText(0, textView.text.length), textView.positionAt(mouse.x, mouse.y));
+            const cursorPosition = CommandManager.getCursorInMdString(shown.text, root.md, shown.index);
 
             model.requestFocusOnTable(root.block, root.rowIndex, root.columnIndex, cursorPosition);
         }

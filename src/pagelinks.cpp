@@ -4,6 +4,7 @@
 #include "pagelinks.h"
 
 #include "notemetadata/imagelinks.h"
+#include "mdtreemodel/mddatagenerator.h"
 #include "notemetadata/notemetadata.h"
 
 #include <QCollator>
@@ -13,7 +14,10 @@
 #include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextStream>
 #include <QUrl>
+
+#include <md4qt/parser.h>
 
 #include <algorithm>
 
@@ -118,6 +122,35 @@ QString renderHtml(const QString &html, const QString &notePath, const QString &
 }
 }
 
+namespace PageLinks
+{
+QString inlineHtml(const QString &markdown, const QString &notePath)
+{
+    const QString line = QString(markdown).replace(u'\n', u' ');
+    if (line.trimmed().isEmpty()) {
+        return QString();
+    }
+    // Parsed as the note's own blocks are (existing link targets made absolute).
+    QString text = line;
+    QTextStream stream(&text);
+    MD::Parser parser;
+    const QFileInfo note(localPath(notePath));
+    const auto doc = parser.parse(stream, notePath.isEmpty() ? QString() : note.absolutePath(), notePath.isEmpty() ? QString() : note.fileName());
+    for (const auto &item : doc->items()) {
+        if (item->type() == MD::ItemType::Anchor) {
+            continue;
+        }
+        if (item->type() != MD::ItemType::Paragraph) {
+            break; // "1. a", "# a"…: shown as written
+        }
+        QString html = MDDataGenerator::toHtml(item, doc).trimmed();
+        static const QRegularExpression wrapper(u"^<p[^>]*>|</p>$"_s);
+        return html.remove(wrapper).trimmed();
+    }
+    return line.toHtmlEscaped();
+}
+}
+
 PageLinkHelper::PageLinkHelper(QObject *parent)
     : QObject(parent)
 {
@@ -141,6 +174,11 @@ bool PageLinkHelper::exists(const QString &href, const QString &note) const
 QString PageLinkHelper::renderHtml(const QString &html, const QString &note, const QString &linkColor, const QString &mutedColor) const
 {
     return PageLinks::renderHtml(html, note, linkColor, mutedColor);
+}
+
+QString PageLinkHelper::inlineHtml(const QString &markdown, const QString &note) const
+{
+    return PageLinks::inlineHtml(markdown, note);
 }
 
 QString PageLinkHelper::markdownLink(const QString &fromNote, const QString &toNote) const

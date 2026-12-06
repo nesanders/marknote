@@ -1032,6 +1032,51 @@ async function demoPages(browser, errors) {
     await ctx.close();
 }
 
+async function demoDbRows(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Rows');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n/database');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.cm-db .db-view');
+    await setMode(page, 'Viewing');
+    const rows = page.locator('.rendered .db-row');
+    const count = (n) => page.waitForFunction((k) => document.querySelectorAll('.rendered .db-row').length === k, n);
+    await rows.first().locator('input.db-input').first().click();
+    await page.keyboard.type('Alpha');
+    await page.keyboard.press('Tab');
+    // Right-click a row: its menu. Insert a row below it.
+    await rows.first().locator('td.db-cell').nth(1).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Insert Row Below' }).click();
+    await count(2);
+    // The handle opens the same menu: duplicate the first row, then delete the empty one.
+    await rows.first().locator('.db-grip').click();
+    await page.getByRole('menuitem', { name: 'Duplicate Row' }).click();
+    await count(3);
+    assert.equal(await rows.nth(1).locator('input.db-input').first().inputValue(), 'Alpha');
+    await rows.nth(2).locator('.db-grip').click();
+    await shot(page, 'db-row-menu');
+    await page.getByRole('menuitem', { name: 'Delete Row' }).click();
+    await count(2);
+    // A link to a note in a cell is a page chip; clicking it opens the note.
+    await rows.nth(1).locator('input.db-input').first().fill('[Recipes](Recipes.md)');
+    await page.keyboard.press('Tab');
+    const chip = page.locator('.rendered .db-row a.page-chip', { hasText: 'Recipes' });
+    await chip.waitFor();
+    await shot(page, 'db-chip');
+    await chip.click();
+    await page.waitForFunction(() => document.querySelector('.note-title')?.textContent === 'Recipes');
+    await ctx.close();
+}
+
 async function demoSuggesting(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 2200, height: 860 } }); // wide: the marked-up line must not wrap (End is per visual line)
     const page = await ctx.newPage();
@@ -1557,7 +1602,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

@@ -80,6 +80,9 @@ ecm_add_qml_module(marknote_static
         # Components
         qml/components/EmojierPopup.qml
         qml/components/SlashMenuPopup.qml
+        qml/components/PageChipLayer.qml
+        qml/components/InlineMarkdownView.qml
+        qml/components/TaskCheckBox.qml
         # Native menu
         qml/NativeHelpMenu.qml
         qml/NativeWindowMenu.qml

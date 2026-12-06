@@ -7,6 +7,7 @@
 // edited. Checkboxes can be ticked, and images, math, diagrams and tables show
 // rendered; click one to edit its source.
 
+import { decorateChips } from './pagechips.js';
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { RangeSetBuilder, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
@@ -90,6 +91,7 @@ class RenderedWidget extends WidgetType {
             renderMermaid(el, this.source).then(after);
         } else if (this.kind === 'table') {
             el.innerHTML = renderMarkdown(this.source);
+            decorateChips(el, { clicks: true }); // links to notes (docs/pages.md)
         } else if (this.kind === 'hr') {
             el.appendChild(document.createElement('hr'));
         } else if (this.kind === 'attachment-empty') {

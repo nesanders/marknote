@@ -58,12 +58,16 @@ Item {
         return headingLevel() > 0;
     }
 
+    /// The note's first heading, its title: larger than any other heading.
+    property bool isTitle: false
+
+    // Notion's type scale: 1.875 / 1.5 / 1.25 × the body text.
     function getFontPointSize(arg): real {
         let level = headingLevel(arg);
         switch (level) {
-        case 1: return root.fontSize * 2.0;
+        case 1: return root.fontSize * (root.isTitle ? 2.5 : 1.875);
         case 2: return root.fontSize * 1.5;
-        case 3: return root.fontSize * 1.2;
+        case 3: return root.fontSize * 1.25;
         case 4: return root.fontSize * 1.0;
         case 5: return root.fontSize * 0.8;
         case 6: return root.fontSize * 1.0;
@@ -90,17 +94,27 @@ Item {
     readonly property string notePath: NavigationController.noteFullPath.toString()
     readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
         : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
+    // Headings in the rendered text: the same type scale and weight as while editing.
     readonly property string styledHtml: root.chippedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+        // (A paragraph: Qt's own heading sizes win over any size given to a heading;
+        // the block's margins, not the heading's, space it.)
+        .replace(/<h([1-6])([^>]*)>/g, (m, level, attrs) => {
+            const size = Math.round(root.getFontPointSize() * 10) / 10;
+            const weight = root.getFontWeight() >= Font.Bold ? 700 : root.getFontWeight() >= Font.DemiBold ? 600 : 400;
+            return "<p" + attrs + " style=\"margin-top:0; margin-bottom:0;\"><span style=\"font-size:" + size + "pt; font-weight:" + weight + ";\">";
+        })
+        .replace(/<\/h[1-6]>/g, "</span></p>")
 
     function getFontWeight(arg): int {
         let level = headingLevel(arg);
         switch (level) {
         case 1:
+            return root.isTitle ? Font.Bold : Font.DemiBold;
         case 2:
         case 3:
         case 4:
         case 5:
-            return Font.Bold;
+            return Font.DemiBold;
         case 6:
             return Font.Normal;
         default:
@@ -115,64 +129,11 @@ Item {
     }
 
     // The chips' rounded backgrounds (behind the text) and theme icons.
-    Repeater {
-        model: root.editing ? [] : pageChips.chips
-        delegate: Item {
-            id: chip
-            required property var modelData
-            z: -1
-            // Layout changes (width, text) move the chips.
-            readonly property var a: textView.width > 0 && textView.contentHeight > 0 ? textView.positionToRectangle(modelData.start) : Qt.rect(0, 0, 0, 0)
-            readonly property var b: textView.width > 0 && textView.contentHeight > 0 ? textView.positionToRectangle(modelData.end) : Qt.rect(0, 0, 0, 0)
-            readonly property bool wrapped: b.y > a.y + 1
-            readonly property real pad: Math.round(Kirigami.Units.smallSpacing / 2)
-            readonly property color fill: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, modelData.missing ? 0.05 : 0.09))
-            readonly property color edge: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.2))
-            anchors.fill: textView
-
-            Rectangle {
-                x: chip.a.x - chip.pad
-                y: chip.a.y
-                width: (chip.wrapped ? textView.width - textView.rightPadding : chip.b.x) - chip.a.x + chip.pad * 2
-                height: chip.a.height
-                radius: Kirigami.Units.cornerRadius
-                color: chip.fill
-                border.width: 1
-                border.color: chip.edge
-            }
-            Rectangle {
-                visible: chip.wrapped
-                x: textView.leftPadding - chip.pad
-                y: chip.b.y
-                width: chip.b.x - textView.leftPadding + chip.pad * 2
-                height: chip.b.height
-                radius: Kirigami.Units.cornerRadius
-                color: chip.fill
-                border.width: 1
-                border.color: chip.edge
-            }
-            readonly property real iconSize: Math.round(Math.min(chip.a.height * 0.75, Kirigami.Units.iconSizes.smallMedium))
-            Kirigami.Icon {
-                visible: chip.modelData.placeholder && chip.modelData.icon.length > 0
-                x: chip.a.x
-                y: chip.a.y + (chip.a.height - height) / 2
-                width: chip.iconSize
-                height: chip.iconSize
-                source: chip.modelData.icon
-            }
-            // A note without an icon: the plain square of the note list.
-            Rectangle {
-                visible: chip.modelData.placeholder && chip.modelData.icon.length === 0
-                width: Math.round(chip.iconSize * 0.75)
-                height: width
-                x: chip.a.x + (chip.iconSize - width) / 2
-                y: chip.a.y + (chip.a.height - height) / 2
-                radius: Math.max(2, width / 5)
-                color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.12)
-                border.width: 1
-                border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, chip.modelData.missing ? 0.15 : 0.3)
-            }
-        }
+    PageChipLayer {
+        anchors.fill: textView
+        z: -1
+        view: textView
+        chips: root.editing ? [] : pageChips.chips
     }
 
     TextEdit {

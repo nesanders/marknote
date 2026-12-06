@@ -115,6 +115,22 @@ private Q_SLOTS:
         const QString chips2 = PageLinks::renderHtml(html2, nb + u"/Launch plan.md"_s, u"#123456"_s, u"#999999"_s);
         QVERIFY2(chips2.contains(u"\">Scratch</span></a>"_s), qPrintable(chips2));
     }
+
+    void testInlineHtml()
+    {
+        const QString nb = freshNotebook();
+        const QString note = nb + u"/Launch plan.md"_s;
+        const QString html = PageLinks::inlineHtml(u"See **[Budget](Launch%20plan/Budget.md)** and [Gone](Nope.md)"_s, note);
+        QVERIFY2(!html.startsWith(u"<p"_s) && !html.endsWith(u"</p>"_s), qPrintable(html));
+        QVERIFY2(html.contains(u"<strong>"_s), qPrintable(html));
+        const QString chips = PageLinks::renderHtml(html, note, u"#123456"_s, u"#999999"_s);
+        QVERIFY2(chips.contains(u">Budget</span></a>"_s), qPrintable(chips));
+        QVERIFY2(chips.contains(u"line-through"_s), qPrintable(chips));
+        // Not a paragraph: as written.
+        QCOMPARE(PageLinks::inlineHtml(u"1. <b>"_s, note), u"1. &lt;b&gt;"_s);
+        QCOMPARE(PageLinks::inlineHtml(u"  "_s, note), QString());
+        QCOMPARE(PageLinks::inlineHtml(u"plain"_s, QString()), u"plain"_s);
+    }
 };
 
 QTEST_MAIN(PageLinksTest)

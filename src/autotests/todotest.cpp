@@ -209,6 +209,47 @@ private Q_SLOTS:
         QVERIFY(!TodoBlock::apply(body, remove));
     }
 
+    void splitItem()
+    {
+        const QString body = u"<!-- marknote-todo -->\n- [ ] Buy milk 📅 2026-12-01\n  note\n- [ ] B"_s;
+        // The text after the caret becomes the next item; the date and notes stay.
+        auto out = TodoBlock::split(body, 1, 4);
+        QVERIFY(out);
+        QCOMPARE(out->first, u"<!-- marknote-todo -->\n- [ ] Buy 📅 2026-12-01\n  note\n- [ ] milk\n- [ ] B"_s);
+        QCOMPARE(out->second, 1);
+        // At the end: a new empty item.
+        out = TodoBlock::split(body, 3, 1);
+        QCOMPARE(out->first, u"<!-- marknote-todo -->\n- [ ] Buy milk 📅 2026-12-01\n  note\n- [ ] B\n- [ ] "_s);
+        QCOMPARE(out->second, 2);
+        // Sorted by due date: the undated new item goes last.
+        const QString due = u"<!-- marknote-todo sort=due -->\r\n- [ ] A 📅 2026-12-01\r\n- [ ] C 📅 2026-12-03\r\n- [ ] D"_s;
+        out = TodoBlock::split(due, 1, 0);
+        QCOMPARE(out->first, u"<!-- marknote-todo sort=due -->\r\n- [ ] 📅 2026-12-01\r\n- [ ] C 📅 2026-12-03\r\n- [ ] D\r\n- [ ] A"_s);
+        QCOMPARE(out->second, 3);
+        QVERIFY(!TodoBlock::split(body, 2, 0)); // a note line
+        TodoHelper helper;
+        const auto map = helper.splitItem(body, 1, 3);
+        QCOMPARE(map[u"index"_s].toInt(), 1);
+        QCOMPARE(helper.splitItem(body, 2, 0)[u"index"_s].toInt(), -1);
+    }
+
+    void mergeItem()
+    {
+        const QString body = u"<!-- marknote-todo -->\n- [ ] Buy\n- [ ] milk 📅 2026-12-01\n  note\n- [ ] C"_s;
+        auto out = TodoBlock::mergeWithPrevious(body, 2);
+        QVERIFY(out);
+        QCOMPARE(out->body, u"<!-- marknote-todo -->\n- [ ] Buymilk 📅 2026-12-01\n  note\n- [ ] C"_s);
+        QCOMPARE(out->index, 0);
+        QCOMPARE(out->position, 3);
+        QVERIFY(!TodoBlock::mergeWithPrevious(body, 1)); // the first item
+        QVERIFY(!TodoBlock::mergeWithPrevious(body, 3)); // a note line
+        TodoHelper helper;
+        const auto map = helper.mergeItem(body, 4);
+        QCOMPARE(map[u"markdown"_s].toString(), u"<!-- marknote-todo -->\n- [ ] Buy\n- [ ] milkC 📅 2026-12-01\n  note"_s);
+        QCOMPARE(map[u"index"_s].toInt(), 1);
+        QCOMPARE(map[u"position"_s].toInt(), 4);
+    }
+
     void uncheckingLastDoneDropsTheSection()
     {
         const QString body = u"<!-- marknote-todo -->\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] A ✅ 2026-11-25\n\n</details>"_s;

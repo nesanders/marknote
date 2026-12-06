@@ -475,6 +475,7 @@ Item {
             Layout.fillHeight: true
             contentChildren: ListView {
                 id: blockListView
+                objectName: "noteBlocks" // its delegates are the note's top-level blocks (BlockTemplate.isTopLevel)
                 property var selectedIndices: richDocumentHandler.treeModel ? richDocumentHandler.treeModel.selectedIndices : []
                 model: treeDelegateModel
                 Layout.fillWidth: true
@@ -503,7 +504,8 @@ Item {
                 Layout.alignment: Qt.AlignRight
                 Layout.fillHeight: true
             }
-            Layout.leftMargin: Kirigami.Units.largeSpacing * 3 + verticalScrollBar.width
+            // The top-level blocks keep a gutter on both sides for their handles (BlockTemplate.gutter).
+            Layout.leftMargin: verticalScrollBar.width
             Layout.rightMargin:  {
                     if (root.tocPinned) {
                         if ((parent.width - Layout.maximumWidth - Kirigami.Units.largeSpacing * 4) * 0.5 > Kirigami.Units.gridUnit * 14.5) {

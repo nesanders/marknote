@@ -11,8 +11,11 @@ BlockTemplate {
 
     readonly property bool isDarkMode: Kirigami.Theme.textColor.hslLightness > Kirigami.Theme.backgroundColor.hslLightness
     readonly property var blockData: root.block.data
-    readonly property color borderColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
-    readonly property color headerBgColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.07)
+    // Light 1px grid lines, as in Notion (opaque, so the shared edges of cells do not darken).
+    readonly property color borderColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.09)
+    readonly property color headerBgColor: "transparent"
+    // The row handles and the hovered row.
+    readonly property color handleColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
     readonly property int borderWidth: 1 // px
     readonly property int selectionBorderWidth: 2 // px
     property int hoveredRow: -1
@@ -22,7 +25,7 @@ BlockTemplate {
 
     isFinalBlock: true
     topMargin: Kirigami.Units.mediumSpacing
-    bottomMargin: Kirigami.Units.largeSpacing
+    bottomMargin: Kirigami.Units.mediumSpacing
 
     Menu {
         id: rowContextMenu
@@ -157,7 +160,8 @@ BlockTemplate {
                                 rowIndex: delegateItem.rowIndex
                                 columnIndex: delegateItem.columnIndex
                                 padding: Kirigami.Units.largeSpacing
-                                color: Kirigami.Theme.textColor
+                                // The header row: muted, as in Notion.
+                                color: delegateItem.rowIndex === 0 ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
                                 bold: delegateItem.rowIndex === 0
                             }
 
@@ -167,7 +171,7 @@ BlockTemplate {
                                 anchors.leftMargin: delegateItem.columnIndex > 0 ? -root.borderWidth : 0
                                 border.color: root.borderColor
                                 border.width: root.borderWidth
-                                color: rowIndex === 0 ? root.headerBgColor : (rowIndex % 2 != 0 ? Kirigami.Theme.backgroundColor : Kirigami.Theme.alternateBackgroundColor)
+                                color: rowIndex > 0 && root.hoveredRow === rowIndex ? Qt.alpha(Kirigami.Theme.textColor, 0.03) : "transparent"
                                 z: -1
                             }
 
@@ -176,7 +180,7 @@ BlockTemplate {
                                 width: Kirigami.Units.gridUnit / 4
                                 height: Kirigami.Units.gridUnit / 1.25
                                 radius: Kirigami.Units.cornerRadius
-                                color: root.borderColor
+                                color: root.handleColor
                                 anchors.verticalCenter: parent.verticalCenter
                                 anchors.horizontalCenter: parent.left
                                 z: 11
@@ -197,7 +201,7 @@ BlockTemplate {
                                 height: Kirigami.Units.gridUnit / 4
                                 width: Kirigami.Units.gridUnit / 1.25
                                 radius: Kirigami.Units.cornerRadius
-                                color: root.borderColor
+                                color: root.handleColor
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 anchors.verticalCenter: parent.top
                                 z: 11

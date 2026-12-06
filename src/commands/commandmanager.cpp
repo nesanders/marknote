@@ -1025,8 +1025,13 @@ QString CommandManager::getBlockText(TreeItem *block) const
 
 void CommandManager::moveToPreviousBlock(TreeItem *block, const QString &currentText, int cursorPosition)
 {
-    TreeItem *target = getPreviousSibling(block);
+    TreeItem *target = getPreviousSibling(block, true);
     if (!target) {
+        return;
+    }
+
+    if (target->type() == MDOptions::ElementType::Todo) {
+        m_model->requestFocus(target, -1); // its last field: "Add item"
         return;
     }
 
@@ -1059,7 +1064,7 @@ void CommandManager::moveToPreviousBlock(TreeItem *block, const QString &current
 
 void CommandManager::moveToNextBlock(TreeItem *block, const QString &currentText, int cursorPosition)
 {
-    TreeItem *target = getNextSibling(block);
+    TreeItem *target = getNextSibling(block, true);
     if (!target) {
         return;
     }
@@ -1074,6 +1079,11 @@ void CommandManager::moveToNextBlock(TreeItem *block, const QString &currentText
         currentNewline = currentText.lastIndexOf(u'\n', cursorPosition - 1);
     }
     int currentColumn = cursorPosition - currentNewline - 1;
+
+    if (target->type() == MDOptions::ElementType::Todo) {
+        m_model->requestFocus(target, currentColumn); // its first item, same column
+        return;
+    }
 
     QString targetText = getBlockText(target);
     int firstNewline = targetText.indexOf(u'\n');
@@ -1139,7 +1149,7 @@ void CommandManager::moveToBottomTableCell(TreeItem *block, int row, int column,
     }
 }
 
-TreeItem *CommandManager::getPreviousSibling(TreeItem *block)
+TreeItem *CommandManager::getPreviousSibling(TreeItem *block, bool orTodo)
 {
     TreeItem *current = block;
 
@@ -1155,7 +1165,8 @@ TreeItem *CommandManager::getPreviousSibling(TreeItem *block)
 
         if (current) {
             const auto data = current->data();
-            if (data.contains(u"md"_s) || data.contains(u"text"_s) || current->type() == MDOptions::ElementType::Table) {
+            if (data.contains(u"md"_s) || data.contains(u"text"_s) || current->type() == MDOptions::ElementType::Table
+                || (orTodo && current->type() == MDOptions::ElementType::Todo)) {
                 return current;
             }
         }
@@ -1168,7 +1179,7 @@ TreeItem *CommandManager::getPreviousSibling(TreeItem *block)
     return nullptr;
 }
 
-TreeItem *CommandManager::getNextSibling(TreeItem *block)
+TreeItem *CommandManager::getNextSibling(TreeItem *block, bool orTodo)
 {
     TreeItem *current = block;
 
@@ -1188,7 +1199,8 @@ TreeItem *CommandManager::getNextSibling(TreeItem *block)
 
         if (current) {
             const auto data = current->data();
-            if (data.contains(u"md"_s) || data.contains(u"text"_s) || current->type() == MDOptions::ElementType::Table) {
+            if (data.contains(u"md"_s) || data.contains(u"text"_s) || current->type() == MDOptions::ElementType::Table
+                || (orTodo && current->type() == MDOptions::ElementType::Todo)) {
                 return current;
             }
         }

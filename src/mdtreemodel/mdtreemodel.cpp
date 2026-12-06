@@ -454,7 +454,8 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
 {
     while (block) {
         const auto data = block->data();
-        if (data.contains(u"md"_s) || data.contains(u"text"_s)) {
+        // A to-do block takes the caret into its items (-1: its "Add item" field).
+        if (data.contains(u"md"_s) || data.contains(u"text"_s) || block->type() == MDOptions::ElementType::Todo) {
             break;
         }
 
@@ -465,7 +466,7 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
         return;
     }
 
-    if (cursorPos == -1) {
+    if (cursorPos == -1 && block->type() != MDOptions::ElementType::Todo) {
         cursorPos = block->data()[u"md"_s].value<QString>().length();
     }
 

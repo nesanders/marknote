@@ -11,8 +11,9 @@ BlockTemplate {
 
     isFinalBlock: true
 
-    topMargin: Kirigami.Units.mediumSpacing
-    bottomMargin: Kirigami.Units.mediumSpacing
+    // Tight and even, as in Notion: about 4px between blocks.
+    topMargin: Math.round(Kirigami.Units.smallSpacing * 0.75)
+    bottomMargin: Math.round(Kirigami.Units.smallSpacing * 0.75)
 
     readonly property var blockData: root.block.data
 
