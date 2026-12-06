@@ -572,6 +572,53 @@ std::optional<std::pair<QString, QString>> transfer(const QString &source, int l
     return std::pair{fromLf(replaceBlock(src, from->block, today), crlf), fromLf(replaceBlock(dst, into, today), crlfTarget)};
 }
 
+std::optional<std::pair<QString, int>> split(const QString &body, int line, int position, const QString &today)
+{
+    bool crlf = false;
+    const QString lf = toLf(body, &crlf);
+    auto where = locate(lf, line);
+    if (!where || where->list != u"open"_s || where->block.open.at(where->index).line != line) {
+        return std::nullopt;
+    }
+    Block &block = where->block;
+    Item &item = block.open[where->index];
+    const int at = std::clamp(position, 0, static_cast<int>(item.text.size()));
+    Item next;
+    next.text = item.text.mid(at).trimmed();
+    item.text = trimEnd(item.text.left(at));
+    // Right after it; a block sorted by due date puts the undated item last.
+    const bool byDue = block.options.sort == u"due"_s;
+    insertInto(block, next, byDue ? -1 : where->index + 1);
+    const int index = byDue ? static_cast<int>(block.open.size()) - 1 : where->index + 1;
+    return std::pair{fromLf(replaceBlock(lf, block, today), crlf), index};
+}
+
+std::optional<Merge> mergeWithPrevious(const QString &body, int line, const QString &today)
+{
+    bool crlf = false;
+    const QString lf = toLf(body, &crlf);
+    auto where = locate(lf, line);
+    if (!where || where->list != u"open"_s || where->index == 0 || where->block.open.at(where->index).line != line) {
+        return std::nullopt;
+    }
+    Block &block = where->block;
+    const Item item = block.open.takeAt(where->index);
+    Item &previous = block.open[where->index - 1];
+    const int join = previous.text.size();
+    previous.text += item.text;
+    if (previous.due.isEmpty()) {
+        previous.due = item.due;
+    }
+    // Its notes and sub-items go with the text.
+    for (QString l : item.extra) {
+        if (!l.trimmed().isEmpty() && l.startsWith(item.indent)) {
+            l = previous.indent + l.mid(item.indent.size());
+        }
+        previous.extra << l;
+    }
+    return Merge{fromLf(replaceBlock(lf, block, today), crlf), where->index - 1, join};
+}
+
 QString toggleLine(const QString &body, int line, bool checked, const QString &today)
 {
     Op op;
@@ -775,6 +822,19 @@ QString TodoHelper::moveItem(const QString &markdown, int line, int to) const
     op.line = line;
     op.to = to;
     return orSame(TodoBlock::apply(markdown, op), markdown);
+}
+
+QVariantMap TodoHelper::splitItem(const QString &markdown, int line, int position) const
+{
+    const auto out = TodoBlock::split(markdown, line, position);
+    return out ? QVariantMap{{u"markdown"_s, out->first}, {u"index"_s, out->second}} : QVariantMap{{u"markdown"_s, markdown}, {u"index"_s, -1}};
+}
+
+QVariantMap TodoHelper::mergeItem(const QString &markdown, int line) const
+{
+    const auto out = TodoBlock::mergeWithPrevious(markdown, line);
+    return out ? QVariantMap{{u"markdown"_s, out->body}, {u"index"_s, out->index}, {u"position"_s, out->position}}
+               : QVariantMap{{u"markdown"_s, markdown}, {u"index"_s, -1}, {u"position"_s, 0}};
 }
 
 QStringList TodoHelper::transferItem(const QString &source, int line, const QString &target, int to) const

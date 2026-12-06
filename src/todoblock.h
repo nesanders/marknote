@@ -101,6 +101,21 @@ QStringList serialize(const Block &block);
 /// or nothing when the line is not in a to-do block (or the operation is invalid).
 std::optional<QString> apply(const QString &body, const Op &op, const QString &today = localToday());
 
+/// Desktop extra: splits the open item on @p line at @p position of its text
+/// (Enter in the item). The text after it becomes a new item right after it (in a
+/// block sorted by due date: where the sort puts it). Returns the new body and
+/// the new item's index in the open list.
+std::optional<std::pair<QString, int>> split(const QString &body, int line, int position, const QString &today = localToday());
+
+struct Merge {
+    QString body;
+    int index = -1; ///< the item merged into, in the open list
+    int position = 0; ///< where the two texts join
+};
+/// Desktop extra: appends the open item on @p line (text, notes, sub-items) to
+/// the open item before it (Backspace at its start). Nothing for the first item.
+std::optional<Merge> mergeWithPrevious(const QString &body, int line, const QString &today = localToday());
+
 /// Ticks or unticks a task line: the to-do block rules inside a block, a plain toggle elsewhere.
 QString toggleLine(const QString &body, int line, bool checked, const QString &today = localToday());
 
@@ -136,6 +151,10 @@ public:
     Q_INVOKABLE QString removeItem(const QString &markdown, int line) const;
     /// Moves the open item on `line` to position `to` (switches the block to manual order).
     Q_INVOKABLE QString moveItem(const QString &markdown, int line, int to) const;
+    /// Enter in an open item: {markdown, index} with the new item's index (-1: nothing done).
+    Q_INVOKABLE QVariantMap splitItem(const QString &markdown, int line, int position) const;
+    /// Backspace at the start of an open item: {markdown, index, position} of the item merged into.
+    Q_INVOKABLE QVariantMap mergeItem(const QString &markdown, int line) const;
     /// Moves the open item on `line` of the block `source` into the block `target`
     /// at position `to` (-1: the end). Returns {source, target}, or an empty list.
     Q_INVOKABLE QStringList transferItem(const QString &source, int line, const QString &target, int to) const;
