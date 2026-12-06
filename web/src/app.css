@@ -832,3 +832,53 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .db-row-menu hr { width: 100%; border: none; border-top: 1px solid var(--border); margin: 0.2rem 0; }
 .db-rich { cursor: text; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .db-row-menu button.danger-text { color: var(--danger); }
+
+/* ---- Blocks, as in Notion: a ~720px column, tight even spacing, light lines ---- */
+:root { --grid: color-mix(in srgb, var(--text) 10%, transparent); --hover-soft: color-mix(in srgb, var(--text) 6%, transparent); }
+.rendered { line-height: 1.5; }
+.rendered > * { max-width: 45rem; }
+.rendered > h1:first-child { margin-top: 0.2em; }
+.rendered h1, .rendered h2, .rendered h3, .rendered h4 { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.rendered h1 { font-size: 1.875em; margin: 1.1em auto 0.15em; }
+.rendered h2 { font-size: 1.5em; margin: 1em auto 0.1em; }
+.rendered h3 { font-size: 1.25em; margin: 0.8em auto 0.05em; }
+.rendered p { margin: 0.1em auto 0.45em; }
+.rendered ul, .rendered ol { padding-left: 1.7em; margin-top: 0.1em; margin-bottom: 0.45em; }
+.rendered li { margin: 0.1em 0; padding-left: 0.1em; }
+.rendered li::marker { color: var(--text); }
+.rendered ol > li::marker { font-weight: 400; }
+.rendered blockquote { padding: 0.1em 0 0.1em 0.9em; margin: 0.3em auto; }
+.rendered blockquote::before { width: 3px; border-radius: 0; background: currentColor; top: 0.1em; bottom: 0.1em; }
+.rendered pre.code { border-radius: 4px; padding: 1em 1.1em; background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
+.rendered :not(pre) > code { color: var(--del, #eb5757); background: color-mix(in srgb, var(--text) 7%, transparent); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.85em; }
+.rendered hr { border-top: 1px solid var(--grid); margin: 0.9em auto; }
+.rendered table { margin: 0.4em auto 0.6em; }
+.rendered th, .rendered td, .cm-rendered-table th, .cm-rendered-table td { border: 1px solid var(--grid); padding: 0.4em 0.65em; }
+.rendered th, .cm-rendered-table th { background: none; color: var(--muted); font-weight: 500; text-align: left; }
+.rendered tr:hover td { background: var(--hover-soft); }
+/* To-dos: a rounded square that fills with the accent; done items read muted and struck through. */
+.rendered input.task, input.cm-task {
+    appearance: none; -webkit-appearance: none; width: 1em; height: 1em; min-height: 0; flex: none; padding: 0; margin: 0 0.5em 0 0; vertical-align: -0.13em;
+    border: 1.5px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 3px; background: var(--view-bg); cursor: pointer; position: relative; transition: background 0.1s, border-color 0.1s;
+}
+.rendered input.task:hover, input.cm-task:hover { background: var(--hover-soft); }
+.rendered input.task:checked, input.cm-task:checked { background: var(--accent-strong); border-color: var(--accent-strong); }
+.rendered input.task:checked::after, input.cm-task:checked::after {
+    content: ""; position: absolute; left: 30%; top: 8%; width: 28%; height: 55%; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.rendered li.task-item.checked > p, .rendered li.task-item:has(> input.task:checked) { color: var(--muted); }
+.rendered li.task-item:has(> input.task:checked) { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+.todo-item .todo-text { line-height: 1.5; }
+.block-label, .db-title, .cm-todo-head .block-label { font-size: 0.75rem; color: var(--muted); letter-spacing: 0.01em; }
+/* Editor lines: headings with room above, quotes with a thin bar in the text colour. */
+.cm-live .cm-line.cm-h1 { padding-top: 0.9em; padding-bottom: 0.1em; }
+.cm-live .cm-line.cm-h2 { padding-top: 0.75em; padding-bottom: 0.05em; }
+.cm-live .cm-line.cm-h3 { padding-top: 0.6em; }
+.cm-live .cm-line.cm-quote { border-left: 3px solid currentColor; color: var(--text); padding-left: 0.9em; }
+.cm-live .cm-line.cm-codeblock { background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
+/* Database: light grid, muted header, a tint on the row under the pointer. */
+.db-table th, .db-table td { border-color: var(--grid) !important; }
+.db-table thead th { color: var(--muted); font-weight: 500; background: none; }
+.db-table tbody tr.db-row:hover td { background: var(--hover-soft); }
+.db-table td, .db-table th { height: 2.05rem; }
