@@ -16,7 +16,7 @@ BlockTemplate {
 
     isFinalBlock: true
     topMargin: Kirigami.Units.smallSpacing
-    bottomMargin: Kirigami.Units.largeSpacing
+    bottomMargin: Kirigami.Units.smallSpacing
 
     readonly property var blockData: root.block.data
 
@@ -55,8 +55,8 @@ BlockTemplate {
 
             Rectangle {
                 anchors.fill: parent
-                color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
-                radius: Kirigami.Units.smallSpacing
+                color: Qt.alpha(Kirigami.Theme.textColor, 0.05) // subtle, as in Notion
+                radius: Kirigami.Units.cornerRadius
             }
 
             ColumnLayout {
@@ -137,8 +137,8 @@ BlockTemplate {
                 implicitHeight: Math.max(buttonRow.implicitHeight + buttonRow.anchors.topMargin * 2, contentHeight + topPadding + bottomPadding)
 
                 background: Rectangle {
-                    color: Qt.alpha(Kirigami.Theme.textColor, 0.1)
-                    radius: Kirigami.Units.smallSpacing
+                    color: Qt.alpha(Kirigami.Theme.textColor, 0.05) // subtle, as in Notion
+                    radius: Kirigami.Units.cornerRadius
                 }
                 selectionColor: if (NavigationController.notebookColor) {
                                     Kirigami.ColorUtils.tintWithAlpha(NavigationController.notebookColor, Kirigami.Theme.backgroundColor, 0.4)

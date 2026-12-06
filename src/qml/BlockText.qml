@@ -58,12 +58,16 @@ Item {
         return headingLevel() > 0;
     }
 
+    /// The note's first heading, its title: larger than any other heading.
+    property bool isTitle: false
+
+    // Notion's type scale: 1.875 / 1.5 / 1.25 × the body text.
     function getFontPointSize(arg): real {
         let level = headingLevel(arg);
         switch (level) {
-        case 1: return root.fontSize * 2.0;
+        case 1: return root.fontSize * (root.isTitle ? 2.5 : 1.875);
         case 2: return root.fontSize * 1.5;
-        case 3: return root.fontSize * 1.2;
+        case 3: return root.fontSize * 1.25;
         case 4: return root.fontSize * 1.0;
         case 5: return root.fontSize * 0.8;
         case 6: return root.fontSize * 1.0;
@@ -90,17 +94,27 @@ Item {
     readonly property string notePath: NavigationController.noteFullPath.toString()
     readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
         : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
+    // Headings in the rendered text: the same type scale and weight as while editing.
     readonly property string styledHtml: root.chippedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+        // (A paragraph: Qt's own heading sizes win over any size given to a heading;
+        // the block's margins, not the heading's, space it.)
+        .replace(/<h([1-6])([^>]*)>/g, (m, level, attrs) => {
+            const size = Math.round(root.getFontPointSize() * 10) / 10;
+            const weight = root.getFontWeight() >= Font.Bold ? 700 : root.getFontWeight() >= Font.DemiBold ? 600 : 400;
+            return "<p" + attrs + " style=\"margin-top:0; margin-bottom:0;\"><span style=\"font-size:" + size + "pt; font-weight:" + weight + ";\">";
+        })
+        .replace(/<\/h[1-6]>/g, "</span></p>")
 
     function getFontWeight(arg): int {
         let level = headingLevel(arg);
         switch (level) {
         case 1:
+            return root.isTitle ? Font.Bold : Font.DemiBold;
         case 2:
         case 3:
         case 4:
         case 5:
-            return Font.Bold;
+            return Font.DemiBold;
         case 6:
             return Font.Normal;
         default:

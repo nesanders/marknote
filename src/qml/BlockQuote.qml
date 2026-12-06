@@ -9,20 +9,22 @@ BlockTemplate {
     id: root
 
     isFinalBlock: false
-    topMargin: Kirigami.Units.mediumSpacing
-    bottomMargin: Kirigami.Units.mediumSpacing
+    topMargin: Kirigami.Units.smallSpacing
+    bottomMargin: Kirigami.Units.smallSpacing
 
     blockComponent: Item {
         implicitWidth: rectangle.width + Kirigami.Units.largeSpacing
 
+        // A 3px bar in the text colour, as in Notion.
         Rectangle {
             id: rectangle
 
-            color: Kirigami.Theme.highlightColor
-            implicitWidth: Kirigami.Units.gridUnit / 4.0
-            implicitHeight: parent.height
-            anchors.centerIn: parent
-            radius: Kirigami.Units.cornerRadius
+            color: Kirigami.Theme.textColor
+            implicitWidth: 3
+            implicitHeight: parent.height - Kirigami.Units.smallSpacing
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            radius: 1
         }
     }
 }

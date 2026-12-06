@@ -16,8 +16,8 @@ BlockTemplate {
         width: parent.width
 
         Rectangle {
-            color: Qt.alpha(Kirigami.Theme.textColor, 0.2)
-            height: Kirigami.Units.gridUnit / 10.0
+            color: Qt.alpha(Kirigami.Theme.textColor, 0.12) // thin and muted
+            height: 1
             width: parent.width
             anchors.centerIn: parent
         }

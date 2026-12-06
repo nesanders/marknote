@@ -84,7 +84,7 @@ Rectangle {
     }
 
     radius: Kirigami.Units.smallSpacing
-    color: isSelected ? Qt.alpha(Kirigami.Theme.highlightColor, 0.2) : (isSearchMatched ? Qt.alpha(Kirigami.Theme.highlightColor, 0.15) : "transparent")
+    color: isSelected ? Qt.alpha(Kirigami.Theme.highlightColor, 0.14) : (isSearchMatched ? Qt.alpha(Kirigami.Theme.highlightColor, 0.15) : "transparent")
     Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
 
     Behavior on opacity {
@@ -201,50 +201,101 @@ Rectangle {
         }
     }
 
-    Rectangle {
-        id: dragHandle
-        
-        anchors.right: row.left
-        anchors.rightMargin: Kirigami.Units.mediumSpacing
-        anchors.verticalCenter: root.verticalCenter
-        
-        implicitWidth: handleText.implicitWidth + Kirigami.Units.smallSpacing * 2
-        implicitHeight: root.height
+    // The note's own blocks (not the blocks inside a list or quote): their
+    // handles sit in a gutter left of the text, the column stays centred.
+    readonly property bool isTopLevel: root.ListView.view !== null && root.ListView.view.objectName === "noteBlocks"
+    readonly property real gutter: Kirigami.Units.gridUnit * 3
+    /// Height of the block's first line, to line the handles up with it.
+    property real firstLineHeight: Math.round(Config.editorFont.pointSize * Config.editorZoom / 100 * 1.333 * 1.5)
+    readonly property bool handlesShown: blockHoverHandler.hovered || dragMouseArea.containsMouse || addArea.containsMouse
+    readonly property real handleSize: Kirigami.Units.gridUnit * 1.25
+    // Room a list item keeps for its handle, left of its marker.
+    readonly property real listItemMargin: Math.round(handleSize * 0.8) + Kirigami.Units.smallSpacing * 2
+
+    component HandleBackground: Rectangle {
+        property bool hot: false
+        property bool down: false
         radius: Kirigami.Units.cornerRadius
+        color: down ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : hot ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
+        Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+    }
 
-        function blend(color, bg, alpha) {
-            return Qt.rgba(
-                color.r * alpha + bg.r * (1 - alpha),
-                color.g * alpha + bg.g * (1 - alpha),
-                color.b * alpha + bg.b * (1 - alpha),
-                1.0
-            )
+    // "+": a new empty paragraph below (type "/" there for the block menu).
+    Item {
+        id: addHandle
+        anchors.right: dragHandle.left
+        anchors.top: dragHandle.top
+        width: root.handleSize
+        height: root.handleSize
+        visible: root.isTopLevel && !root.isList && !EditorActions.viewing
+        opacity: root.handlesShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+        z: 99
+
+        HandleBackground {
+            anchors.fill: parent
+            hot: addArea.containsMouse
+            down: addArea.pressed
         }
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            source: "list-add"
+            implicitWidth: Kirigami.Units.iconSizes.small
+            implicitHeight: Kirigami.Units.iconSizes.small
+            color: Kirigami.Theme.disabledTextColor
+            isMask: true
+        }
+        MouseArea {
+            id: addArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: CommandManager.insertParagraphBelow(root.block, "")
+            ToolTip.visible: containsMouse
+            ToolTip.text: i18nc("@info:tooltip", "Add a block below")
+            ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
+    }
 
-        color: blend(Kirigami.Theme.textColor, Kirigami.Theme.backgroundColor, 0.1)
+    Item {
+        id: dragHandle
 
-        opacity: dragMouseArea.containsMouse ? 1.0 : (blockHoverHandler.hovered ? 0.2 : 0)
+        anchors.right: row.left
+        anchors.rightMargin: Kirigami.Units.smallSpacing
+        // On the first line of the block, not its middle.
+        anchors.top: row.top
+        anchors.topMargin: Math.max(0, (root.firstLineHeight - height) / 2)
+
+        implicitWidth: Math.round(root.handleSize * 0.8)
+        implicitHeight: root.handleSize
+
+        opacity: root.handlesShown ? 1 : 0
         visible: !root.isList && !root.isItemText
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         z: 99
 
+        HandleBackground {
+            anchors.fill: parent
+            hot: dragMouseArea.containsMouse
+            down: dragMouseArea.pressed
+        }
+
         Text {
             id: handleText
             text: "\u205D\u205D"
-            color: Kirigami.Theme.textColor
+            color: Kirigami.Theme.disabledTextColor
             anchors.centerIn: parent
         }
 
         MouseArea {
             id: dragMouseArea
-            anchors.left: dragHandle.left
-            anchors.top: dragHandle.top
-            anchors.bottom: dragHandle.bottom
-            width: dragHandle.implicitWidth * 2
+            anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.OpenHandCursor
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             drag.target: (dragMouseArea.pressedButtons & Qt.LeftButton) ? dragProxy : null
+            ToolTip.visible: containsMouse && !pressed
+            ToolTip.text: i18nc("@info:tooltip", "Drag to move, click for the block menu")
+            ToolTip.delay: Kirigami.Units.toolTipDelay
 
             property real pressX: 0
             onPositionChanged: (mouse) => {
@@ -320,23 +371,16 @@ Rectangle {
 
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: root.isListItemBlock ? dragHandle.implicitWidth + Kirigami.Units.mediumSpacing * 2
-                          : dragMouseArea.containsMouse ? Kirigami.Units.largeSpacing * 2 : Kirigami.Units.mediumSpacing
-        anchors.rightMargin: Kirigami.Units.mediumSpacing
+        // Content never moves when the handles show.
+        // A top-level list gives its items' handles room in the gutter, so its
+        // bullets line up with the text column.
+        anchors.leftMargin: root.isListItemBlock ? root.listItemMargin
+                          : root.isTopLevel && root.isList ? Math.max(0, root.gutter - root.listItemMargin - row.spacing)
+                          : root.isTopLevel ? root.gutter : 0
+        anchors.rightMargin: root.isTopLevel ? root.gutter : 0
         anchors.topMargin: root.topMargin
         anchors.bottomMargin: root.bottomMargin
         anchors.verticalCenter: parent.verticalCenter
-
-        Behavior on anchors.leftMargin {
-            SequentialAnimation {
-                PauseAnimation {
-                    duration: Kirigami.Units.longDuration
-                }
-                NumberAnimation {
-                    duration: Kirigami.Units.shortDuration
-                }
-            }
-        }
 
         Loader {
             id: blockLoader
