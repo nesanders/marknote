@@ -152,8 +152,9 @@ Q_SIGNALS:
     void internalLinkActivated(const QString &noteName);
 
 private:
-    TreeItem *getPreviousSibling(TreeItem *block);
-    TreeItem *getNextSibling(TreeItem *block);
+    // With @p orTodo, a to-do block is a stop too (the caret moves into its items).
+    TreeItem *getPreviousSibling(TreeItem *block, bool orTodo = false);
+    TreeItem *getNextSibling(TreeItem *block, bool orTodo = false);
     /// A list item's first text block stands for the whole item (moves take its checkbox and sub-items).
     static TreeItem *movable(TreeItem *block);
     /// A list item dropped onto another item's text goes before/after that item in its list.

@@ -176,6 +176,24 @@ BlockTemplate {
         } else if (!field && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
             event.accepted = true;
             root.moveDown(cell.row, cell.col.name);
+        } else if (field && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                   && !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+            // Up/Down: the cell above or below; past the first or last row, the block around.
+            event.accepted = true;
+            const row = cell.row;
+            const col = cell.col.name;
+            const pos = field.cursorPosition;
+            if (field.text !== cell.value) {
+                cell.set(field.text);
+            }
+            const i = root.displayRows.indexOf(row) + (event.key === Qt.Key_Up ? -1 : 1);
+            if (i >= 0 && i < root.displayRows.length) {
+                root.focusCell(root.displayRows[i], col);
+            } else if (event.key === Qt.Key_Up) {
+                CommandManager.moveToPreviousBlock(root.block, "", pos);
+            } else {
+                CommandManager.moveToNextBlock(root.block, "", pos);
+            }
         }
     }
 

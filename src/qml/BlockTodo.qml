@@ -23,6 +23,10 @@ BlockTemplate {
     readonly property var todo: TodoHelper.parse(todoMd)
     property bool doneExpanded: false
 
+    // The rows and the "Add item" field, from inside blockComponent (its ids are not seen here).
+    property Repeater rows: null
+    property Item adder: null
+
     readonly property int fontSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
 
     // Text typed into an item, not saved yet: {line, text}. Every operation
@@ -63,14 +67,127 @@ BlockTemplate {
         CommandManager.editTodos(root.block, out[0], target.block, out[1]);
     }
 
-    /// Puts the cursor at the end of open item @p index (after rows were rebuilt).
-    function focusItem(index: int): void {
+    /// Puts the cursor in open item @p index at @p position (-1: the end), after
+    /// rows were rebuilt. No items: the "Add item" field.
+    function focusItem(index: int, position = -1): void {
         Qt.callLater(() => {
-            const row = openRepeater.itemAt(Math.min(index, openRepeater.count - 1));
+            const row = root.rows.itemAt(Math.min(index, root.rows.count - 1));
             if (row) {
-                row.focusText();
+                row.focusText(position);
+            } else {
+                root.focusAddField(position);
             }
         });
+    }
+
+    function focusAddField(position = -1): void {
+        root.adder.forceActiveFocus();
+        root.adder.cursorPosition = position < 0 ? root.adder.length : Math.min(position, root.adder.length);
+    }
+
+    /// Saves typed text before the caret leaves the block.
+    function flush(): void {
+        if (root.pendingEdit) {
+            root.commit(root.base());
+        }
+    }
+
+    /// An edit that adds, removes or merges items: every row shows its item
+    /// again (also the one being typed in), then the caret goes to @p index.
+    function commitItems(markdown: string, index: int, position: int): void {
+        root.commit(markdown);
+        for (let i = 0; i < root.rows.count; ++i) {
+            const row = root.rows.itemAt(i);
+            if (row) {
+                row.showItem();
+            }
+        }
+        if (index >= 0) {
+            root.focusItem(index, position);
+        }
+    }
+
+    /// Enter on an empty item (or in an empty "Add item" field): the list ends
+    /// there, as in Notion. The item goes and the caret moves to a new paragraph below.
+    function leaveBlock(line: int): void {
+        if (line >= 0) {
+            root.commitItems(TodoHelper.removeItem(root.base(), line), -1, -1); // no caret in the block
+        } else {
+            root.flush();
+        }
+        Qt.callLater(() => CommandManager.insertParagraphBelow(root.block, ""));
+    }
+
+    // Arrow keys from the blocks around (CommandManager.moveToPreviousBlock / moveToNextBlock):
+    // a position >= 0 is the column in the first item, -1 the "Add item" field.
+    Connections {
+        target: root.cppModel
+        function onFocusRequested(requestedBlock, cursorPosition) {
+            if (requestedBlock === root.block) {
+                if (cursorPosition >= 0 && root.rows.count > 0) {
+                    root.focusItem(0, cursorPosition);
+                } else {
+                    root.focusAddField(cursorPosition < 0 ? -1 : cursorPosition);
+                }
+            }
+        }
+    }
+
+    /// Caret keys shared by the items and the "Add item" field (@p index: the
+    /// row, rows.count for "Add item"). Returns whether it handled @p event.
+    function navigate(event, field: Item, index: int): bool {
+        if (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) {
+            return false;
+        }
+        const count = root.rows.count;
+        const pos = field.cursorPosition;
+        const noSelection = field.selectedText.length === 0;
+        switch (event.key) {
+        case Qt.Key_Up:
+            if (index > 0) {
+                root.flush();
+                root.focusItem(index - 1, pos);
+            } else {
+                root.flush();
+                CommandManager.moveToPreviousBlock(root.block, field.text, pos);
+            }
+            return true;
+        case Qt.Key_Down:
+            root.flush();
+            if (index < count - 1) {
+                root.focusItem(index + 1, pos);
+            } else if (index === count - 1) {
+                root.focusAddField(pos);
+            } else {
+                CommandManager.moveToNextBlock(root.block, field.text, pos);
+            }
+            return true;
+        case Qt.Key_Left:
+            if (pos !== 0 || !noSelection) {
+                return false;
+            }
+            root.flush();
+            if (index > 0) {
+                root.focusItem(index - 1, -1);
+            } else {
+                CommandManager.moveToPreviousBlock(root.block, "", 1000000); // the end of its last line
+            }
+            return true;
+        case Qt.Key_Right:
+            if (pos !== field.length || !noSelection) {
+                return false;
+            }
+            root.flush();
+            if (index < count - 1) {
+                root.focusItem(index + 1, 0);
+            } else if (index === count - 1) {
+                root.focusAddField(0);
+            } else {
+                CommandManager.moveToNextBlock(root.block, "", 0);
+            }
+            return true;
+        }
+        return false;
     }
 
     TodoDueDialog {
@@ -135,6 +252,11 @@ BlockTemplate {
 
     blockComponent: Item {
         implicitHeight: content.implicitHeight
+
+        Component.onCompleted: {
+            root.rows = openRepeater;
+            root.adder = addField;
+        }
 
         ColumnLayout {
             id: content
@@ -274,9 +396,12 @@ BlockTemplate {
                             // Another item now in this row (moved, sorted): show its text.
                             onModelDataChanged: if (!itemField.activeFocus) itemField.text = modelData.text
 
-                            function focusText(): void {
+                            function focusText(position: int): void {
                                 itemField.forceActiveFocus();
-                                itemField.cursorPosition = itemField.length;
+                                itemField.cursorPosition = position < 0 ? itemField.length : Math.min(position, itemField.length);
+                            }
+                            function showItem(): void {
+                                itemField.text = modelData.text;
                             }
 
                             Layout.fillWidth: true
@@ -416,10 +541,37 @@ BlockTemplate {
                                         }
                                     }
                                     Keys.onPressed: (event) => {
-                                        if (event.key === Qt.Key_Backspace && text.length === 0) {
+                                        const plain = !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
+                                        const line = openRow.modelData.line;
+                                        if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && plain) {
+                                            event.accepted = true;
+                                            if (text.length === 0) {
+                                                root.leaveBlock(line); // an empty item ends the list
+                                                return;
+                                            }
+                                            // Split at the caret: the rest becomes the next item (one undo step).
+                                            const out = TodoHelper.splitItem(root.base(), line, cursorPosition);
+                                            if (out.index >= 0) {
+                                                root.commitItems(out.markdown, out.index, 0);
+                                            }
+                                            return;
+                                        }
+                                        if (event.key === Qt.Key_Backspace && plain && text.length === 0) {
                                             const index = openRow.index;
-                                            root.commit(TodoHelper.removeItem(root.base(), openRow.modelData.line));
-                                            root.focusItem(Math.max(0, index - 1));
+                                            root.commitItems(TodoHelper.removeItem(root.base(), line), Math.max(0, index - 1), -1);
+                                            event.accepted = true;
+                                            return;
+                                        }
+                                        // Backspace at the start joins the item to the one above.
+                                        if (event.key === Qt.Key_Backspace && plain && cursorPosition === 0 && selectedText.length === 0 && openRow.index > 0) {
+                                            const out = TodoHelper.mergeItem(root.base(), line);
+                                            if (out.index >= 0) {
+                                                root.commitItems(out.markdown, out.index, out.position);
+                                            }
+                                            event.accepted = true;
+                                            return;
+                                        }
+                                        if (root.navigate(event, itemField, openRow.index)) {
                                             event.accepted = true;
                                         }
                                     }
@@ -517,6 +669,14 @@ BlockTemplate {
                         if (text.trim().length > 0) {
                             root.commit(TodoHelper.addItem(root.base(), text));
                             text = "";
+                            forceActiveFocus(); // keep adding
+                        } else {
+                            root.leaveBlock(-1); // nothing typed: leave the list
+                        }
+                    }
+                    Keys.onPressed: (event) => {
+                        if (root.navigate(event, addField, openRepeater.count)) {
+                            event.accepted = true;
                         }
                     }
                 }
