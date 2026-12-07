@@ -9,6 +9,7 @@
 #include "../sync/tokenstore.h"
 
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QHttpServer>
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
@@ -239,6 +240,37 @@ private Q_SLOTS:
         // …unless the API said 401.
         QCOMPARE(tokenFromWorker(auth.get(), true, &error), u"at3"_s);
         QCOMPARE(m_google->refreshCount, 2);
+    }
+
+    // The UI asks whether it is signed in (GoogleDocLink, every sync and
+    // review change) while a sync refreshes the token: it must not wait for
+    // the request. (Here this thread serves the request too: waiting was a
+    // deadlock until the 30 s timeout.)
+    void testSignedInWhileRefreshing()
+    {
+        {
+            FileTokenStore store(m_tmp.path());
+            store.save(QString::fromLatin1(GoogleAuth::TokenStoreKey), u"rt1"_s, [](bool, const QString &) { });
+        }
+        auto auth = makeAuth();
+        auth->restore();
+        QTRY_VERIFY(auth->signedIn());
+
+        QString token;
+        QThread *thread = QThread::create([&]() {
+            token = auth->accessToken(true, nullptr);
+        });
+        QElapsedTimer elapsed;
+        elapsed.start();
+        thread->start();
+        while (!thread->isFinished() && elapsed.elapsed() < 20000) {
+            QVERIFY(auth->signedIn());
+            QTest::qWait(1);
+        }
+        QVERIFY(thread->wait(1000));
+        delete thread;
+        QVERIFY2(elapsed.elapsed() < 10000, qPrintable(QString::number(elapsed.elapsed())));
+        QCOMPARE(token, u"at2"_s);
     }
 
     void testRevokedGrantSignsOut()

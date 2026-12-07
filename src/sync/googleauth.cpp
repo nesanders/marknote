@@ -296,21 +296,28 @@ void GoogleAuth::signOut()
 
 QString GoogleAuth::accessToken(bool forceRefresh, QString *error)
 {
-    QMutexLocker lock(&m_mutex);
-    if (m_refreshToken.isEmpty()) {
-        if (error) {
-            *error = i18n("Not signed in to Google Drive.");
-        }
-        return {};
-    }
+    // Worker threads (Drive and Google Docs syncs) refresh one at a time,
+    // without holding m_mutex over the request: the UI reads signedIn().
+    QMutexLocker refreshing(&m_refreshMutex);
+    QString refreshToken;
     const auto now = QDateTime::currentDateTimeUtc();
-    if (!forceRefresh && !m_accessToken.isEmpty() && m_expiry.isValid() && now.secsTo(m_expiry) > 60) {
-        return m_accessToken;
+    {
+        QMutexLocker lock(&m_mutex);
+        if (m_refreshToken.isEmpty()) {
+            if (error) {
+                *error = i18n("Not signed in to Google Drive.");
+            }
+            return {};
+        }
+        if (!forceRefresh && !m_accessToken.isEmpty() && m_expiry.isValid() && now.secsTo(m_expiry) > 60) {
+            return m_accessToken;
+        }
+        refreshToken = m_refreshToken;
     }
 
     QUrlQuery form;
     form.addQueryItem(u"grant_type"_s, u"refresh_token"_s);
-    form.addQueryItem(u"refresh_token"_s, m_refreshToken);
+    form.addQueryItem(u"refresh_token"_s, refreshToken);
     form.addQueryItem(u"client_id"_s, m_clientId);
     if (!m_clientSecret.isEmpty()) {
         form.addQueryItem(u"client_secret"_s, m_clientSecret);
@@ -334,6 +341,17 @@ QString GoogleAuth::accessToken(bool forceRefresh, QString *error)
     const QString networkError = reply->error() != QNetworkReply::NoError && status == 0 ? reply->errorString() : QString();
     delete reply;
 
+    QMutexLocker lock(&m_mutex);
+    if (m_refreshToken != refreshToken) {
+        // Signed out (or in again) meanwhile: this answer is for an old grant.
+        if (m_refreshToken.isEmpty() || m_accessToken.isEmpty()) {
+            if (error) {
+                *error = i18n("Not signed in to Google Drive.");
+            }
+            return {};
+        }
+        return m_accessToken;
+    }
     const QString token = json.value(u"access_token"_s).toString();
     if (status == 200 && !token.isEmpty()) {
         m_accessToken = token;

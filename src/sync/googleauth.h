@@ -118,7 +118,10 @@ private:
     QString m_account;
     QString m_lastError;
 
-    mutable QMutex m_mutex; ///< guards the token fields below
+    /// One token refresh at a time (a network request, up to 30 s): never
+    /// m_mutex, which the UI takes (signedIn()) and would wait on.
+    QMutex m_refreshMutex;
+    mutable QMutex m_mutex; ///< guards the token fields below, held only briefly
     QString m_refreshToken;
     QString m_accessToken;
     QDateTime m_expiry;
