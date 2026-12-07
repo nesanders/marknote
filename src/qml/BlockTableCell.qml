@@ -190,10 +190,16 @@ Item {
             }
         }
 
-        // Misspelled words underlined (the "Check spelling" setting).
-        SpellUnderlines {
-            target: textEdit
+        // Misspelled words underlined (the "Check spelling" setting). Only
+        // in the block being edited: a Shape in every block makes each move
+        // of a block notify everything inside it, which made long lists
+        // take minutes to show.
+        Loader {
             active: Config.checkSpelling && root.editing
+            sourceComponent: SpellUnderlines {
+                target: textEdit
+                active: true
+            }
         }
 
         property bool isProgrammaticUpdate: false
