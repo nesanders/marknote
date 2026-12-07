@@ -228,6 +228,11 @@ Controls.MenuBar {
             height: visible ? implicitHeight : 0
         }
         Controls.MenuItem {
+            action: root.actions.copyGoogleDocLink
+            visible: action.visible
+            height: visible ? implicitHeight : 0
+        }
+        Controls.MenuItem {
             action: root.actions.stopGoogleDoc
             visible: action.visible
             height: visible ? implicitHeight : 0

@@ -176,6 +176,14 @@ QtObject {
         onTriggered: root.window.openGoogleDocShare(root.docLink.url)
     }
 
+    property Kirigami.Action copyGoogleDocLink: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Copy Google Doc Link")
+        icon.name: "edit-copy"
+        visible: root.hasNote && root.docLink !== null && root.docLink.linked
+        enabled: visible
+        onTriggered: root.window.copyGoogleDocLink(root.docLink.url)
+    }
+
     property Kirigami.Action stopGoogleDoc: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Stop Syncing with Google Doc…")
         icon.name: "edit-delete-remove"

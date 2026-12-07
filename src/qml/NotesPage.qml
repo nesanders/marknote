@@ -974,6 +974,12 @@ Kirigami.ScrollablePage {
         Components.ConvergentContextMenu {
             id: menu
             property Delegates.RoundedItemDelegate delegateItem
+            /// The note's Google Doc link, read from the note file each time the
+            /// menu opens (it may have been published or unlinked since).
+            property string docUrl: ""
+            function readDocUrl(): void {
+                menu.docUrl = menu.delegateItem && !menu.delegateItem.isFolder ? ReviewHelper.googleDocUrl(menu.delegateItem.normPath) : "";
+            }
 
             Kirigami.Action {
                 text: KI18n.i18nc("@action:inmenu", "New Sub-page…")
@@ -1018,13 +1024,19 @@ Kirigami.ScrollablePage {
             }
 
             Kirigami.Action {
-                // A linked note: its Google Doc (read from the note file when the menu opens).
-                readonly property string url: menu.delegateItem && !menu.delegateItem.isFolder ? ReviewHelper.googleDocUrl(menu.delegateItem.normPath) : ""
+                // A linked note: its Google Doc.
                 text: KI18n.i18nc("@action:inmenu", "Share Linked Google Doc…")
                 tooltip: KI18n.i18nc("@info:tooltip", "Its link, and Google's sharing settings")
                 icon.name: "document-share"
-                visible: url.length > 0
-                onTriggered: root._window.openGoogleDocShare(url)
+                visible: menu.docUrl.length > 0
+                onTriggered: root._window.openGoogleDocShare(menu.docUrl)
+            }
+
+            Kirigami.Action {
+                text: KI18n.i18nc("@action:inmenu", "Copy Google Doc Link")
+                icon.name: "edit-copy"
+                visible: menu.docUrl.length > 0
+                onTriggered: root._window.copyGoogleDocLink(menu.docUrl)
             }
 
             Kirigami.Action {
@@ -1032,7 +1044,7 @@ Kirigami.ScrollablePage {
                 text: KI18n.i18nc("@action:inmenu", "Share as Google Doc…")
                 tooltip: KI18n.i18nc("@info:tooltip", "Publish a formatted copy others can comment on; it stays in sync")
                 icon.name: "document-share"
-                visible: menu.delegateItem ? !menu.delegateItem.isFolder && ReviewHelper.googleDocUrl(menu.delegateItem.normPath).length === 0 : false
+                visible: menu.delegateItem ? !menu.delegateItem.isFolder && menu.docUrl.length === 0 : false
                 onTriggered: {
                     const path = menu.delegateItem.normPath;
                     EditorActions.pendingGoogleShare = path;
@@ -1202,6 +1214,7 @@ Kirigami.ScrollablePage {
             function openContextMenu(): void {
                 const target = delegateItem.isFolder ? folderMenu : menu;
                 target.delegateItem = delegateItem;
+                menu.readDocUrl();
                 target.popup();
             }
 
@@ -1646,6 +1659,7 @@ Kirigami.ScrollablePage {
                     function openMenu(): void {
                         const target = delegateItem.isFolder ? folderMenu : menu;
                         target.delegateItem = delegateItem;
+                        menu.readDocUrl();
                         target.popup(this, Qt.point(0, height))
                     }
                 }

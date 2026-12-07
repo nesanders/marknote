@@ -269,6 +269,15 @@ StatetfulApp.StatefulWindow {
         component.createObject(root, { url: docUrl }).open();
     }
 
+    /// Copies a note's Google Doc link (docs/gdocs.md) and says so.
+    function copyGoogleDocLink(docUrl: string): void {
+        if (!docUrl) {
+            return;
+        }
+        ReviewHelper.setClipboardText(docUrl);
+        root.showPassiveNotification(i18nc("@info", "Link copied"));
+    }
+
     function openTagEditor(url: url, name: string): void {
         const component = Qt.createComponent("org.kde.marknote", "TagEditorDialog");
         if (component.status !== Component.Ready) {

@@ -213,4 +213,6 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString &text, int from, int to) const;
     Q_INVOKABLE int skipSyntax(const QString &text, int pos, bool forward) const;
     Q_INVOKABLE QString clipboardText() const;
+    /// Puts @p text on the clipboard, as plain text (a Google Doc's link).
+    Q_INVOKABLE void setClipboardText(const QString &text) const;
 };
