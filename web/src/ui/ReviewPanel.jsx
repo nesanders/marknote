@@ -197,6 +197,7 @@ function GoogleDocRow({ g }) {
                 {menu && (
                     <div class="mini-popover rv-gdoc-menu" role="menu" onClick={() => setMenu(false)}>
                         <button class="text-button" role="menuitem" onClick={g.onShare}>Link and Sharing…</button>
+                        <button class="text-button" role="menuitem" onClick={g.onCopy}>Copy Google Doc Link</button>
                         <a class="text-button" role="menuitem" href={g.url} target="_blank" rel="noopener noreferrer">Open Linked Google Doc</a>
                         <button class="text-button" role="menuitem" onClick={g.onUnlink}>Stop syncing</button>
                     </div>

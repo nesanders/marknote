@@ -908,6 +908,13 @@ async function demoGoogleDocMenu(browser, errors) {
     await page.waitForSelector('[role="menuitem"]:has-text("Share Linked Google Doc")');
     assert.equal(await page.locator('[role="menuitem"]:has-text("Show Markdown File in Google Drive")').count(), 0); // hidden in the demo
     assert.equal(await page.locator('[role="menuitem"]:has-text("Share as Google Doc")').count(), 0);
+    // Copy Google Doc Link, from the same menu.
+    await page.keyboard.press('Escape').catch(() => {});
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByRole('menuitem', { name: 'Copy Google Doc Link' }).click();
+    await page.waitForSelector('.toast:has-text("Google Doc link copied")');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), url);
+    await page.click('.note-panel .toolbar [aria-label="Note actions"]');
     await page.getByRole('menuitem', { name: /Share Linked Google Doc/ }).click();
     assert.equal(await page.inputValue('.share-doc-url'), url);
     await ctx.close();

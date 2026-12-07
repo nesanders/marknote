@@ -645,6 +645,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         error: gstate.error,
         onSync: () => runSync(),
         onShare: () => setShareUrl(docUrl(link.docId)),
+        onCopy: () => navigator.clipboard.writeText(docUrl(link.docId)).then(() => toast('Google Doc link copied.')).catch(() => toast('Could not copy the link.', 'error')),
         onUnlink: () => {
             if (!confirm('Stop syncing this note with its Google Doc? The Doc stays as it is.')) return;
             const input = currentBody();

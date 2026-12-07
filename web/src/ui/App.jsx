@@ -689,6 +689,16 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
 
     // Share as Google Doc (docs/gdocs.md): opens the note, which publishes it.
     const [gdocRequest, setGdocRequest] = useState(null);
+    // The linked Google Doc's link, to paste elsewhere (hidden for notes without one).
+    const copyDocLinkItem = (item) => {
+        const link = linkOf(library.text(item.id) ?? '');
+        return {
+            label: 'Copy Google Doc Link', icon: 'link', hidden: !link,
+            action: () => navigator.clipboard.writeText(docUrl(link.docId))
+                .then(() => toast('Google Doc link copied.'))
+                .catch(() => toast('Could not copy the link.', 'error')),
+        };
+    };
     const googleDocItem = (item) => {
         const link = linkOf(library.text(item.id) ?? '');
         if (link) return { label: 'Share Linked Google Doc…', icon: 'gdoc', hint: 'Its link, and Google’s sharing settings', action: () => setDialog(<ShareDocDialog url={docUrl(link.docId)} onClose={() => setDialog(null)} />) };
@@ -730,6 +740,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             { label: 'Copy Link', icon: 'link', action: () => copyLink(item), disabled: library.isLockedNote(item.id) },
             showInDrive(item.id, false),
             googleDocItem(item),
+            copyDocLinkItem(item),
             { separator: true },
             { label: 'Delete Note…', icon: 'trash', danger: true, action: () => remove(item), disabled: !library.online && !item.id.startsWith('local-') },
         ]} />,
