@@ -120,7 +120,8 @@ public:
     };
     /// Replaces the whole note (toMarkdown()) with @p markdown as one undo step,
     /// if it still is @p expected, only re-creating the blocks that changed.
-    ReplaceResult replaceNote(const QString &expected, const QString &markdown, const QString &label);
+    /// @p parsed: @p markdown parsed beforehand (TreeItem::parseMarkdown, off the main thread), or null.
+    ReplaceResult replaceNote(const QString &expected, const QString &markdown, const QString &label, const QSharedPointer<MD::Document> &parsed = {});
 
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.

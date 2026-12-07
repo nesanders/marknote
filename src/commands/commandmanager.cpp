@@ -718,7 +718,7 @@ bool CommandManager::resolveSuggestions(const QStringList &refs, bool accept)
     return true;
 }
 
-CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expected, const QString &markdown, const QString &label)
+CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expected, const QString &markdown, const QString &label, const QSharedPointer<MD::Document> &parsed)
 {
     if (!m_model || !m_model->rootItem() || m_model->toMarkdown() != expected) {
         return ReplaceResult::Stale;
@@ -726,7 +726,7 @@ CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expecte
     if (markdown == expected) {
         return ReplaceResult::Applied;
     }
-    auto *command = new ReplaceBlocksCommand(m_model, markdown);
+    auto *command = new ReplaceBlocksCommand(m_model, markdown, nullptr, parsed);
     if (command->isNoOp()) {
         delete command;
         return ReplaceResult::Applied;

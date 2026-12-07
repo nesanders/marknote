@@ -218,26 +218,43 @@ QList<TreeItem *> TreeItem::fromMarkdown(const QString &markdown, QSharedPointer
     if (markdown.isEmpty()) {
         return {createTreeItem(MDOptions::ElementType::Paragraph, doc)};
     }
+    return fromParsed(parseMarkdown(markdown, notePath(doc)), doc);
+}
 
+QString TreeItem::notePath(const QSharedPointer<MD::Document> &doc)
+{
+    if (doc && !doc->isEmpty() && doc->items().at(0)->type() == MD::ItemType::Anchor) {
+        return doc->items().at(0).staticCast<MD::Anchor>()->label();
+    }
+    return {};
+}
+
+QSharedPointer<MD::Document> TreeItem::parseMarkdown(const QString &markdown, const QString &notePath)
+{
     QByteArray utf8 = markdown.toUtf8();
     QTextStream stream{utf8};
 
     MD::Parser parser;
     QString path;
     QString fileName;
-
-    if (!doc->isEmpty() && doc->items().at(0)->type() == MD::ItemType::Anchor) {
-        QFileInfo fileInfo(doc->items().at(0).staticCast<MD::Anchor>()->label());
-
+    if (!notePath.isEmpty()) {
+        const QFileInfo fileInfo(notePath);
         path = fileInfo.absolutePath();
         fileName = fileInfo.fileName();
     }
 
-    auto tmpDoc = parser.parse(stream, path, fileName);
-    groupSpecialBlocks(tmpDoc, markdown);
+    auto parsed = parser.parse(stream, path, fileName);
+    groupSpecialBlocks(parsed, markdown);
+    return parsed;
+}
 
+QList<TreeItem *> TreeItem::fromParsed(const QSharedPointer<MD::Document> &parsed, QSharedPointer<MD::Document> doc)
+{
     QList<TreeItem *> items;
-    for (const auto &item : tmpDoc->items()) {
+    if (!parsed) {
+        return items;
+    }
+    for (const auto &item : parsed->items()) {
         if (item->type() == MD::ItemType::Anchor) {
             continue;
         }

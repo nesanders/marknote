@@ -130,6 +130,12 @@ ecm_add_test(gdocstest.cpp
     NAME_PREFIX "marknote-"
 )
 
+ecm_add_test(gdocslinktest.cpp
+    TEST_NAME gdocslinktest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
 ecm_add_test(attachmenttest.cpp
     TEST_NAME attachmenttest
     LINK_LIBRARIES marknote_static Qt::Test

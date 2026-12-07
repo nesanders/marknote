@@ -8,24 +8,33 @@
 
 /// Makes the note read @p markdown, replacing only the top-level blocks that
 /// differ (the unchanged ones at the start and the end stay as they are, so
-/// the view keeps its place). Used for review changes (docs/review.md), which
-/// can touch several blocks and the review data line in one undo step.
+/// the view keeps its place); in a list that changed, only its items that
+/// differ. Used for review changes (docs/review.md), which can touch several
+/// blocks and the review data line in one undo step, and for Google Docs syncs.
 class ReplaceBlocksCommand : public QUndoCommand
 {
 public:
-    ReplaceBlocksCommand(MDTreeModel *model, const QString &markdown, QUndoCommand *parent = nullptr);
+    /// @p parsed: @p markdown already parsed (TreeItem::parseMarkdown, on a
+    /// worker thread), or null to parse it here.
+    ReplaceBlocksCommand(MDTreeModel *model, const QString &markdown, QUndoCommand *parent = nullptr, const QSharedPointer<MD::Document> &parsed = {});
 
     void undo() override;
     void redo() override;
 
     /// Whether anything changes.
     bool isNoOp() const;
-    /// Whether the command replaces this block (it would go away).
+    /// Whether the command replaces this block, or a block holding it (it would go away).
     bool replaces(const TreeItem *block) const;
 
 private:
     MDTreeModel *m_model;
-    int m_row = 0; ///< first replaced row of the root
-    QList<TreeItem *> m_oldBlocks;
-    QList<TreeItem *> m_newBlocks;
+    /// Rows replaced in one parent (the root, or a list whose items change).
+    struct Part {
+        TreeItem *parent = nullptr;
+        int row = 0; ///< first replaced row of parent
+        QList<TreeItem *> oldBlocks;
+        QList<TreeItem *> newBlocks;
+    };
+    /// Done in this order (each below the ones before it), undone in reverse.
+    QList<Part> m_parts;
 };

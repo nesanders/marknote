@@ -1,0 +1,297 @@
+// SPDX-FileCopyrightText: 2026 Marknote fork contributors
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "../commands/commandmanager.h"
+#include "../gdocs/gdocsfake.h"
+#include "../gdocs/gdocslink.h"
+#include "../gdocs/gdocssync.h"
+#include "../mdtreemodel/mdtreemodel.h"
+#include "../reviewblock.h"
+
+#include <QElapsedTimer>
+#include <QSignalSpy>
+#include <QtTest/QtTest>
+#include <md4qt/parser.h>
+
+using namespace Qt::Literals::StringLiterals;
+
+/// The open note's Google Doc link (GoogleDocLink) and how a sync's result is
+/// applied to the editor's blocks, with long notes: a sync must change only
+/// the blocks (and list items) that changed, and opening or syncing a long
+/// linked note must not take long (it froze the editor for minutes).
+class GDocsLinkTest : public QObject
+{
+    Q_OBJECT
+
+    static void load(MDTreeModel &model, const QString &markdown)
+    {
+        QByteArray utf8 = markdown.toUtf8();
+        QTextStream stream(&utf8);
+        MD::Parser parser;
+        auto doc = parser.parse(stream, QString(), QString());
+        TreeItem::groupSpecialBlocks(doc, markdown);
+        model.setDocument(doc);
+    }
+
+    static QString longList(int n, const QString &marker = u"- "_s)
+    {
+        QString md = u"# Long\n\n"_s;
+        for (int i = 1; i <= n; ++i) {
+            md += marker + u"Item %1 with **bold** text"_s.arg(i) + u'\n';
+        }
+        return md;
+    }
+
+    static QString longParagraphs(int n)
+    {
+        QString md = u"# Long\n\n"_s;
+        for (int i = 1; i <= n; ++i) {
+            md += u"Paragraph %1: the quick brown fox jumps over the lazy dog.\n\n"_s.arg(i);
+        }
+        return md;
+    }
+
+    /// The note published to @p api: its text with the link (the Doc's whole text in google.base).
+    static QString published(const QString &md, GDocs::Api &api)
+    {
+        const GDocs::SyncResult r = GDocs::publish(md, u"Long"_s, api);
+        if (!r.ok) {
+            qWarning() << "publish failed" << r.error.message;
+        }
+        return r.text;
+    }
+
+    struct Note {
+        MDTreeModel model;
+        CommandManager manager;
+        explicit Note(const QString &md)
+        {
+            load(model, md);
+            manager.setModel(&model);
+        }
+    };
+
+    static QList<TreeItem *> items(TreeItem *block)
+    {
+        return block ? block->children() : QList<TreeItem *>();
+    }
+
+    static TreeItem *firstList(TreeItem *root)
+    {
+        for (TreeItem *c : root->children()) {
+            if (c->type() == MDOptions::ElementType::List) {
+                return c;
+            }
+        }
+        return nullptr;
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+    }
+
+    // A sync that only moved the Doc's revision (and google.base) on rewrites
+    // the review data line, not the note's blocks.
+    void dataOnlyChangeKeepsTheBlocks()
+    {
+        GDocs::FakeApi api;
+        const QString md = published(longList(50), api);
+        Note n(md);
+        const QList<TreeItem *> before = n.model.rootItem()->children();
+        const QList<TreeItem *> listBefore = items(firstList(n.model.rootItem()));
+
+        const Review::Split s = Review::split(md);
+        QJsonObject g = s.data.value(u"google"_s).toObject();
+        g.insert(u"revision"_s, u"r-next"_s);
+        QJsonObject data = s.data;
+        data.insert(u"google"_s, g);
+        const QString next = Review::join(s.body, data);
+        QVERIFY(next != md);
+
+        QCOMPARE(n.manager.replaceNote(md, next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+        QCOMPARE(n.model.toMarkdown(), next);
+        const QList<TreeItem *> after = n.model.rootItem()->children();
+        QCOMPARE(after.size(), before.size());
+        for (int i = 0; i + 1 < before.size(); ++i) {
+            QCOMPARE(after.at(i), before.at(i)); // only the review data line is new
+        }
+        QCOMPARE(items(firstList(n.model.rootItem())), listBefore);
+        QCOMPARE(GDocs::linkOf(n.model.reviewData()).value(u"revision"_s).toString(), u"r-next"_s);
+    }
+
+    // A sync that changed one item of a long list replaces that item, not the
+    // list: the other items (and the one being typed in) stay.
+    void listEditReplacesTheItem()
+    {
+        QFETCH(QString, marker);
+        Note n(longList(200, marker));
+        const QString md = n.model.toMarkdown(); // as the editor writes it
+        TreeItem *list = firstList(n.model.rootItem());
+        QVERIFY(list);
+        const QList<TreeItem *> before = items(list);
+        QCOMPARE(before.size(), 200);
+
+        // The Doc changed item 8 and added two items before it.
+        QStringList lines = md.split(u'\n');
+        const auto lineOf = [&](const QString &text) {
+            for (int i = 0; i < lines.size(); ++i) {
+                if (lines.at(i).contains(text)) {
+                    return i;
+                }
+            }
+            return -1;
+        };
+        const int edited = lineOf(u"Item 8 with"_s);
+        const int seventh = lineOf(u"Item 7 with"_s);
+        QVERIFY(edited > 0 && seventh > 0);
+        lines[edited].replace(u"Item 8 with"_s, u"Item 8 (edited in the Doc) with"_s);
+        const QString prefix = lines.at(seventh).left(lines.at(seventh).indexOf(u"Item"_s));
+        lines.insert(seventh + 1, prefix + u"Inserted B"_s);
+        lines.insert(seventh + 1, prefix + u"Inserted A"_s);
+        // (Numbered items: the editor renumbers them as it writes the note.)
+        Note expected(lines.join(u'\n'));
+        const QString next = expected.model.toMarkdown();
+
+        // The caret in item 150: the sync may still apply.
+        TreeItem *typing = before.at(150)->children().value(0);
+        QVERIFY(typing);
+        n.model.setFocusedBlock(typing, 0);
+
+        QCOMPARE(n.manager.replaceNote(md, next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+        QCOMPARE(n.model.toMarkdown(), next);
+        QCOMPARE(firstList(n.model.rootItem()), list);
+        const QList<TreeItem *> after = items(list);
+        QCOMPARE(after.size(), 202);
+        int kept = 0;
+        for (TreeItem *b : before) {
+            kept += after.contains(b) ? 1 : 0;
+        }
+        QVERIFY2(kept >= 199, qPrintable(u"kept %1 of 200 items"_s.arg(kept)));
+        QVERIFY(after.contains(before.at(150)));
+
+        // One undo step brings the note back.
+        n.manager.undo();
+        QCOMPARE(n.model.toMarkdown(), md);
+        QCOMPARE(items(firstList(n.model.rootItem())), before);
+        n.manager.redo();
+        QCOMPARE(n.model.toMarkdown(), next);
+    }
+    void listEditReplacesTheItem_data()
+    {
+        QTest::addColumn<QString>("marker");
+        QTest::newRow("bullets") << u"- "_s;
+        QTest::newRow("tasks") << u"- [ ] "_s;
+        QTest::newRow("numbered") << u"1. "_s;
+    }
+
+    // The link is read from the review data line (not by serialising the
+    // note), and follows undo.
+    void linkFollowsTheNote()
+    {
+        GDocs::FakeApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString plain = longParagraphs(20);
+        const QString md = published(plain, api);
+        Note n(md);
+        GoogleDocLink link;
+        link.setCommandManager(&n.manager);
+        link.setModel(&n.model);
+        QVERIFY(link.linked());
+        QVERIFY(link.url().startsWith(u"https://docs.google.com/document/d/"_s));
+
+        link.unlink();
+        QVERIFY(!link.linked());
+        n.manager.undo();
+        QVERIFY(link.linked());
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
+    // The link syncs the open note on its own: changes made in the Doc
+    // arrive (parsed on the sync's thread), as one undo step.
+    void syncAppliesTheDocsChanges()
+    {
+        GDocs::FakeApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString md = published(longList(300), api);
+        Note n(md);
+        GoogleDocLink link;
+        link.setCommandManager(&n.manager);
+        link.setModel(&n.model);
+        link.setNotePath(u"/tmp/long.md"_s);
+        link.setActive(true);
+        link.syncNow();
+        QTRY_COMPARE(link.status(), u"synced"_s);
+        TreeItem *list = firstList(n.model.rootItem());
+        const QList<TreeItem *> before = items(list);
+
+        const QString docId = GDocs::linkOf(md).value(u"docId"_s).toString();
+        const int at = api.indexOf(docId, u"Item 150 "_s);
+        QVERIFY(at > 0);
+        api.batchUpdateAs(u"Ann"_s, docId, QJsonArray{QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, at}}}, {u"text"_s, u"Doc "_s}}}}});
+        link.syncNow();
+        QTRY_VERIFY(n.model.toMarkdown().contains(u"Doc Item 150 "_s));
+        QTRY_COMPARE(link.status(), u"synced"_s);
+        QCOMPARE(firstList(n.model.rootItem()), list);
+        int kept = 0;
+        for (TreeItem *b : before) {
+            kept += items(list).contains(b) ? 1 : 0;
+        }
+        QCOMPARE(kept, 299);
+        link.setActive(false);
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
+    // Opening a long linked note, and syncing it, take a moment, not minutes
+    // (generous bounds: they catch work that grows with the square of the note).
+    void longLinkedNoteIsFast_data()
+    {
+        QTest::addColumn<QString>("body");
+        QTest::newRow("3000 paragraphs") << longParagraphs(3000);
+        QTest::newRow("3000 list items") << longList(3000);
+    }
+    void longLinkedNoteIsFast()
+    {
+        QFETCH(QString, body);
+        GDocs::FakeApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString md = published(body, api);
+        QVERIFY(md.size() > body.size() * 3 / 2); // google.base holds the whole text too
+
+        QElapsedTimer t;
+        t.start();
+        Note n(md);
+        GoogleDocLink link;
+        link.setCommandManager(&n.manager);
+        link.setModel(&n.model);
+        link.setNotePath(u"/tmp/long.md"_s);
+        QVERIFY(link.linked());
+        for (int i = 0; i < 20; ++i) {
+            n.model.refreshReview(); // each review change re-reads the link
+        }
+        const qint64 open = t.elapsed();
+
+        // A sync whose Doc changed one paragraph: applied as a small edit.
+        const QString docId = GDocs::linkOf(md).value(u"docId"_s).toString();
+        const int at = api.indexOf(docId, u"2500"_s);
+        QVERIFY(at > 0);
+        api.batchUpdateAs(u"Ann"_s, docId, QJsonArray{QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, at}}}, {u"text"_s, u"X"_s}}}}});
+        const GDocs::SyncResult r = GDocs::syncNote(n.model.toMarkdown(), api);
+        QVERIFY(r.ok);
+        QVERIFY(r.noteChanged);
+        // As GoogleDocLink does: parsed on its worker thread, applied here.
+        const auto parsed = TreeItem::parseMarkdown(r.text, QString());
+        t.restart();
+        QCOMPARE(n.manager.replaceNote(n.model.toMarkdown(), r.text, u"Sync"_s, parsed), CommandManager::ReplaceResult::Applied);
+        const qint64 apply = t.elapsed();
+        QCOMPARE(n.model.toMarkdown(), r.text);
+        qInfo() << "open + 20 review refreshes:" << open << "ms; applying a sync:" << apply << "ms";
+        QVERIFY2(open < 3000, qPrintable(u"%1 ms"_s.arg(open)));
+        QVERIFY2(apply < 1500, qPrintable(u"%1 ms"_s.arg(apply)));
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+};
+
+QTEST_MAIN(GDocsLinkTest)
+#include "gdocslinktest.moc"

@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QtQmlIntegration/qqmlintegration.h>
+#include <md4qt/doc.h>
 
 class CommandManager;
 class MDTreeModel;
@@ -112,5 +113,11 @@ private:
     QString m_input;
     QTimer m_poll;
     QTimer m_soon;
-    QFutureWatcher<GDocs::SyncResult> m_watcher;
+    /// A sync's result, with its text already parsed when the note changes
+    /// (parsing a long note on the main thread held the editor up).
+    struct Outcome {
+        GDocs::SyncResult result;
+        QSharedPointer<MD::Document> parsed;
+    };
+    QFutureWatcher<Outcome> m_watcher;
 };
