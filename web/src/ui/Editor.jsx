@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'preact/hooks';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
@@ -15,7 +15,7 @@ import { livePreview } from './livepreview.js';
 import { slashSource } from './slash.js';
 import { emojiSource, emojiShortcodes } from './emojicomplete.js';
 import { loadEmoji } from '../emoji.js';
-import { blockHandles } from './blockhandles.js';
+import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { databaseBlocks } from './databaseedit.jsx';
@@ -90,6 +90,36 @@ function setHeading(view, level) {
     view.focus();
 }
 
+/** Turns the selected lines into a fenced code block, or back into text when they already are inside one. */
+function toggleCodeBlock(view) {
+    const { state } = view;
+    const { from, to } = state.selection.main;
+    const first = state.doc.lineAt(from).number;
+    const last = state.doc.lineAt(to).number;
+    // Inside a fence? Count the fence lines above the first line.
+    let open = -1;
+    for (let n = 1; n <= state.doc.lines; ++n) {
+        if (!/^\s*(```|~~~)/.test(state.doc.line(n).text)) continue;
+        if (open < 0) {
+            open = n;
+        } else {
+            if (first > open && last < n) {
+                view.dispatch({ changes: [{ from: state.doc.line(open).from, to: Math.min(state.doc.length, state.doc.line(open).to + 1) }, { from: Math.max(0, state.doc.line(n).from - 1), to: state.doc.line(n).to }] });
+                view.focus();
+                return;
+            }
+            open = -1;
+        }
+    }
+    const a = state.doc.line(first);
+    const b = state.doc.line(last);
+    view.dispatch({
+        changes: [{ from: a.from, insert: '```\n' }, { from: b.to, insert: '\n```' }],
+        selection: { anchor: a.from + 4 + (from - a.from), head: a.from + 4 + (to - a.from) },
+    });
+    view.focus();
+}
+
 /** The heading level of the line with the cursor (0: none). */
 export function headingLevel(state) {
     return /^(#{1,6})[ \t]/.exec(state.doc.lineAt(state.selection.main.head).text)?.[1].length ?? 0;
@@ -119,6 +149,7 @@ export const actions = {
     bullet: (v) => prefixLines(v, '- '),
     task: (v) => prefixLines(v, '- [ ] '),
     quote: (v) => prefixLines(v, '> '),
+    codeBlock: toggleCodeBlock,
 };
 
 const theme = EditorView.theme({
@@ -174,7 +205,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                 doc: value,
                 extensions: [
                     basicSetup,
-                    keymap.of([
+                    // Above basicSetup's own keys (Ctrl+Alt+Up/Down add cursors there).
+                    Prec.highest(keymap.of([
                         indentWithTab,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },
@@ -183,7 +215,18 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-Alt-2', run: (v) => (setHeading(v, 2), true) },
                         { key: 'Mod-Alt-3', run: (v) => (setHeading(v, 3), true) },
                         { key: 'Mod-Alt-4', run: (v) => (setHeading(v, 4), true) },
-                    ]),
+                        { key: 'Mod-Alt-0', run: (v) => (setHeading(v, 0), true) },
+                        // Lists, quote and code, as in Google Docs and Notion.
+                        { key: 'Mod-Shift-7', run: (v) => (actions.numbered(v), true) },
+                        { key: 'Mod-Shift-8', run: (v) => (actions.bullet(v), true) },
+                        { key: 'Mod-Shift-9', run: (v) => (actions.task(v), true) },
+                        { key: 'Mod-Shift-.', run: (v) => (actions.quote(v), true) },
+                        { key: 'Mod-Alt-c', run: (v) => (actions.codeBlock(v), true) },
+                        { key: 'Mod-Shift-x', run: (v) => (actions.strike(v), true) },
+                        { key: 'Mod-k', run: (v) => (actions.link(v), true) },
+                        { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
+                        { key: 'Mod-Alt-ArrowDown', run: (v) => moveBlockBy(v, 1) },
+                    ])),
                     markdown({ base: markdownLanguage, codeLanguages: languages, completeHTMLTags: false }),
                     // One source object: autocomplete tells sources apart by identity.
                     EditorState.languageData.of(() => slashData),

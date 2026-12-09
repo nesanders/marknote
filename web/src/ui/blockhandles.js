@@ -121,6 +121,19 @@ export function moveChanges(state, src, target, before) {
     return { changes, cursor };
 }
 
+/** Moves the block with the cursor up (dir -1) or down (+1) among its siblings (Ctrl+Alt+Up/Down). */
+export function moveBlockBy(view, dir) {
+    const blocks = blocksOf(view.state);
+    const src = blockAt(blocks, view.state.selection.main.head);
+    if (!src) return false;
+    const siblings = blocks.filter((b) => b.depth === src.depth && b.listItem === src.listItem);
+    const i = siblings.findIndex((b) => b.from === src.from);
+    const other = siblings[i + dir];
+    const move = other ? moveChanges(view.state, src, other, dir < 0) : null;
+    if (move) view.dispatch({ changes: move.changes, selection: { anchor: move.cursor }, userEvent: 'move', scrollIntoView: true });
+    return true;
+}
+
 // ---- view ----------------------------------------------------------------
 
 const setDragged = StateEffect.define();
