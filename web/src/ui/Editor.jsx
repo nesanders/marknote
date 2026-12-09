@@ -239,12 +239,18 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
         viewRef?.current?.dispatch({ effects: suggestMode.current.reconfigure(suggestExt()) });
     }, [suggesting]);
 
-    // Text replaced from outside (conflict resolution, reload): reset the doc.
+    // Text replaced from outside (a merge, a newer version from Drive, a
+    // restored version): change only what differs, so the caret stays put.
     useEffect(() => {
         const view = viewRef?.current;
-        if (view && view.state.doc.toString() !== value) {
-            view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
-        }
+        if (!view) return;
+        const doc = view.state.doc.toString();
+        if (doc === value) return;
+        let from = 0;
+        while (from < doc.length && from < value.length && doc[from] === value[from]) ++from;
+        let end = 0;
+        while (end < doc.length - from && end < value.length - from && doc[doc.length - 1 - end] === value[value.length - 1 - end]) ++end;
+        view.dispatch({ changes: { from, to: doc.length - end, insert: value.slice(from, value.length - end) } });
     }, [value]);
 
     return <div class="editor" ref={host} />;

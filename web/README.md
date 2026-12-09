@@ -84,9 +84,12 @@ nothing is saved).
   to share them with Google's own Share dialog.
 - New note / folder, rename, move, delete (to the Drive trash), set icon, edit tags,
   new notebook.
-- **Never overwrites another device's edit.** A note is only saved over the version
-  it was opened from. If it changed elsewhere meanwhile (say, on the desktop), your
-  edit is saved next to it as `Name (conflict 2026-11-24 0915).md`, like desktop sync.
+- **Never overwrites another device's edit.** If a note changed elsewhere meanwhile
+  (say, on the desktop), both edits are merged. If they touch the same lines, your
+  text stays in the note and the other device's version is saved next to it as
+  `Name (conflict 2026-11-24 0915).md`, like desktop sync (see [docs/sync.md](../docs/sync.md)).
+- **Version History…** in the note menu: earlier versions kept on this device and
+  Google Drive's revisions, with what changed. Restore one or save it as a copy.
 - **Offline:** notebooks and notes you have opened stay on the device. Edits and new
   notes made offline (or after the Google sign-in expired) wait on the device and
   upload when you are back. Rename/move/delete and new folders need a connection.
@@ -150,7 +153,7 @@ been opened for a few weeks. Your notes are safe in Drive; just open it online o
 ```sh
 cd web
 npm ci
-npm test                      # unit tests (front matter, notebooks, conflicts, offline)
+npm test                      # unit tests (front matter, notebooks, conflicts, merging, history, offline)
 node build.mjs --serve        # http://localhost:8080/  (and /?demo)
 node test/e2e.cjs [shots/]    # browser test; needs Playwright with Chromium
 ```

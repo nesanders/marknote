@@ -139,6 +139,14 @@ QtObject {
         onTriggered: root.notesPage()?.copyNote(root.noteUrl)
     }
 
+    property Kirigami.Action versionHistory: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Version History…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Earlier versions of this note: see what changed, restore one")
+        icon.name: "view-history"
+        enabled: root.hasNote
+        onTriggered: root.window.openVersionHistory(NavigationController.absoluteNotePath, NavigationController.noteName)
+    }
+
     // The note's own .md file on Drive (not its Google Doc: shareGoogleDoc, shareLinkedGoogleDoc).
     property Kirigami.Action showInGoogleDrive: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Show Markdown File in Google Drive")
@@ -174,6 +182,14 @@ QtObject {
         visible: root.hasNote && root.docLink !== null && root.docLink.linked
         enabled: visible
         onTriggered: root.window.openGoogleDocShare(root.docLink.url)
+    }
+
+    property Kirigami.Action copyGoogleDocLink: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Copy Google Doc Link")
+        icon.name: "edit-copy"
+        visible: root.hasNote && root.docLink !== null && root.docLink.linked
+        enabled: visible
+        onTriggered: root.window.copyGoogleDocLink(root.docLink.url)
     }
 
     property Kirigami.Action stopGoogleDoc: Kirigami.Action {

@@ -338,6 +338,11 @@ QQC2.Pane {
                             onTriggered: Qt.openUrlExternally(root.docLink.url)
                         }
                         QQC2.MenuItem {
+                            text: KI18n.i18nc("@action:inmenu", "Copy Link")
+                            icon.name: "edit-copy"
+                            onTriggered: applicationWindow().copyGoogleDocLink(root.docLink.url)
+                        }
+                        QQC2.MenuItem {
                             text: KI18n.i18nc("@action:inmenu", "Link and Sharing…")
                             icon.name: "document-share"
                             onTriggered: applicationWindow().openGoogleDocShare(root.docLink.url)

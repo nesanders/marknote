@@ -1790,6 +1790,11 @@ QString ReviewHelper::clipboardText() const
     return QGuiApplication::clipboard()->text();
 }
 
+void ReviewHelper::setClipboardText(const QString &text) const
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
 QString ReviewHelper::now() const
 {
     return Review::now();

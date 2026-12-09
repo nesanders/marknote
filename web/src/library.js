@@ -5,9 +5,12 @@
 // Markdown files with YAML front matter, folder icons in ".directory" files.
 // Same layout as the desktop app's Google Drive sync.
 //
-// Edits are conflict-safe: a note is only overwritten if Drive still has the
-// version it was opened from; otherwise the edit is saved next to it as
-// "Name (conflict yyyy-MM-dd HHmm).md", like the desktop sync engine does.
+// Edits are conflict-safe (docs/sync.md): a note is overwritten directly only
+// if Drive still has the version this device last saw (or one this device
+// uploaded itself). If another device changed it meanwhile, the two edits are
+// merged; when they overlap, this device's text stays in the note and the
+// other device's is saved next to it as "Name (conflict yyyy-MM-dd HHmm).md".
+// Earlier texts are kept on this device as snapshots (Version History).
 // Offline, saves and new notes wait in an outbox on this device.
 //
 // Encrypted notebooks (docs/encryption.md): Drive, this device's cache and the
@@ -18,6 +21,14 @@
 import { AuthError, OfflineError } from './drive.js';
 import * as FM from './frontmatter.js';
 import * as Vault from './vault.js';
+import { mergeNote } from './merge.js';
+
+// This device's history of a note (docs/sync.md).
+const UPLOADS_KEPT = 50; // md5s of versions this device uploaded
+const SNAPSHOTS_KEPT = 50; // earlier texts
+const SNAPSHOT_DAYS = 30; // …dropped after this many days (the newest few stay)
+const EDIT_SNAPSHOT_EVERY = 10 * 60000; // while typing: at most one snapshot per 10 minutes
+const BASES_KEPT = 5; // texts of Drive versions seen last, to merge against
 
 /** The note is in an encrypted notebook that is locked. */
 export class LockedError extends Error {
@@ -259,6 +270,10 @@ export class Library extends EventTarget {
         this.lastUse = 0;
         this.saveChains = new Map(); // id -> promise of the running upload
         this.saveSeq = new Map(); // id -> number of the newest save
+        this.saving = new Map(); // id -> saves started and not finished
+        this.historyLocks = new Map(); // id -> promise of the running history edit
+        // Which uploads were this page's own (other tabs share this device's history).
+        this.session = Math.random().toString(36).slice(2);
         this.online = true;
         this.busy = 0;
         this.pending = 0;
@@ -502,9 +517,17 @@ export class Library extends EventTarget {
         });
     }
 
-    /** Build items from a listing; fetch note texts whose md5 changed. */
+    /**
+     * Build items from a listing; fetch note texts whose md5 changed. Never
+     * takes a note back to an older state: a note with a save on its way or
+     * waiting keeps this device's text, and a listing older than this device's
+     * own upload (Drive's listings can lag behind a write) is not believed.
+     * Items already shown are updated in place.
+     */
     async applyListing(listing, fetchMissing) {
         const nb = this.notebook;
+        const old = this.items;
+        const listed = new Map(); // note id -> {md5, modified} as listed
         const items = new Map();
         const files = new Map();
         const dirFiles = new Map(); // folder id -> .directory file
@@ -522,7 +545,7 @@ export class Library extends EventTarget {
                 continue;
             }
             if (!f.isFolder && !f.name.endsWith(NOTE_SUFFIX)) continue;
-            items.set(f.id, {
+            const fresh = {
                 id: f.id,
                 name: f.name,
                 title: f.isFolder ? f.name : noteName(f.name),
@@ -536,7 +559,18 @@ export class Library extends EventTarget {
                 icon: '',
                 tags: [],
                 dirFileId: null,
-            });
+            };
+            const prev = old.get(f.id);
+            if (prev && prev.isFolder === f.isFolder) {
+                // Version fields are decided below, per note (an upload may be updating them).
+                const { md5, modified, ...rest } = fresh;
+                if (f.isFolder) Object.assign(prev, rest, { md5, modified, order: undefined });
+                else Object.assign(prev, rest);
+                items.set(f.id, prev);
+            } else {
+                items.set(f.id, fresh);
+            }
+            if (!f.isFolder) listed.set(f.id, { md5: fresh.md5, modified: fresh.modified, isNew: items.get(f.id) === fresh });
         }
         // Keep notes created offline that are not uploaded yet.
         for (const { value: op } of await this.store.all('outbox')) {
@@ -546,14 +580,37 @@ export class Library extends EventTarget {
         const notes = [...items.values()].filter((i) => !i.isFolder);
         const toFetch = [];
         for (const item of notes) {
-            const cached = await this.store.get('content', item.id);
-            if (cached && (cached.md5 === item.md5 || cached.dirty)) {
-                await this.setRaw(item.id, cached.text);
-                if (cached.dirty) item.pending = true;
+            const id = item.id;
+            // (Notes created offline are not listed: their text is this device's.)
+            const l = listed.get(id) ?? { md5: item.md5, modified: item.modified, isNew: !old.has(id) };
+            const before = this.texts.get(id);
+            const cached = await this.store.get('content', id);
+            if (this.isSaving(id) || cached?.dirty) {
+                // A save is on its way or waiting: this device's text and the
+                // version it is based on stay (the upload merges if Drive changed).
+                if (cached?.dirty) item.pending = true;
+                if (l.isNew) item.md5 = cached?.md5 ?? l.md5;
+                if (!this.texts.has(id) && cached) await this.replaceText(item, cached.text, item.md5, before);
+                continue;
+            }
+            item.pending = false;
+            if (cached && cached.md5 !== l.md5 && (await this.isStaleListing(item, cached.md5, l))) {
+                // Drive listed an older version than this device uploaded.
+                if (l.isNew) item.md5 = cached.md5;
+                if (this.raws.get(id) !== cached.text) await this.replaceText(item, cached.text, cached.md5, before);
+                continue;
+            }
+            if (cached && cached.md5 === l.md5) {
+                if (this.raws.get(id) === cached.text) this.setVersion(item, l);
+                else await this.replaceText(item, cached.text, l, before);
             } else if (fetchMissing) {
-                toFetch.push(item);
+                // Until Drive's text is here, the note stays the version it shows.
+                if (l.isNew) item.md5 = cached?.md5 ?? l.md5;
+                toFetch.push({ item, l, before, cached });
             } else if (cached) {
-                await this.setRaw(item.id, cached.text); // stale but better than nothing offline
+                // Stale but better than nothing offline (edits are based on what it is).
+                if (l.isNew) item.md5 = cached.md5;
+                await this.replaceText(item, cached.text, cached.md5, before);
             }
         }
         const dirsToFetch = [];
@@ -576,11 +633,16 @@ export class Library extends EventTarget {
 
         if (toFetch.length || dirsToFetch.length) {
             const jobs = [
-                ...toFetch.map((item) => async () => {
+                ...toFetch.map(({ item, l, before, cached }) => async () => {
                     const text = await this.drive.getText(item.id);
-                    await this.store.set('content', item.id, { md5: item.md5, text });
-                    await this.setRaw(item.id, text);
-                    this.applyMeta(item);
+                    if (this.notebook !== nb || this.isSaving(item.id) || this.texts.get(item.id) !== before) return; // edited meanwhile: the save merges
+                    const fromCache = await this.store.get('content', item.id);
+                    if (fromCache?.dirty || (cached && fromCache?.md5 !== cached.md5)) return;
+                    if (cached && cached.text !== text) {
+                        await this.snapshot(item.id, cached.text, { md5: cached.md5, reason: 'replaced' });
+                        await this.rememberBase(item.id, cached.md5, cached.text);
+                    }
+                    if (await this.replaceText(item, text, l, before)) await this.store.set('content', item.id, { md5: l.md5, text });
                 }),
                 ...dirsToFetch.map(({ target, file }) => async () => {
                     const text = await this.drive.getText(file.id);
@@ -593,6 +655,45 @@ export class Library extends EventTarget {
                 this.emit('tree');
             }
         }
+    }
+
+    /** Sets which Drive version a note's text is: an md5, or a listing entry {md5, modified}. */
+    setVersion(item, v) {
+        if (typeof v === 'string') {
+            item.md5 = v;
+        } else {
+            item.md5 = v.md5;
+            if (v.modified) item.modified = v.modified;
+        }
+    }
+
+    /**
+     * Puts a stored text in place of a note's text, unless the note was edited
+     * since `before` was read (or is being saved). Returns whether it did.
+     */
+    async replaceText(item, raw, version, before) {
+        const text = await this.decode(raw);
+        if (this.isSaving(item.id) || this.texts.get(item.id) !== before) return false;
+        this.raws.set(item.id, raw);
+        if (text === undefined) this.texts.delete(item.id);
+        else this.texts.set(item.id, text);
+        this.setVersion(item, version);
+        this.applyMeta(item);
+        return true;
+    }
+
+    /**
+     * Whether a listing shows an older version of a note than `have`, a
+     * version this device uploaded: the listed one is an earlier upload of
+     * ours, or was modified before ours.
+     */
+    async isStaleListing(item, have, listedEntry) {
+        const uploads = (await this.history(item.id)).uploads.map((u) => u.md5);
+        const mine = uploads.indexOf(have);
+        if (mine < 0) return false;
+        const listedAt = uploads.indexOf(listedEntry.md5);
+        if (listedAt >= 0) return listedAt < mine;
+        return Boolean(!listedEntry.isNew && item.modified && listedEntry.modified && listedEntry.modified < item.modified);
     }
 
     applyDirectory(target, fileId, text) {
@@ -865,6 +966,11 @@ export class Library extends EventTarget {
         // Encrypt with the key as it is now, so locking right after still saves.
         const encoded = this.encode(text, id);
         encoded.catch(() => {});
+        // The text before this edit, now and then, for Version History.
+        const before = this.raws.get(id);
+        if (before !== undefined) this.snapshot(id, before, { reason: 'edit', every: EDIT_SNAPSHOT_EVERY }).catch(() => {});
+        // From here until the upload is done, a refresh leaves this note's text alone.
+        this.saving.set(id, (this.saving.get(id) ?? 0) + 1);
         this.texts.set(id, text);
         this.applyMeta(item);
         this.emit('tree');
@@ -873,22 +979,27 @@ export class Library extends EventTarget {
         const seq = (this.saveSeq.get(id) ?? 0) + 1;
         this.saveSeq.set(id, seq);
         const run = (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
-            if (this.saveSeq.get(id) !== seq) return { superseded: true };
-            const current = this.items.get(id) ?? item;
-            const raw = await encoded;
-            this.raws.set(id, raw);
             try {
-                return await this.upload(current, raw, current.md5);
-            } catch (e) {
-                if (!isRetryable(e)) throw e;
-                await this.queueSave(current, raw);
-                // Back online already (the connection returned while this was
-                // being queued): upload now rather than at the next refresh.
-                if (typeof navigator !== 'undefined' && navigator.onLine && !(e instanceof AuthError)) {
-                    setTimeout(() => this.flushOutbox().catch(() => {}), 1000);
+                if (this.saveSeq.get(id) !== seq) return { superseded: true };
+                const current = this.items.get(id) ?? item;
+                const raw = await encoded;
+                this.raws.set(id, raw);
+                try {
+                    return await this.upload(current, raw, current.md5);
+                } catch (e) {
+                    if (!isRetryable(e)) throw e;
+                    await this.queueSave(current, raw);
+                    // Back online already (the connection returned while this was
+                    // being queued): upload now rather than at the next refresh.
+                    if (typeof navigator !== 'undefined' && navigator.onLine && !(e instanceof AuthError)) {
+                        setTimeout(() => this.flushOutbox().catch(() => {}), 1000);
+                    }
+                    return { queued: true };
                 }
-                return { queued: true };
             } finally {
+                const n = (this.saving.get(id) ?? 1) - 1;
+                if (n > 0) this.saving.set(id, n);
+                else this.saving.delete(id);
                 this.emit('tree');
             }
         });
@@ -896,7 +1007,15 @@ export class Library extends EventTarget {
         return run;
     }
 
+    /** Whether a save of this note has started and not finished. */
+    isSaving(id) {
+        return this.saving.has(id);
+    }
+
     async queueSave(item, text) {
+        // Drive's version this edit is based on, for merging once it goes up.
+        const prev = await this.store.get('content', item.id);
+        if (prev && !prev.dirty && prev.md5 === item.md5) await this.rememberBase(item.id, prev.md5, prev.text);
         if (item.id.startsWith('local-')) {
             const op = await this.store.get('outbox', item.id);
             if (op) {
@@ -923,40 +1042,245 @@ export class Library extends EventTarget {
         return Vault.encryptNote(text, key, '');
     }
 
-    /** Upload a note's stored form (raw: encrypted in an encrypted notebook). */
+    /**
+     * Upload a note's stored form (raw: encrypted in an encrypted notebook),
+     * made from Drive's version baseMd5. Returns {} when it went up as it is,
+     * {merged: true} when another device's edit was merged in (the note's text
+     * is then the merge), or {conflictCopy} when the edits overlapped: this
+     * device's text is the note, the other device's is the copy.
+     */
     async upload(item, text, baseMd5) {
         text = await this.sealIfNeeded(item, text);
         return this.guard(async () => {
             if (item.id.startsWith('local-')) throw new OfflineError('not uploaded yet');
             const remote = await this.drive.getMeta(item.id);
-            if ((remote.md5Checksum ?? '') !== baseMd5) {
-                const theirs = await this.drive.getText(item.id);
-                const theirsPlain = theirs === text ? text : await this.decode(theirs);
-                if (theirs === text || (theirsPlain !== undefined && theirsPlain === (await this.decode(text)))) {
-                    item.md5 = remote.md5Checksum ?? '';
-                    item.pending = false;
-                    await this.store.set('content', item.id, { md5: item.md5, text });
-                    return {};
-                }
-                {
-                    // Changed elsewhere since we opened it: keep both.
-                    const name = conflictName(item.name, this.siblingsNames(item.parentId));
-                    const copy = await this.drive.createFile(item.driveParentId, name, text);
-                    item.md5 = remote.md5Checksum ?? '';
-                    await this.setRaw(item.id, theirs);
-                    this.applyMeta(item);
-                    await this.store.set('content', item.id, { md5: item.md5, text: theirs });
-                    const copyItem = this.addItem(copy, item.parentId, text, await this.decode(text));
-                    return { conflictCopy: copyItem };
-                }
+            const remoteMd5 = remote.md5Checksum ?? '';
+            // Drive has another version than this edit is based on. If this
+            // page uploaded that version itself, no one else was involved.
+            if (remoteMd5 !== baseMd5 && !(await this.isOwnUpload(item.id, remoteMd5, { thisPage: true }))) {
+                return this.reconcile(item, text, baseMd5, remoteMd5);
             }
-            const saved = await this.drive.updateFile(item.id, text);
-            item.md5 = saved.md5Checksum ?? '';
-            item.modified = saved.modifiedTime ? new Date(saved.modifiedTime) : new Date();
-            item.pending = false;
-            await this.store.set('content', item.id, { md5: item.md5, text });
+            await this.put(item, text);
             return {};
         });
+    }
+
+    /** Writes a note's stored form to Drive and remembers that this device did. */
+    async put(item, raw) {
+        const saved = await this.drive.updateFile(item.id, raw);
+        await this.uploaded(item, saved, raw);
+        return saved;
+    }
+
+    async uploaded(item, file, raw) {
+        const md5 = file.md5Checksum ?? '';
+        const prev = await this.store.get('content', item.id);
+        if (prev && !prev.dirty && prev.md5 && prev.md5 !== md5) await this.rememberBase(item.id, prev.md5, prev.text);
+        for (const it of new Set([item, this.items.get(item.id)])) {
+            if (!it) continue;
+            it.md5 = md5;
+            it.modified = file.modifiedTime ? new Date(file.modifiedTime) : new Date();
+            it.pending = false;
+        }
+        await this.store.set('content', item.id, { md5, text: raw });
+        await this.recordUpload(item.id, md5);
+        // An edit of it still queued from offline is older than this one: drop it.
+        if (await this.store.get('outbox', `save:${item.id}`)) {
+            await this.store.del('outbox', `save:${item.id}`);
+            await this.countPending();
+        }
+    }
+
+    /** Whether this note is in the open notebook (not a queued save from another one). */
+    isOpenItem(item) {
+        return this.items.get(item.id) === item;
+    }
+
+    /** Another device changed the note since `baseMd5`: merge, or keep both. */
+    async reconcile(item, ours, baseMd5, remoteMd5) {
+        const theirs = await this.drive.getText(item.id);
+        const open = this.isOpenItem(item);
+        const oursPlain = await this.decode(ours);
+        const theirsPlain = theirs === ours ? oursPlain : await this.decode(theirs);
+        const adoptTheirs = async () => {
+            for (const it of new Set([item, this.items.get(item.id)])) {
+                if (!it) continue;
+                it.md5 = remoteMd5;
+                it.pending = false;
+            }
+            await this.store.set('content', item.id, { md5: remoteMd5, text: theirs });
+            if (open) {
+                await this.setRaw(item.id, theirs);
+                this.applyMeta(item);
+            }
+        };
+        if (theirs === ours || (theirsPlain !== undefined && theirsPlain === oursPlain)) {
+            await adoptTheirs();
+            return {};
+        }
+        await this.snapshot(item.id, theirs, { md5: remoteMd5, reason: 'other-device' });
+        // A three-way merge with the version both edits started from.
+        const baseRaw = await this.baseText(item.id, baseMd5);
+        const basePlain = baseRaw === undefined ? undefined : await this.decode(baseRaw);
+        const merged = [basePlain, oursPlain, theirsPlain].includes(undefined) ? null : mergeNote(basePlain, oursPlain, theirsPlain);
+        if (merged !== null) {
+            if (merged === theirsPlain) {
+                await adoptTheirs();
+                return { merged: true };
+            }
+            let raw = merged;
+            const sealed = Vault.isEncryptedNote(ours) ? ours : Vault.isEncryptedNote(theirs) ? theirs : null;
+            const key = sealed ? this.key() : null;
+            if (!sealed || key) {
+                if (sealed) raw = await Vault.encryptNote(merged, key, Vault.envelopeTitle(sealed));
+                await this.snapshot(item.id, ours, { reason: 'before-merge' });
+                await this.put(item, raw);
+                if (open) {
+                    await this.setRaw(item.id, raw);
+                    this.applyMeta(item);
+                }
+                return { merged: true };
+            }
+        }
+        // The edits overlap: this device's text stays in the note (what is on
+        // screen), the other device's version is saved next to it.
+        const name = conflictName(item.name, this.siblingsNames(item.parentId));
+        const copy = await this.drive.createFile(item.driveParentId, name, theirs);
+        await this.put(item, ours);
+        const copyItem = open ? this.addItem(copy, item.parentId, theirs, theirsPlain) : { ...copy, title: noteName(copy.name) };
+        return { conflictCopy: copyItem };
+    }
+
+    // ---- This device's history of a note (docs/sync.md) -------------------
+
+    async history(id) {
+        await this.historyLocks.get(id);
+        const h = (await this.store.get('history', id)) ?? {};
+        h.uploads ??= [];
+        h.snapshots ??= [];
+        return h;
+    }
+
+    /** Changes a note's history record (one change at a time per note). */
+    editHistory(id, edit) {
+        const run = (this.historyLocks.get(id) ?? Promise.resolve()).then(async () => {
+            const h = (await this.store.get('history', id)) ?? {};
+            h.uploads ??= [];
+            h.snapshots ??= [];
+            const r = await edit(h);
+            await this.store.set('history', id, h);
+            return r;
+        });
+        this.historyLocks.set(id, run.catch(() => {}));
+        return run;
+    }
+
+    recordUpload(id, md5) {
+        if (!md5) return Promise.resolve();
+        return this.editHistory(id, (h) => {
+            h.uploads = [...h.uploads.filter((u) => u.md5 !== md5), { md5, by: this.session }].slice(-UPLOADS_KEPT);
+        });
+    }
+
+    /** Whether this device (thisPage: this very page) uploaded version md5 of a note. */
+    async isOwnUpload(id, md5, { thisPage = false } = {}) {
+        return Boolean(md5) && (await this.history(id)).uploads.some((u) => u.md5 === md5 && (!thisPage || u.by === this.session));
+    }
+
+    /**
+     * Keeps an earlier text of a note (its stored form). The same text is kept
+     * once (at its latest time). `every`: skip when the newest snapshot is
+     * younger than this many milliseconds. md5: Drive's version, if it is one.
+     */
+    snapshot(id, raw, { md5 = '', reason = '', every = 0 } = {}) {
+        if (typeof raw !== 'string' || id.startsWith('local-')) return Promise.resolve();
+        return this.editHistory(id, (h) => {
+            const now = Date.now();
+            const last = h.snapshots.at(-1);
+            if (every && last && now - last.at < every) return;
+            const same = h.snapshots.find((x) => x.raw === raw);
+            h.snapshots = h.snapshots.filter((x) => x !== same);
+            h.snapshots.push({ at: now, raw, md5: md5 || same?.md5 || '', reason: same && !reason ? same.reason : reason });
+            const cutoff = now - SNAPSHOT_DAYS * 86400000;
+            h.snapshots = h.snapshots.filter((x, i, all) => x.at >= cutoff || i >= all.length - 5).slice(-SNAPSHOTS_KEPT);
+        });
+    }
+
+    /** Keeps the text of a Drive version of a note, to merge edits based on it. */
+    rememberBase(id, md5, raw) {
+        if (!md5 || typeof raw !== 'string') return Promise.resolve();
+        return this.editHistory(id, (h) => {
+            h.bases = [...(h.bases ?? []).filter((b) => b.md5 !== md5), { md5, raw }].slice(-BASES_KEPT);
+        });
+    }
+
+    /** The stored form of Drive's version md5 of a note, if this device still has it. */
+    async baseText(id, md5) {
+        if (!md5) return undefined;
+        const cached = await this.store.get('content', id);
+        if (cached && !cached.dirty && cached.md5 === md5) return cached.text;
+        const h = await this.history(id);
+        return (h.bases ?? []).find((b) => b.md5 === md5)?.raw ?? h.snapshots.findLast((x) => x.md5 === md5)?.raw;
+    }
+
+    /**
+     * A note's earlier versions, newest first: snapshots on this device
+     * ({source: 'device', at, reason, raw}) and Drive's revisions
+     * ({source: 'drive', at, user, revisionId}). driveError: why Drive's could
+     * not be listed.
+     */
+    async versions(id) {
+        const local = (await this.history(id)).snapshots.map((x) => ({ source: 'device', at: new Date(x.at), reason: x.reason, raw: x.raw, key: `d${x.at}` }));
+        let drive = [];
+        let driveError = '';
+        if (id.startsWith('local-')) {
+            driveError = 'This note is not on Google Drive yet.';
+        } else if (!this.drive.listRevisions) {
+            driveError = 'Not available.';
+        } else {
+            try {
+                const revs = await this.guard(() => this.drive.listRevisions(id));
+                drive = revs.map((r) => ({ source: 'drive', at: new Date(r.modifiedTime), user: r.lastModifyingUser?.displayName ?? '', revisionId: r.id, keepForever: !!r.keepForever, key: `r${r.id}` }));
+            } catch (e) {
+                driveError = isRetryable(e) ? 'Google Drive’s versions need a connection.' : e.message;
+            }
+        }
+        return { versions: [...local, ...drive].sort((a, b) => b.at - a.at), driveError };
+    }
+
+    /** The text of a version from versions(). Throws LockedError while its notebook is locked. */
+    async versionText(id, v) {
+        const raw = v.source === 'drive' ? await this.guard(() => this.drive.getRevisionText(id, v.revisionId)) : v.raw;
+        const text = await this.decode(raw);
+        if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lastError || 'This version could not be decrypted.');
+        return text;
+    }
+
+    /**
+     * Makes an earlier text the note's text, with a normal save. The current
+     * text is kept as a snapshot first, so restoring can be undone.
+     */
+    async restoreVersion(id, text) {
+        this.emit('flush'); // open editors save what is typed first
+        await (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {});
+        const current = this.raws.get(id);
+        if (current !== undefined) await this.snapshot(id, current, { reason: 'before-restore' });
+        return this.saveNote(id, text);
+    }
+
+    /** A new note next to this one holding an earlier text: "Title (version yyyy-MM-dd HHmm)". */
+    async saveVersionAsCopy(id, text, at = new Date()) {
+        const item = this.items.get(id);
+        const p = (n) => String(n).padStart(2, '0');
+        const stamp = `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())} ${p(at.getHours())}${p(at.getMinutes())}`;
+        const name = uniqueName(`${item.title} (version ${stamp})`, this.siblingsNames(item.parentId));
+        // A note of its own: links to the note keep going to the note.
+        const { raw: fm, body, present } = FM.split(text);
+        const plain = present && FM.value(fm, 'id') ? FM.join(FM.setValue(fm, 'id', FM.newId()), body) : text;
+        const raw = await this.encode(plain);
+        const file = await this.guard(() => this.drive.createFile(item.driveParentId, name, raw));
+        await this.recordUpload(file.id, file.md5Checksum ?? '');
+        return this.addItem(file, item.parentId, raw, plain);
     }
 
     /** text: the stored form; plain: its decrypted text (defaults to text). */

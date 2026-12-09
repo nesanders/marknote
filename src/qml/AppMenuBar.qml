@@ -212,6 +212,7 @@ Controls.MenuBar {
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.duplicateNote }
         Controls.MenuItem { action: root.actions.copyNote }
+        Controls.MenuItem { action: root.actions.versionHistory }
         Controls.MenuItem {
             action: root.actions.showInGoogleDrive
             visible: action.visible
@@ -224,6 +225,11 @@ Controls.MenuBar {
         }
         Controls.MenuItem {
             action: root.actions.shareLinkedGoogleDoc
+            visible: action.visible
+            height: visible ? implicitHeight : 0
+        }
+        Controls.MenuItem {
+            action: root.actions.copyGoogleDocLink
             visible: action.visible
             height: visible ? implicitHeight : 0
         }

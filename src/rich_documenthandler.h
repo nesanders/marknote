@@ -6,7 +6,10 @@
 
 #include "documenthandler.h"
 #include "mdtreemodel/mdtreemodel.h"
+
+class CommandManager;
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 
@@ -19,11 +22,15 @@ class RichDocumentHandler : public DocumentHandler
     Q_PROPERTY(TreeItem *searchMatchedBlock READ searchMatchedBlock NOTIFY searchCurrentMatchChanged)
     Q_PROPERTY(QString currentEmojicode READ currentEmojicode WRITE setCurrentEmojicode NOTIFY currentEmojicodeChanged)
     Q_PROPERTY(bool popupVisible READ popupVisible WRITE setPopupVisible NOTIFY popupVisibleChanged)
+    /// Changes merged in from disk go through its undo stack.
+    Q_PROPERTY(CommandManager *commandManager READ commandManager WRITE setCommandManager NOTIFY commandManagerChanged)
 
 public:
     explicit RichDocumentHandler(QObject *parent = nullptr);
 
     MDTreeModel *treeModel() const;
+    CommandManager *commandManager() const;
+    void setCommandManager(CommandManager *manager);
 
     QString currentEmojicode() const;
     void setCurrentEmojicode(const QString &text);
@@ -59,6 +66,7 @@ public:
 
 Q_SIGNALS:
     void treeModelChanged();
+    void commandManagerChanged();
     void requestScrollToBlock(int topLevelBlockIndex);
     /// Replace the ranges [from, to, from, to…] (in order) of a text block's Markdown @p md with @p text.
     void replaceRequested(TreeItem *block, const QString &md, const QList<int> &ranges, const QString &text);
@@ -69,6 +77,10 @@ private:
     void reset() override
     {
     }
+    /// The open note has unsaved edits and changed on disk: merge (true), or
+    /// false to reload it.
+    bool mergeUnsaved();
+    QPointer<CommandManager> m_commands;
 
     struct RichSearchMatch {
         TreeItem *block = nullptr;

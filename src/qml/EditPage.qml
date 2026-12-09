@@ -1048,10 +1048,23 @@ Kirigami.Page {
                 root.saved = true;
             }
         }
-        // …and show what it brought in.
+        // …and show what it brought in (merged with edits typed meanwhile).
         function onFilesChanged(fileUrls: list<url>, filePaths: list<string>): void {
             if (root.document) {
                 root.document.reloadFiles(fileUrls);
+            }
+        }
+    }
+
+    Connections {
+        target: root.document
+        ignoreUnknownSignals: true
+        function onExternalChangesMerged(conflictCopy: string): void {
+            if (conflictCopy.length > 0) {
+                const name = conflictCopy.split("/").pop().replace(/\.md$/, "");
+                applicationWindow().showPassiveNotification(KI18n.i18nc("@info %1 a note", "This note was also changed on another device while you were typing. Your version stays here; the other one was saved as “%1”.", name), "long");
+            } else {
+                applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Changes from another device were merged into this note."));
             }
         }
     }

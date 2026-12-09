@@ -27,6 +27,15 @@ export class FakeDrive {
         this.calls = 0;
         this.latency = 0;
         this.ready = null; // a promise every call waits for (async demo seeding)
+        this.user = 'Demo User'; // who edits (lastModifyingUser of revisions)
+    }
+
+    /** Keeps the file's content as a revision, as Drive does (at most 100). */
+    revise(node, user = this.user, time = node.modifiedTime) {
+        if (node.mimeType === FOLDER) return;
+        node.revisions ??= [];
+        node.revisions.push({ id: 'r' + (this.nextRevision = (this.nextRevision ?? 0) + 1), modifiedTime: time, lastModifyingUser: { displayName: user }, content: node.content, md5Checksum: node.md5Checksum, keepForever: false });
+        if (node.revisions.length > 100) node.revisions.shift();
     }
 
     async tick() {
@@ -36,7 +45,7 @@ export class FakeDrive {
     }
 
     view(node) {
-        const { content, trashed, ...rest } = node;
+        const { content, trashed, revisions, ...rest } = node;
         if (content !== undefined) rest.size = String(typeof content === 'string' ? new Blob([content]).size : content.size);
         return { ...rest };
     }
@@ -48,6 +57,7 @@ export class FakeDrive {
         if (mimeType !== FOLDER) {
             node.content = content;
             node.md5Checksum = typeof content === 'string' ? hash(content) : hash(`${content.size}:${this.next}`);
+            this.revise(node);
         }
         this.nodes.set(id, node);
         return node;
@@ -138,7 +148,20 @@ export class FakeDrive {
         node.content = text;
         node.md5Checksum = hash(text);
         node.modifiedTime = new Date().toISOString();
+        this.revise(node);
         return this.view(node);
+    }
+
+    async listRevisions(fileId) {
+        await this.tick();
+        return (this.live(fileId).revisions ?? []).map(({ content, md5Checksum, ...r }) => ({ ...r, size: String(new Blob([content ?? '']).size) }));
+    }
+
+    async getRevisionText(fileId, revisionId) {
+        await this.tick();
+        const r = (this.live(fileId).revisions ?? []).find((x) => x.id === revisionId);
+        if (!r) throw new Error('Google Drive: Revision not found');
+        return typeof r.content === 'string' ? r.content : r.content.text();
     }
 
     async createFolder(parentId, name) {
@@ -172,12 +195,13 @@ export class FakeDrive {
         return this.view(node);
     }
 
-    /** Another device edits a file (tests). */
-    externalEdit(fileId, text) {
+    /** Another device edits a file (tests, demo). `at`: when, as a Date (default now). */
+    externalEdit(fileId, text, { user = 'Other device', at = new Date() } = {}) {
         const node = this.live(fileId);
         node.content = text;
         node.md5Checksum = hash(text);
-        node.modifiedTime = new Date().toISOString();
+        node.modifiedTime = at.toISOString();
+        this.revise(node, user);
     }
 
     pathOf(id) {

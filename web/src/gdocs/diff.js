@@ -27,7 +27,7 @@ function offsets(t) {
 }
 
 /** Myers on arrays: hunks {from, to, bFrom, bTo} in token indices. */
-function myers(A0, B0) {
+export function myers(A0, B0) {
     let pre = 0;
     while (pre < A0.length && pre < B0.length && A0[pre] === B0[pre]) ++pre;
     let suf = 0;

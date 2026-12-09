@@ -7,7 +7,7 @@ import { normalizeTag } from '../frontmatter.js';
 import { EMOJI } from './emoji.js';
 import { noteLinkHref } from '../notelinks.js';
 
-export function Dialog({ title, onClose, children, footer, wide }) {
+export function Dialog({ title, onClose, children, footer, wide, className = '' }) {
     const ref = useRef(null);
     useEffect(() => {
         const key = (e) => e.key === 'Escape' && onClose();
@@ -21,7 +21,7 @@ export function Dialog({ title, onClose, children, footer, wide }) {
     }, []);
     return (
         <div class="overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
-            <div class={'dialog' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
+            <div class={'dialog' + (wide ? ' wide' : '') + (className ? ' ' + className : '')} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
                 <header>
                     <h2>{title}</h2>
                     <button class="icon-button" onClick={onClose} aria-label="Close"><Icon name="close" /></button>

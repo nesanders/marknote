@@ -57,6 +57,14 @@ public:
     static QSharedPointer<MD::Item> createMDItem(MDOptions::ElementType type, const QString &text = QString());
     static TreeItem *createTreeItem(MDOptions::ElementType type, QSharedPointer<MD::Document> doc, const QString &text = QString());
     static QList<TreeItem *> fromMarkdown(const QString &markdown, QSharedPointer<MD::Document> doc);
+    /// fromMarkdown in two steps, the first one safe on any thread: parses
+    /// @p markdown (blocks grouped as on opening a note) for the note at @p notePath
+    /// (notePath(), for relative links and images)…
+    static QSharedPointer<MD::Document> parseMarkdown(const QString &markdown, const QString &notePath);
+    /// …then the blocks of the parsed document, for the note @p doc.
+    static QList<TreeItem *> fromParsed(const QSharedPointer<MD::Document> &parsed, QSharedPointer<MD::Document> doc);
+    /// The path of the note @p doc was read from (its anchor), or empty.
+    static QString notePath(const QSharedPointer<MD::Document> &doc);
     /// Replace the items that make up each to-do block (marker, lists, Done
     /// section) at the top of @p doc, parsed from @p markdown, with one raw
     /// item holding the block's text, so it is written back verbatim.

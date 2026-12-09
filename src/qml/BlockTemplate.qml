@@ -27,6 +27,19 @@ Rectangle {
 
     property Component blockComponent: null;
 
+    // The model is being reset (another note is loading into it): this block
+    // is about to go. Its children's view lets go of the model first, or it
+    // would show the new note's top-level blocks (its rootIndex no longer
+    // valid), each list in it doing the same: switching from a note with a
+    // list to a long note built the long note several times over.
+    property bool modelResetting: false
+    Connections {
+        target: root.cppModel
+        function onModelAboutToBeReset() {
+            root.modelResetting = true;
+        }
+    }
+
     function openContextMenu(targetItem, mouseX, mouseY) {
         let p = root;
         let menu = null;
@@ -95,7 +108,9 @@ Rectangle {
 
     ShaderEffectSource {
         id: dragProxy
-        sourceItem: root
+        // Only while the handle is pressed: an idle one still asked for a
+        // texture of the whole block (a long list: larger than allowed).
+        sourceItem: dragMouseArea.pressed ? root : null
         parent: root.Overlay.overlay
         visible: dragMouseArea.drag.active
         live: false
@@ -396,23 +411,79 @@ Rectangle {
 
         Loader {
             id: childLoader
-            active: !root.isFinalBlock
+            // Only once the block knows its view (a delegate created while the
+            // model resets does not yet): whether it is a top-level block
+            // decides whether its items are all created (see childArea).
+            active: !root.isFinalBlock && root.ListView.view !== null && !root.modelResetting
             visible: active
 
             Layout.fillWidth: true
 
-            sourceComponent: ListView {
-                id: childWrapper
+            sourceComponent: Item {
+                id: childArea
 
-                implicitHeight: contentHeight
-                interactive: false
+                implicitHeight: childWrapper.contentHeight
+                // As wide as the row until the layout places it: at 0 wide (the
+                // default), its items would first lay their text out a
+                // character per line, and a list view would take that height
+                // as the typical item's size.
+                implicitWidth: row.width
 
-                model: DelegateModel {
-                    id: childDelegateModel
-                    model: root.cppModel
-                    rootIndex: root.nodeIndex
+                // A top-level list (or quote) creates only the items near the
+                // note's viewport, as the note's own blocks are: the view
+                // covers just that slice and moves along when the note
+                // scrolls. Creating every item took about 6 ms each (a list
+                // of 3000 items: 20 s to open). Nested blocks show everything.
+                readonly property Flickable outerView: root.isTopLevel ? root.ListView.view : null
+                property real sliceTop: 0
+                property real sliceHeight: 0
 
-                    delegate: root.delegateModel ? root.delegateModel.delegate : null 
+                function updateSlice(): void {
+                    if (!childArea.outerView) {
+                        return;
+                    }
+                    const top = childArea.mapFromItem(childArea.outerView, 0, 0).y;
+                    const margin = childArea.outerView.height;
+                    const total = childWrapper.contentHeight;
+                    const from = Math.max(0, Math.min(total, top - margin));
+                    const to = Math.max(from, Math.min(total, top + childArea.outerView.height + margin));
+                    childArea.sliceTop = from;
+                    // At least a pixel: an empty view creates no items, so it would never learn their size.
+                    childArea.sliceHeight = Math.max(1, to - from);
+                    if (childWrapper.contentY !== childWrapper.originY + from) {
+                        childWrapper.contentY = childWrapper.originY + from;
+                    }
+                }
+
+                Connections {
+                    target: childArea.outerView
+                    function onContentYChanged() { childArea.updateSlice(); }
+                    function onHeightChanged() { childArea.updateSlice(); }
+                    function onContentHeightChanged() { childArea.updateSlice(); }
+                }
+                Connections {
+                    target: childArea.outerView ? childWrapper : null
+                    function onContentHeightChanged() { childArea.updateSlice(); }
+                    function onOriginYChanged() { childArea.updateSlice(); }
+                }
+                Component.onCompleted: updateSlice()
+
+                ListView {
+                    id: childWrapper
+
+                    width: parent.width
+                    // Sliced: the view sits where its first shown item belongs.
+                    y: childArea.outerView ? contentY - originY : 0
+                    height: childArea.outerView ? childArea.sliceHeight : contentHeight
+                    interactive: false
+
+                    model: DelegateModel {
+                        id: childDelegateModel
+                        model: root.modelResetting ? null : root.cppModel
+                        rootIndex: root.nodeIndex
+
+                        delegate: root.delegateModel ? root.delegateModel.delegate : null
+                    }
                 }
             }
         }

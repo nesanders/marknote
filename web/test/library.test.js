@@ -62,17 +62,18 @@ test('save writes to Drive; reopening shows it', async () => {
     assert.equal(await lib2.readNote(scratch.id), '# Scratch\n\nEdited on the phone\n');
 });
 
-test('edit made elsewhere meanwhile: both versions kept', async () => {
+test('the same lines edited elsewhere meanwhile: ours stays in the note, theirs is the copy', async () => {
     const { drive, lib } = await setup();
     const scratch = byTitle(lib, 'Scratch');
     drive.externalEdit(scratch.id, '# Scratch\n\nEdited on the desktop\n');
     const r = await lib.saveNote(scratch.id, '# Scratch\n\nEdited on the phone\n');
     assert.ok(r.conflictCopy);
     assert.match(r.conflictCopy.name, /^Scratch \(conflict \d{4}-\d\d-\d\d \d{4}\)\.md$/);
-    assert.equal(drive.nodes.get(scratch.id).content, '# Scratch\n\nEdited on the desktop\n');
-    assert.equal(drive.nodes.get(r.conflictCopy.id).content, '# Scratch\n\nEdited on the phone\n');
-    assert.equal(lib.text(scratch.id), '# Scratch\n\nEdited on the desktop\n');
-    // The next save is based on the desktop version, so it goes straight through.
+    assert.equal(drive.nodes.get(scratch.id).content, '# Scratch\n\nEdited on the phone\n');
+    assert.equal(drive.nodes.get(r.conflictCopy.id).content, '# Scratch\n\nEdited on the desktop\n');
+    assert.equal(lib.text(scratch.id), '# Scratch\n\nEdited on the phone\n');
+    assert.equal(lib.text(r.conflictCopy.id), '# Scratch\n\nEdited on the desktop\n');
+    // The next save is based on the version just uploaded, so it goes straight through.
     assert.deepEqual(await lib.saveNote(scratch.id, '# Scratch\n\nMerged\n'), {});
 });
 

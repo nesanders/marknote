@@ -6,6 +6,7 @@
 #include "remotebackend.h"
 #include "../crypto/vaultcrypto.h"
 
+#include <QDateTime>
 #include <QHash>
 #include <QSet>
 #include <QString>
@@ -23,6 +24,15 @@ struct SyncState {
     /// Relative path -> the destination's id ("" = the notebook folder).
     /// Lets the app link to a note on Google Drive.
     QHash<QString, QString> ids;
+    /// What this device sent at the last syncs: relative path -> the md5 the
+    /// destination had before ("" for a new file), and when. A listing taken
+    /// soon after can still show the old version (Drive's listing lags at
+    /// times); it must not be taken for a change made elsewhere.
+    struct Sent {
+        QByteArray was;
+        QDateTime at;
+    };
+    QHash<QString, Sent> sent;
 
     static SyncState load(const QString &filePath);
     bool save(const QString &filePath) const;
@@ -73,10 +83,16 @@ struct SyncResult {
  *
  * Each file is compared three ways: its local content, the remote content and
  * the content both had at the last sync (SyncState), by MD5. Whichever side
- * changed wins; when both changed, the local version stays in place and is
- * uploaded, and the remote version is kept next to it as a conflict copy, so
- * nothing is lost. Deletions are recoverable: local files go to
- * .marknote/trash/, remote files to the destination's trash.
+ * changed wins. When both changed a note, the two are merged three-way with
+ * the content both had (kept next to the sync state, "<state>.base/"):
+ * changes to different lines merge. When they overlap, the local version
+ * stays in place and is uploaded, and the remote version is kept next to it
+ * as a conflict copy, so nothing is lost. Deletions are recoverable: local
+ * files go to .marknote/trash/, remote files to the destination's trash.
+ * Text a sync replaces here is kept in the note's history (NoteHistory).
+ *
+ * A file is only replaced or trashed here if it still has the content the
+ * sync read at its start: a save made meanwhile waits for the next sync.
  *
  * run() blocks; call it from a worker thread.
  */
@@ -107,11 +123,23 @@ public:
     static QByteArray withLocalKeys(const QString &relativePath, const QByteArray &incoming, const QByteArray &currentLocal);
     /// "Note (conflict 2026-11-24 0912).md" next to @p relativePath, unique on disk.
     QString conflictCopyPath(const QString &relativePath) const;
+    /// The same for an absolute path.
+    static QString conflictCopyPathFor(const QString &absolutePath);
+
+    /// How long a listing may still show what this device replaced (see SyncState::Sent).
+    static constexpr int StaleListingSecs = 60 * 60;
+
+    /// Test hook: called right after a file is downloaded, before it is written here.
+    std::function<void(const QString &relativePath)> afterDownloadForTesting;
 
 private:
     bool writeLocal(const QString &relativePath, const QByteArray &data, QString *error);
     bool trashLocal(const QString &relativePath, QString *error);
     QString absolute(const QString &relativePath) const;
+    QString baseFile(const QString &relativePath, const QByteArray &md5) const;
+    void storeBase(const QString &relativePath, const QByteArray &data);
+    std::optional<QByteArray> loadBase(const QString &relativePath, const QByteArray &md5) const;
+    void pruneBases(const SyncState &state);
 
     QString m_root;
     RemoteBackend *m_backend;

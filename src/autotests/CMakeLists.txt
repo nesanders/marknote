@@ -46,6 +46,12 @@ ecm_add_test(syncenginetest.cpp
     NAME_PREFIX "marknote-"
 )
 
+ecm_add_test(notehistorytest.cpp
+    TEST_NAME notehistorytest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
 ecm_add_test(syncactivitytest.cpp
     TEST_NAME syncactivitytest
     LINK_LIBRARIES marknote_static Qt::Test
@@ -126,6 +132,12 @@ ecm_add_test(listtest.cpp
 
 ecm_add_test(gdocstest.cpp
     TEST_NAME gdocstest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
+ecm_add_test(gdocslinktest.cpp
+    TEST_NAME gdocslinktest
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )

@@ -5,6 +5,8 @@
 #include "commandmanager.h"
 #include "gdocsfake.h"
 #include "mdtreemodel.h"
+#include "notehistory.h"
+#include "reviewblock.h"
 #include "sync/googleauth.h"
 #include "sync/syncmanager.h"
 #include "vaults.h"
@@ -36,7 +38,7 @@ GoogleDocLink::GoogleDocLink(QObject *parent)
     m_soon.setSingleShot(true);
     m_soon.setInterval(2500);
     connect(&m_soon, &QTimer::timeout, this, &GoogleDocLink::syncNow);
-    connect(&m_watcher, &QFutureWatcher<GDocs::SyncResult>::finished, this, &GoogleDocLink::finished);
+    connect(&m_watcher, &QFutureWatcher<Outcome>::finished, this, &GoogleDocLink::finished);
     // Signing in to (or out of) Google changes whether a note can be
     // published, and starts or stops the sync of a linked one.
     if (Sync::GoogleAuth *google = Sync::SyncManager::instance()->google()) {
@@ -215,7 +217,9 @@ void GoogleDocLink::refresh()
         m_publishWhenLoaded = false;
         QTimer::singleShot(0, this, &GoogleDocLink::publish);
     }
-    const QJsonObject link = m_model ? GDocs::linkOf(noteText()) : QJsonObject();
+    // The review data line alone: serialising the whole note on every
+    // review change (each sync, each undo) took long on long notes.
+    const QJsonObject link = m_model ? GDocs::linkOf(m_model->reviewData()) : QJsonObject();
     const QString docId = link.value(u"docId"_s).toString();
     const bool wasLinked = m_linked;
     m_linked = !docId.isEmpty();
@@ -302,7 +306,8 @@ void GoogleDocLink::start(bool publishing)
     }
     const QString input = m_input;
     const QString title = m_title;
-    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing]() {
+    const QString notePath = m_model->rootItem() ? TreeItem::notePath(m_model->rootItem()->doc()) : QString();
+    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing, notePath]() {
         // A network client lives on the thread that uses it.
         std::unique_ptr<GDocs::NetworkApi> network;
         GDocs::Api *api = shared;
@@ -310,22 +315,36 @@ void GoogleDocLink::start(bool publishing)
             network = std::make_unique<GDocs::NetworkApi>(tokens);
             api = network.get();
         }
-        return publishing ? GDocs::publish(input, title, *api) : GDocs::syncNote(input, *api);
+        Outcome out;
+        out.result = publishing ? GDocs::publish(input, title, *api) : GDocs::syncNote(input, *api);
+        if (out.result.ok && out.result.noteChanged && !out.result.text.isEmpty()) {
+            out.parsed = TreeItem::parseMarkdown(out.result.text, notePath);
+        }
+        return out;
     }));
 }
 
 void GoogleDocLink::finished()
 {
     m_busy = false;
-    const GDocs::SyncResult r = m_watcher.result();
+    const Outcome outcome = m_watcher.result();
+    const GDocs::SyncResult &r = outcome.result;
     if (!r.ok) {
         setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
         return;
     }
     QString status = r.status;
     if (r.noteChanged && m_commands) {
+        // Text changed in the Doc: keep the note as it was (Version History).
+        // Not for review data alone (comments, the link's own bookkeeping).
+        if (!m_notePath.isEmpty() && Review::split(m_input).body != Review::split(r.text).body) {
+            NoteHistory::Options options;
+            options.reason = QString::fromLatin1(NoteHistory::Reason::GoogleDocs);
+            const QString path = m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath;
+            NoteHistory::snapshotFile(path, options);
+        }
         const QString label = m_publishing ? i18nc("@action undo", "Share as Google Doc") : i18nc("@action undo", "Sync with Google Docs");
-        switch (m_commands->replaceNote(m_input, r.text, label)) {
+        switch (m_commands->replaceNote(m_input, r.text, label, outcome.parsed)) {
         case CommandManager::ReplaceResult::Applied:
             break;
         case CommandManager::ReplaceResult::Stale:

@@ -3,6 +3,10 @@
 
 #include "commandmanager.h"
 
+#include <KLocalizedString>
+#include <QFileInfo>
+#include <QUrl>
+
 #include <algorithm>
 
 #include <QSignalBlocker>
@@ -718,7 +722,7 @@ bool CommandManager::resolveSuggestions(const QStringList &refs, bool accept)
     return true;
 }
 
-CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expected, const QString &markdown, const QString &label)
+CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expected, const QString &markdown, const QString &label, const QSharedPointer<MD::Document> &parsed)
 {
     if (!m_model || !m_model->rootItem() || m_model->toMarkdown() != expected) {
         return ReplaceResult::Stale;
@@ -726,7 +730,7 @@ CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expecte
     if (markdown == expected) {
         return ReplaceResult::Applied;
     }
-    auto *command = new ReplaceBlocksCommand(m_model, markdown);
+    auto *command = new ReplaceBlocksCommand(m_model, markdown, nullptr, parsed);
     if (command->isNoOp()) {
         delete command;
         return ReplaceResult::Applied;
@@ -740,6 +744,22 @@ CommandManager::ReplaceResult CommandManager::replaceNote(const QString &expecte
     pushCommand(command);
     m_bypassReadOnly = false;
     return ReplaceResult::Applied;
+}
+
+bool CommandManager::restoreNote(const QString &notePath, const QString &markdown)
+{
+    if (!m_model || !m_model->rootItem() || !m_model->isLoaded()) {
+        return false;
+    }
+    QString wanted = notePath;
+    if (wanted.startsWith(u"file:"_s)) {
+        wanted = QUrl(wanted).toLocalFile();
+    }
+    const QString open = TreeItem::notePath(m_model->rootItem()->doc());
+    if (open.isEmpty() || QFileInfo(open).canonicalFilePath() != QFileInfo(wanted).canonicalFilePath()) {
+        return false;
+    }
+    return replaceNote(m_model->toMarkdown(), markdown, i18nc("@action undo", "Restore Version")) == ReplaceResult::Applied;
 }
 
 QString CommandManager::blocksToMarkdown(const QList<TreeItem *> &blocks) const

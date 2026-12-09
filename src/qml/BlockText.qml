@@ -46,6 +46,10 @@ Item {
 
     property bool editing: false
     property int wrapMode: TextEdit.Wrap
+    // No wrapping until the block has its width: a block created inside a list
+    // is 0 wide at first, and would lay its text out a character per line
+    // (slow, and a list view would take that height as its items' size).
+    readonly property int effectiveWrapMode: root.width > 1 ? root.wrapMode : TextEdit.NoWrap
 
     function headingLevel(): int {
         let t = root.md;
@@ -143,7 +147,7 @@ Item {
         text: root.styledHtml
         textFormat: Text.RichText
         color: root.color
-        wrapMode: root.wrapMode
+        wrapMode: root.effectiveWrapMode
         visible: !root.editing
         readOnly: true
         selectByMouse: false
@@ -210,7 +214,7 @@ Item {
         readOnly: EditorActions.viewing // Viewing mode: select and copy only
         anchors.fill: parent
         visible: root.editing
-        wrapMode: root.wrapMode
+        wrapMode: root.effectiveWrapMode
         background: null
         padding: root.padding
         font.pointSize: root.editing ? root.getFontPointSize() : root.fontSize
@@ -275,10 +279,16 @@ Item {
             syntaxColor: Kirigami.Theme.disabledTextColor
         }
 
-        // Misspelled words underlined (the "Check spelling" setting).
-        SpellUnderlines {
-            target: textEdit
+        // Misspelled words underlined (the "Check spelling" setting). Only
+        // in the block being edited: a Shape in every block makes each move
+        // of a block notify everything inside it, which made long lists
+        // take minutes to show.
+        Loader {
             active: Config.checkSpelling && root.editing
+            sourceComponent: SpellUnderlines {
+                target: textEdit
+                active: true
+            }
         }
 
         // Suggesting mode: the edit "replace [from, to) with insert" becomes
