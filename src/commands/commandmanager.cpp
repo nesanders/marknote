@@ -945,6 +945,46 @@ bool CommandManager::isTaskItem(TreeItem *block) const
     return md && md->isTaskList();
 }
 
+int CommandManager::listKind(TreeItem *block) const
+{
+    TreeItem *item = block && block->type() == MDOptions::ElementType::ListItem ? block : (block ? block->parent() : nullptr);
+    if (!item || item->type() != MDOptions::ElementType::ListItem) {
+        return -1;
+    }
+    const auto md = item->itemAs<MD::ListItem>();
+    if (!md) {
+        return -1;
+    }
+    if (md->isTaskList()) {
+        return 2;
+    }
+    return md->listType() == MD::ListItem::Ordered ? 0 : 1;
+}
+
+bool CommandManager::moveBlockBy(TreeItem *block, int delta)
+{
+    TreeItem *item = movable(block);
+    TreeItem *parent = item ? item->parent() : nullptr;
+    if (!parent || delta == 0) {
+        return false;
+    }
+    const int row = item->row();
+    // A target index is the place to insert before: below the next sibling is row + 2.
+    const int index = delta < 0 ? row - 1 : row + 2;
+    if (index < 0 || (delta > 0 && row + 1 >= parent->childCount())) {
+        return false;
+    }
+    // The document's invisible anchor stays first.
+    if (delta < 0 && parent->child(row - 1)->item() && parent->child(row - 1)->item()->type() == MD::ItemType::Anchor) {
+        return false;
+    }
+    if (!isValidMove(item, parent, index)) {
+        return false;
+    }
+    pushCommand(new MoveBlockCommand(item, parent, index, m_model));
+    return true;
+}
+
 bool CommandManager::toggleTaskItem(TreeItem *block)
 {
     TreeItem *item = block && block->type() == MDOptions::ElementType::ListItem ? block : (block ? block->parent() : nullptr);

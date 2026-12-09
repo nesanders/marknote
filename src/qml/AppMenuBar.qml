@@ -122,10 +122,28 @@ Controls.MenuBar {
             onTriggered: root.field.selectAll()
         }
         Controls.MenuSeparator {}
-        Controls.MenuItem { action: root.actions.heading1 }
-        Controls.MenuItem { action: root.actions.heading2 }
-        Controls.MenuItem { action: root.actions.heading3 }
-        Controls.MenuItem { action: root.actions.heading4 }
+        Controls.Menu {
+            title: KI18n.i18nc("@title:menu", "Format")
+            Controls.MenuItem { action: root.actions.bold }
+            Controls.MenuItem { action: root.actions.italic }
+            Controls.MenuItem { action: root.actions.strikethrough }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: root.actions.paragraph }
+            Controls.MenuItem { action: root.actions.heading1 }
+            Controls.MenuItem { action: root.actions.heading2 }
+            Controls.MenuItem { action: root.actions.heading3 }
+            Controls.MenuItem { action: root.actions.heading4 }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: root.actions.bulletList }
+            Controls.MenuItem { action: root.actions.numberedList }
+            Controls.MenuItem { action: root.actions.checklist }
+            Controls.MenuItem { action: root.actions.quoteBlock }
+            Controls.MenuItem { action: root.actions.codeBlock }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: root.actions.moveBlockUp }
+            Controls.MenuItem { action: root.actions.moveBlockDown }
+        }
+        Controls.MenuItem { action: root.actions.insertLink }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.addComment }
         Controls.MenuItem { action: root.actions.suggestEdit }

@@ -99,6 +99,13 @@ public:
     Q_INVOKABLE bool toggleTaskItem(TreeItem *block);
     /// Whether the list item of @p block is a checklist item.
     Q_INVOKABLE bool isTaskItem(TreeItem *block) const;
+    /// The kind of list the text block @p block is in: -1 none, 0 numbered,
+    /// 1 bulleted, 2 checklist (a task item, however its list is marked).
+    Q_INVOKABLE int listKind(TreeItem *block) const;
+    /// Moves @p block (a list item: the whole item) one place up (delta < 0) or
+    /// down (delta > 0) among its siblings: one undo step. False at the first
+    /// or last place.
+    Q_INVOKABLE bool moveBlockBy(TreeItem *block, int delta);
     Q_INVOKABLE bool isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, int targetIndex);
 
     /// Applies a review operation (docs/review.md: comment, reply, resolve,

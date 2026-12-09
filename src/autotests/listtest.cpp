@@ -198,6 +198,46 @@ private Q_SLOTS:
         d.manager.moveBlocks({d.at(u"c"_s)->parent(), d.at(u"d"_s)->parent()}, top->parent()->parent(), 0);
         QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
     }
+
+    // Ctrl+Alt+Up/Down: a block moves one place among its siblings, undoable.
+    void moveBlockByOnePlace()
+    {
+        Doc d(u"One\n\nTwo\n\nThree\n"_s);
+        QVERIFY(!d.manager.moveBlockBy(d.at(u"One"_s), -1));
+        QVERIFY(!d.manager.moveBlockBy(d.at(u"Three"_s), 1));
+        QVERIFY(d.manager.moveBlockBy(d.at(u"Two"_s), -1));
+        QCOMPARE(d.md(), u"Two\n\nOne\n\nThree\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), u"One\n\nTwo\n\nThree\n"_s);
+        QVERIFY(d.manager.moveBlockBy(d.at(u"One"_s), 1));
+        QCOMPARE(d.md(), u"Two\n\nOne\n\nThree\n"_s);
+        QVERIFY(d.manager.moveBlockBy(d.at(u"One"_s), 1));
+        QCOMPARE(d.md(), u"Two\n\nThree\n\nOne\n"_s);
+        d.manager.undo();
+        d.manager.undo();
+        QCOMPARE(d.md(), u"One\n\nTwo\n\nThree\n"_s);
+    }
+
+    // A list item moves whole (checkbox, sub-items), among its list's items.
+    void moveListItemByOnePlace()
+    {
+        Doc d(u"- [ ] a\n  - [ ] a1\n- [x] b\n- [ ] c\n"_s);
+        QVERIFY(d.manager.moveBlockBy(d.at(u"a"_s), 1));
+        QCOMPARE(d.md(), u"- [x] b\n- [ ] a\n  - [ ] a1\n- [ ] c\n"_s);
+        QVERIFY(d.manager.moveBlockBy(d.at(u"c"_s), -1));
+        QCOMPARE(d.md(), u"- [x] b\n- [ ] c\n- [ ] a\n  - [ ] a1\n"_s);
+        QVERIFY(!d.manager.moveBlockBy(d.at(u"b"_s), -1));
+    }
+
+    void listKinds()
+    {
+        Doc d(u"Para\n\n1. num\n\n- bullet\n\n- [ ] task\n\n1. [x] numtask\n"_s);
+        QCOMPARE(d.manager.listKind(d.at(u"Para"_s)), -1);
+        QCOMPARE(d.manager.listKind(d.at(u"num"_s)), 0);
+        QCOMPARE(d.manager.listKind(d.at(u"bullet"_s)), 1);
+        QCOMPARE(d.manager.listKind(d.at(u"task"_s)), 2);
+        QCOMPARE(d.manager.listKind(d.at(u"numtask"_s)), 2);
+    }
 };
 
 QTEST_MAIN(ListTest)

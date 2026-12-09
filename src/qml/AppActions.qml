@@ -24,6 +24,9 @@ QtObject {
     readonly property url noteUrl: NavigationController.noteFullPath
     readonly property bool hasNotebook: NavigationController.notebookPath.length > 0
 
+    // Editing commands work on the open note in the rich editor, when it can be edited.
+    readonly property bool canFormat: hasNote && !NavigationController.sourceMode && !EditorActions.viewing
+
     function notesPage(): var {
         return root.window.findPage("NotesPage");
     }
@@ -248,7 +251,7 @@ QtObject {
         tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 1")
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+1"
-        enabled: root.hasNote && !NavigationController.sourceMode
+        enabled: root.canFormat
         onTriggered: root.editorPage()?.setHeadingLevel(1)
     }
 
@@ -257,7 +260,7 @@ QtObject {
         tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 2")
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+2"
-        enabled: root.hasNote && !NavigationController.sourceMode
+        enabled: root.canFormat
         onTriggered: root.editorPage()?.setHeadingLevel(2)
     }
 
@@ -266,7 +269,7 @@ QtObject {
         tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 3")
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+3"
-        enabled: root.hasNote && !NavigationController.sourceMode
+        enabled: root.canFormat
         onTriggered: root.editorPage()?.setHeadingLevel(3)
     }
 
@@ -275,8 +278,118 @@ QtObject {
         tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 4")
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+4"
-        enabled: root.hasNote && !NavigationController.sourceMode
+        enabled: root.canFormat
         onTriggered: root.editorPage()?.setHeadingLevel(4)
+    }
+
+    property Kirigami.Action paragraph: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Paragraph")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a plain paragraph")
+        icon.name: "format-text-paragraph"
+        shortcut: "Ctrl+Alt+0"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.setHeadingLevel(0)
+    }
+
+    property Kirigami.Action bulletList: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Bulleted List")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a bulleted list item, or a paragraph again")
+        icon.name: "format-list-unordered"
+        shortcut: "Ctrl+Shift+8"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.setListKind(1, true)
+    }
+
+    property Kirigami.Action numberedList: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Numbered List")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a numbered list item, or a paragraph again")
+        icon.name: "format-list-ordered"
+        shortcut: "Ctrl+Shift+7"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.setListKind(0, true)
+    }
+
+    property Kirigami.Action checklist: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Checklist")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a checklist item, or a paragraph again")
+        icon.name: "view-list-details"
+        shortcut: "Ctrl+Shift+9"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.setListKind(2, true)
+    }
+
+    property Kirigami.Action quoteBlock: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Quote")
+        tooltip: KI18n.i18nc("@info:tooltip", "Quote the block, or take it out of the quote")
+        icon.name: "format-text-blockquote"
+        shortcut: "Ctrl+Shift+."
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.toggleQuote()
+    }
+
+    property Kirigami.Action codeBlock: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Code Block")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a code block, or a paragraph again")
+        icon.name: "format-text-code"
+        shortcut: "Ctrl+Shift+C"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.toggleCodeBlock()
+    }
+
+    property Kirigami.Action moveBlockUp: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Move Block Up")
+        tooltip: KI18n.i18nc("@info:tooltip", "Move the block up one place")
+        icon.name: "go-up"
+        shortcut: "Ctrl+Alt+Up"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.moveBlockBy(-1)
+    }
+
+    property Kirigami.Action moveBlockDown: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Move Block Down")
+        tooltip: KI18n.i18nc("@info:tooltip", "Move the block down one place")
+        icon.name: "go-down"
+        shortcut: "Ctrl+Alt+Down"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.moveBlockBy(1)
+    }
+
+    // Inline formatting and links
+
+    property Kirigami.Action bold: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Bold")
+        tooltip: KI18n.i18nc("@info:tooltip", "Bold the selected text")
+        icon.name: "format-text-bold"
+        shortcut: StandardKey.Bold
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.toggleBold()
+    }
+
+    property Kirigami.Action italic: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Italic")
+        tooltip: KI18n.i18nc("@info:tooltip", "Italicise the selected text")
+        icon.name: "format-text-italic"
+        shortcut: StandardKey.Italic
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.toggleItalic()
+    }
+
+    property Kirigami.Action strikethrough: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Strikethrough")
+        tooltip: KI18n.i18nc("@info:tooltip", "Strike through the selected text")
+        icon.name: "format-text-strikethrough"
+        shortcut: "Ctrl+Shift+X"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.toggleStrikethrough()
+    }
+
+    property Kirigami.Action insertLink: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Insert Link…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Insert a link, with the selected text as its text")
+        icon.name: "insert-link-symbolic"
+        shortcut: "Ctrl+K"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.insertLink()
     }
 
     // Comments and suggested edits (docs/review.md)
