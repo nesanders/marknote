@@ -1265,10 +1265,6 @@ EditPage {
 
             ToolButton {
                 id: boldButton
-                Shortcut {
-                    sequence: StandardKey.Bold
-                    onActivated: boldButton.clicked()
-                }
                 icon.name: "format-text-bold"
                 text: KI18n.i18nc("@action:button", "Bold")
                 display: AbstractButton.IconOnly
@@ -1278,19 +1274,15 @@ EditPage {
 
                 checked: currentSpan.type == MDOptions.InlineStyle.Strong
 
-                onClicked: toggleInlineStyle(MDOptions.InlineStyle.Strong)
+                onClicked: root.toggleBold()
 
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Bold (Ctrl+B)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
 
             ToolButton {
                 id: italicButton
-                Shortcut {
-                    sequence: StandardKey.Italic
-                    onActivated: italicButton.clicked()
-                }
                 icon.name: "format-text-italic"
                 text: KI18n.i18nc("@action:button", "Italic")
                 display: AbstractButton.IconOnly
@@ -1300,9 +1292,9 @@ EditPage {
 
                 checked: currentSpan.type == MDOptions.InlineStyle.Emphasis
 
-                onClicked: toggleInlineStyle(MDOptions.InlineStyle.Emphasis)
+                onClicked: root.toggleItalic()
 
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Italic (Ctrl+I)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1317,9 +1309,9 @@ EditPage {
 
                 checked: currentSpan.type == MDOptions.InlineStyle.Strikethrough
 
-                onClicked: toggleInlineStyle(MDOptions.InlineStyle.Strikethrough)
+                onClicked: root.toggleStrikethrough()
 
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Strikethrough (Ctrl+Shift+X)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1388,61 +1380,33 @@ EditPage {
                 icon.name: "format-list-unordered"
                 text: KI18n.i18nc("@action:button", "Bulleted List")
                 display: AbstractButton.IconOnly
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Bulleted List (Ctrl+Shift+8)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 focusPolicy: Qt.NoFocus
-                onClicked: {
-                    let block = richdochandler.treeModel.focusedBlock();
-                    if (!block) return;
-                    if (CommandManager.isTaskItem(block)) {
-                        CommandManager.toggleTaskItem(block); // a checklist item: back to a bullet
-                    } else if (CommandManager.isListItem(block)) {
-                        CommandManager.changeListType(block, 1);
-                    } else {
-                        CommandManager.transformToList(block, false, 1, activeTextArea.text);
-                    }
-                }
+                onClicked: root.setListKind(1, false)
             }
 
             ToolButton {
                 icon.name: "format-list-ordered"
                 text: KI18n.i18nc("@action:button", "Numbered List")
                 display: AbstractButton.IconOnly
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Numbered List (Ctrl+Shift+7)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 focusPolicy: Qt.NoFocus
-                onClicked: {
-                    let block = richdochandler.treeModel.focusedBlock();
-                    if (!block) return;
-                    if (CommandManager.isListItem(block)) {
-                        CommandManager.changeListType(block, 0);
-                    } else {
-                        CommandManager.transformToList(block, true, 1, activeTextArea.text);
-                    }
-                }
+                onClicked: root.setListKind(0, false)
             }
 
             ToolButton {
                 icon.name: "view-list-details"
                 text: KI18n.i18nc("@action:button", "Checklist Item (on/off)")
                 display: AbstractButton.IconOnly
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Checklist Item, on/off (Ctrl+Shift+9)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 focusPolicy: Qt.NoFocus
-                onClicked: {
-                    let block = richdochandler.treeModel.focusedBlock();
-                    if (!block) return;
-                    if (CommandManager.isListItem(block)) {
-                        // This item only: a checkbox item, or back to a bullet.
-                        CommandManager.toggleTaskItem(block);
-                    } else {
-                        CommandManager.transformToList(block, false, 1, activeTextArea.text);
-                        CommandManager.transformToChecklist(block, false, activeTextArea.text);
-                    }
-                }
+                onClicked: root.setListKind(2, false)
             }
         }
     }
@@ -1457,14 +1421,9 @@ EditPage {
                 display: AbstractButton.IconOnly
                 focusPolicy: Qt.NoFocus
                 enabled: !!activeTextArea
-                onClicked: {
-                    saveInsertTarget();
-                    linkDialog.linkText = insertTargetSelectedText;
-                    linkDialog.linkUrl = "";
-                    linkDialog.open();
-                }
+                onClicked: root.insertLink()
 
-                ToolTip.text: text
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Insert link (Ctrl+K)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1539,6 +1498,117 @@ EditPage {
         }
     }
 
+    // Shortcuts and menu commands (AppActions): the same code paths as the toolbar.
+
+    function toggleBold(): void {
+        toggleInlineStyle(MDOptions.InlineStyle.Strong);
+    }
+
+    function toggleItalic(): void {
+        toggleInlineStyle(MDOptions.InlineStyle.Emphasis);
+    }
+
+    function toggleStrikethrough(): void {
+        toggleInlineStyle(MDOptions.InlineStyle.Strikethrough);
+    }
+
+    function insertLink(): void {
+        if (!activeTextArea) {
+            return;
+        }
+        saveInsertTarget();
+        linkDialog.linkText = insertTargetSelectedText;
+        linkDialog.linkUrl = "";
+        linkDialog.open();
+    }
+
+    /// Makes the block a list item of @p kind (0 numbered, 1 bulleted, 2 checklist).
+    /// With @p toggle, a block that already is that kind goes back to a paragraph.
+    function setListKind(kind: int, toggle: bool): void {
+        const block = richdochandler.treeModel ? richdochandler.treeModel.focusedBlock() : null;
+        if (!block || !activeTextArea) {
+            return;
+        }
+        if (toggle && CommandManager.listKind(block) === kind) {
+            CommandManager.convertToParagraph(block, activeTextArea.cursorPosition);
+            return;
+        }
+        if (kind === 1) {
+            if (CommandManager.isTaskItem(block)) {
+                CommandManager.toggleTaskItem(block); // a checklist item: back to a bullet
+            } else if (CommandManager.isListItem(block)) {
+                CommandManager.changeListType(block, 1);
+            } else {
+                CommandManager.transformToList(block, false, 1, activeTextArea.text);
+            }
+        } else if (kind === 0) {
+            if (CommandManager.isListItem(block)) {
+                CommandManager.changeListType(block, 0);
+            } else {
+                CommandManager.transformToList(block, true, 1, activeTextArea.text);
+            }
+        } else if (CommandManager.isListItem(block)) {
+            // This item only: a checkbox item, or back to a bullet.
+            CommandManager.toggleTaskItem(block);
+        } else {
+            CommandManager.transformToList(block, false, 1, activeTextArea.text);
+            CommandManager.transformToChecklist(block, false, activeTextArea.text);
+        }
+    }
+
+    /// Wraps the block in a quote, or takes it out of one.
+    function toggleQuote(): void {
+        const block = richdochandler.treeModel ? richdochandler.treeModel.focusedBlock() : null;
+        if (!block || !activeTextArea || CommandManager.isListItem(block)) {
+            return;
+        }
+        const pos = activeTextArea.cursorPosition;
+        if (block.parent && block.parent.data.type === MDOptions.ElementType.Blockquote) {
+            if (!CommandManager.convertToParagraph(block, pos)) {
+                CommandManager.moveOutsideBlockquote(block, pos);
+            }
+        } else if (block.data.type === MDOptions.ElementType.Paragraph || block.data.type === MDOptions.ElementType.Heading) {
+            CommandManager.transformToBlockquote(block, 1, activeTextArea.text);
+        }
+    }
+
+    /// Turns a paragraph into a code block, or a code block into paragraphs.
+    function toggleCodeBlock(): void {
+        const block = richdochandler.treeModel ? richdochandler.treeModel.focusedBlock() : null;
+        if (!block || !activeTextArea) {
+            return;
+        }
+        const type = block.data.type;
+        const parent = block.parent;
+        const row = parent ? parent.children.indexOf(block) : -1;
+        if (type === MDOptions.ElementType.Code) {
+            CommandManager.parseBlock(block, String(block.data.text || ""));
+        } else if (type === MDOptions.ElementType.Paragraph || type === MDOptions.ElementType.Heading) {
+            const text = activeTextArea.text;
+            const fence = text.indexOf("```") >= 0 ? "````" : "```";
+            CommandManager.parseBlock(block, fence + "\n" + text + "\n" + fence);
+        } else {
+            return;
+        }
+        // Keep the caret in the new block, so the shortcut toggles back.
+        if (parent && row >= 0 && row < parent.children.length) {
+            richdochandler.treeModel.requestFocus(parent.children[row], 0);
+        }
+    }
+
+    /// Moves the block one place up (delta -1) or down (1) among its siblings.
+    function moveBlockBy(delta: int): void {
+        const model = richdochandler.treeModel;
+        const block = model ? model.focusedBlock() : null;
+        if (!block) {
+            return;
+        }
+        const pos = model.focusedBlockCursorPos();
+        if (CommandManager.moveBlockBy(block, delta)) {
+            model.requestFocus(block, pos);
+        }
+    }
+
     function setHeadingLevel(level: int) {
         if (!activeTextArea) {
             return;
@@ -1588,7 +1658,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 0
                 onClicked: setHeadingLevel(0)
-                ToolTip.text: KI18n.i18nc("@item:inmenu no heading", "Paragraph")
+                ToolTip.text: KI18n.i18nc("@item:inmenu no heading", "Paragraph (Ctrl+Alt+0)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1599,7 +1669,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 1
                 onClicked: setHeadingLevel(1)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 1 (largest)", "Heading 1")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 1 (largest)", "Heading 1 (Ctrl+Alt+1)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1610,7 +1680,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 2
                 onClicked: setHeadingLevel(2)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 2", "Heading 2")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 2", "Heading 2 (Ctrl+Alt+2)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1621,7 +1691,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 3
                 onClicked: setHeadingLevel(3)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 3", "Heading 3")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 3", "Heading 3 (Ctrl+Alt+3)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1632,7 +1702,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 4
                 onClicked: setHeadingLevel(4)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 4", "Heading 4")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 4", "Heading 4 (Ctrl+Alt+4)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }

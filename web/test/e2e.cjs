@@ -370,6 +370,73 @@ async function demoPhone(browser, errors) {
     await ctx.close();
 }
 
+async function demoHeadingKeys(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    await page.locator('.cm-line', { hasText: 'Mobile layout' }).click();
+    const line = () => page.locator('.cm-line', { hasText: 'Mobile layout' }).first().textContent();
+    const on = async (n) => ((await page.locator(`[title="Heading ${n} (Ctrl+Alt+${n})"]`).getAttribute('class')) ?? '').includes('active') ? 'true' : 'false';
+    for (const n of [1, 2, 3, 4, 1, 4]) {
+        await page.keyboard.press('Control+Alt+' + n);
+        await page.waitForTimeout(150);
+        assert.equal(await on(n), 'true', `H${n} on after Ctrl+Alt+${n}`);
+        for (const other of [1, 2, 3, 4].filter((m) => m !== n)) assert.notEqual(await on(other), 'true');
+        assert.match(await line(), new RegExp('^#{' + n + '} Mobile layout'));
+    }
+    await ctx.close();
+}
+
+async function demoFormatKeys(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    const doc = () => page.evaluate(() => document.querySelector('.cm-content').cmTile.view.state.doc.toString());
+    const lineWith = (t) => page.locator('.cm-line', { hasText: t }).first();
+    const press = async (k) => { await page.keyboard.press(k); await page.waitForTimeout(120); };
+    await lineWith('The tree should feel').click();
+    const text = async (re) => assert.match(await doc(), re);
+    // Lists toggle on the line.
+    await press('Control+Shift+8'); await text(/^- The tree should feel/m);
+    await press('Control+Shift+7'); await text(/^1\. The tree should feel/m);
+    await press('Control+Shift+9'); await text(/^- \[ \] The tree should feel/m);
+    await press('Control+Shift+9'); await text(/^The tree should feel/m);
+    await press('Control+Shift+.'); await text(/^> The tree should feel/m);
+    await press('Control+Shift+.'); await text(/^The tree should feel/m);
+    // Heading and back to a paragraph.
+    await press('Control+Alt+2'); await text(/^## The tree should feel/m);
+    await press('Control+Alt+0'); await text(/^The tree should feel/m);
+    // Strikethrough on a selection.
+    await page.keyboard.press('Home'); await page.keyboard.press('Shift+End');
+    await press('Control+Shift+x'); await text(/^~~The tree should feel like \*\*Dolphin\*\*: folders first, then notes\.~~/m);
+    await press('Control+z');
+    // Link, then code block and back.
+    await press('Control+k'); await text(/\[The tree should feel like \*\*Dolphin\*\*: folders first, then notes\.\]\(https:\/\/\)/);
+    await press('Control+z');
+    await press('Control+Alt+c'); await text(/```\nThe tree should feel[^\n]*\n```/);
+    await press('Control+Alt+c'); await text(/^The tree should feel like/m);
+    // Move the block down and up.
+    const order = async () => { const d = await doc(); return d.indexOf('The tree should feel') - d.indexOf('Open questions'); };
+    const before = await order();
+    await press('Control+Alt+ArrowDown');
+    assert.ok((await order()) > before, 'moved down');
+    await press('Control+Alt+ArrowUp');
+    assert.equal(await order(), before);
+    await ctx.close();
+}
+
 async function demoBlockHandles(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1680,7 +1747,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
