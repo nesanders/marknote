@@ -1632,7 +1632,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 4
                 onClicked: setHeadingLevel(4)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 4", "Heading 4")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 4", "Heading 4 (Ctrl+Alt+4)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }

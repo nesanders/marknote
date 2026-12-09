@@ -270,6 +270,15 @@ QtObject {
         onTriggered: root.editorPage()?.setHeadingLevel(3)
     }
 
+    property Kirigami.Action heading4: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Heading 4")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 4")
+        icon.name: "format-text-heading"
+        shortcut: "Ctrl+Alt+4"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.setHeadingLevel(4)
+    }
+
     // Comments and suggested edits (docs/review.md)
 
     property Kirigami.Action addComment: Kirigami.Action {

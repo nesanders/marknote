@@ -383,11 +383,11 @@ async function demoHeadingKeys(browser, errors) {
     await page.locator('.cm-line', { hasText: 'Mobile layout' }).click();
     const line = () => page.locator('.cm-line', { hasText: 'Mobile layout' }).first().textContent();
     const on = async (n) => ((await page.locator(`[title="Heading ${n} (Ctrl+Alt+${n})"]`).getAttribute('class')) ?? '').includes('active') ? 'true' : 'false';
-    for (const n of [1, 2, 3, 1, 3]) {
+    for (const n of [1, 2, 3, 4, 1, 4]) {
         await page.keyboard.press('Control+Alt+' + n);
         await page.waitForTimeout(150);
         assert.equal(await on(n), 'true', `H${n} on after Ctrl+Alt+${n}`);
-        for (const other of [1, 2, 3].filter((m) => m !== n)) assert.notEqual(await on(other), 'true');
+        for (const other of [1, 2, 3, 4].filter((m) => m !== n)) assert.notEqual(await on(other), 'true');
         assert.match(await line(), new RegExp('^#{' + n + '} Mobile layout'));
     }
     await ctx.close();

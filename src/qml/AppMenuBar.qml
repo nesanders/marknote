@@ -125,6 +125,7 @@ Controls.MenuBar {
         Controls.MenuItem { action: root.actions.heading1 }
         Controls.MenuItem { action: root.actions.heading2 }
         Controls.MenuItem { action: root.actions.heading3 }
+        Controls.MenuItem { action: root.actions.heading4 }
         Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.addComment }
         Controls.MenuItem { action: root.actions.suggestEdit }
