@@ -81,6 +81,45 @@ takes a note back to an older state:
 The note view never replaces the editor's text while it has typing that is not
 saved yet. When it does take a new text, it changes only the part that differs.
 
+## Desktop app
+
+The desktop app syncs whole notebook folders (src/sync/syncengine.cpp) and
+follows the same rules:
+
+- A sync replaces or trashes a local file only if it still has the content the
+  sync read when it started. A note saved during a sync keeps its text; the
+  next sync sends or merges it.
+- For an hour after this device sends a file, a listing that still shows the
+  version it replaced (or does not show a new file yet) is checked against the
+  file itself on Drive. A lagging listing is not taken for a change or deletion
+  made elsewhere.
+- The content both sides had at the last sync is kept next to the sync state
+  (`.marknote/sync/<state>.json.base/`, never synced; encrypted in encrypted
+  notebooks). When both sides changed a note, it is merged three-way with the
+  same rules as above: different lines merge, the review data line merges by
+  content, and only overlapping edits keep the other version as
+  `Name (conflict yyyy-MM-dd HHmm).md`, with this device's text in place.
+  Notes last synced before this existed have no base yet, so their first
+  conflict still makes a copy.
+- If a sync changes the open note while it has typing that is not saved yet,
+  the changes are merged into the editor as one undo step. If they overlap,
+  the typing stays and the version on disk is saved as a separate note.
+- A Google Docs link rewrites the note only when its text or link data changes,
+  not when only the Doc's revision or sync time does.
+
+Version History… is in the notes list's context menu and the Note menu.
+Versions kept on this computer are stored in
+`~/.local/share/marknote/history/<notebook hash>/<note id>/`, by the note's
+front-matter id (so history follows renames). They are kept before a save that
+changes the text (at most one every 10 minutes while typing), before a sync
+replaces or merges the text, before a restore, and before a Google Doc changes
+the text, with the same limits (50 per note; older than 30 days dropped except
+the newest 5). In an encrypted notebook they are stored encrypted, and
+encrypting a notebook encrypts the versions kept before. Notebooks synced with
+Google Drive also list Drive's revisions. Restore replaces the note's text
+(front matter is kept) as one undo step if the note is open; the current text
+is kept as a version first.
+
 ## Version history
 
 The note menu has **Version History…**. It lists versions newest first, from
