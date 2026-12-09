@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 //
 // Offline cache on this device: note contents by file id, the last listing of
-// each notebook, and edits waiting to be uploaded. Nothing here is shared.
+// each notebook, edits waiting to be uploaded, and each note's history on this
+// device (versions it uploaded, snapshots of earlier texts: docs/sync.md).
+// Nothing here is shared.
 
-const STORES = ['content', 'listings', 'outbox'];
+const STORES = ['content', 'listings', 'outbox', 'history'];
 
 export class MemoryStore {
     constructor() {
@@ -30,7 +32,7 @@ export class MemoryStore {
 export class IdbStore {
     constructor(name = 'marknote') {
         this.ready = new Promise((resolve, reject) => {
-            const req = indexedDB.open(name, 1);
+            const req = indexedDB.open(name, 2);
             req.onupgradeneeded = () => {
                 for (const s of STORES) {
                     if (!req.result.objectStoreNames.contains(s)) req.result.createObjectStore(s);

@@ -142,6 +142,30 @@ export class DriveApi {
         return res.blob();
     }
 
+    /**
+     * The file's revisions on Drive, oldest first: [{id, modifiedTime,
+     * lastModifyingUser: {displayName}, size, keepForever}]. Drive keeps
+     * unpinned revisions for about 30 days (at most 100).
+     */
+    async listRevisions(fileId) {
+        const out = [];
+        let pageToken = '';
+        do {
+            const query = { fields: 'nextPageToken,revisions(id,modifiedTime,lastModifyingUser(displayName),size,keepForever)', pageSize: '200' };
+            if (pageToken) query.pageToken = pageToken;
+            const r = await this.request('GET', `/drive/v3/files/${encodeURIComponent(fileId)}/revisions`, { query });
+            out.push(...(r.revisions ?? []));
+            pageToken = r.nextPageToken ?? '';
+        } while (pageToken);
+        return out;
+    }
+
+    /** One revision's content, as text. */
+    async getRevisionText(fileId, revisionId) {
+        const res = await this.request('GET', `/drive/v3/files/${encodeURIComponent(fileId)}/revisions/${encodeURIComponent(revisionId)}`, { query: { alt: 'media' }, raw: true });
+        return res.text();
+    }
+
     async getMeta(fileId) {
         return this.request('GET', `/drive/v3/files/${encodeURIComponent(fileId)}`, { query: { fields: FIELDS } });
     }

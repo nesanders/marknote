@@ -967,6 +967,62 @@ async function demoEditingMarkers(browser, errors) {
     await ctx.close();
 }
 
+async function demoVersionHistory(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Weekly sync")');
+    await setMode(page, 'Editing');
+    const id = await page.evaluate(() => window.marknoteDemo.drive.findByPath('Marknote/Projects/Weekly sync.md').id);
+    const onDrive = () => page.evaluate((i) => window.marknoteDemo.drive.nodes.get(i).content, id);
+    const original = await onDrive();
+    await page.click('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n4. Demo the web app');
+    for (let i = 0; i < 40 && !/Demo the web app/.test(await onDrive()); ++i) await page.waitForTimeout(150);
+    assert.match(await onDrive(), /4\. Demo the web app/);
+
+    // The desktop changes another line meanwhile: the next save merges it into the editor.
+    await page.evaluate((i) => {
+        const d = window.marknoteDemo.drive;
+        d.externalEdit(i, d.nodes.get(i).content.replace('1. Status', '1. Status round'), { user: 'Alex (desktop)' });
+    }, id);
+    await page.keyboard.type(' together');
+    await page.waitForSelector('.toast:has-text("both changes are in it")');
+    await page.waitForFunction(() => document.querySelector('.cm-content').textContent.includes('Status round'));
+    assert.match(await page.textContent('.cm-content'), /Demo the web app together/);
+    assert.match(await onDrive(), /1\. Status round[\s\S]*Demo the web app together/);
+
+    // Version History, from the note's menu.
+    await page.click('.note-panel .toolbar [aria-label="Note actions"]');
+    await page.getByRole('menuitem', { name: 'Version History…' }).click();
+    await page.waitForSelector('.history-dialog .history-item');
+    const sources = await page.locator('.history-item .history-source').allTextContents();
+    assert.ok(sources.some((t) => t.includes('Google Drive · Alex (desktop)')), sources.join(' | '));
+    assert.ok(sources.some((t) => t.startsWith('This device')), sources.join(' | '));
+    // The oldest version is the note as it was: its changes against the current text.
+    await page.locator('.history-item').last().click();
+    await page.waitForSelector('.history-diff .diff-del');
+    assert.match(await page.textContent('.history-diff'), /Demo the web app together/);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'history-web.png') });
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
+    assert.equal((await page.textContent('.history-text')).trim(), original.trim());
+    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    await page.waitForSelector('.history-dialog', { state: 'detached' });
+    await page.waitForSelector('.toast:has-text("Restored the version")');
+    for (let i = 0; i < 40 && (await onDrive()) !== original; ++i) await page.waitForTimeout(150);
+    assert.equal(await onDrive(), original);
+    await page.waitForFunction(() => !document.querySelector('.cm-content').textContent.includes('Demo the web app'));
+    // Undoable: the text before restoring is a version too.
+    await page.click('.note-panel .toolbar [aria-label="Note actions"]');
+    await page.getByRole('menuitem', { name: 'Version History…' }).click();
+    await page.waitForSelector('.history-item:has-text("Before restoring a version")');
+    await page.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await ctx.close();
+}
+
 async function demoPages(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 } });
     const page = await ctx.newPage();
@@ -1551,20 +1607,35 @@ async function realMode(browser, errors) {
     await page.waitForTimeout(600);
     assert.match(google.byName('Plan.md').content, /- \[x\] Ship the web app/);
 
-    // Edited on another device meanwhile: both versions are kept.
+    // Edited on another device meanwhile, elsewhere in the note: merged.
     const plan = google.byName('Plan.md');
+    const md5 = (t) => require('node:crypto').createHash('md5').update(t).digest('hex');
     plan.content = plan.content.replace('# Plan', '# Plan (desktop edit)');
-    plan.md5Checksum = 'changed-elsewhere';
+    plan.md5Checksum = md5(plan.content);
     await setMode(page, 'Editing');
     await page.click('.cm-content');
     await page.keyboard.press('Control+End');
     await page.keyboard.type('\nPhone edit');
     await setMode(page, 'Viewing');
-    await page.waitForSelector('.toast.warning');
+    await page.waitForSelector('.toast:has-text("both changes are in it")');
+    assert.match(google.byName('Plan.md').content, /# Plan \(desktop edit\)[\s\S]*Phone edit/);
+    await page.waitForSelector('.rendered h1:has-text("desktop edit")');
+    assert.ok(![...google.nodes.values()].some((n) => n.name.includes('(conflict')));
+
+    // The same lines edited on both: the phone's text stays, the desktop's is the copy.
+    plan.content = plan.content.replace('Phone edit', 'Desktop rewrite');
+    plan.md5Checksum = md5(plan.content);
+    await setMode(page, 'Editing');
+    await page.click('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' again');
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.toast.warning:has-text("Your version stays here")');
     const copy = [...google.nodes.values()].find((n) => /^Plan \(conflict .*\)\.md$/.test(n.name));
     assert.ok(copy, 'conflict copy created');
-    assert.match(copy.content, /Phone edit/);
-    assert.match(google.byName('Plan.md').content, /desktop edit/);
+    assert.match(copy.content, /Desktop rewrite/);
+    assert.match(google.byName('Plan.md').content, /Phone edit\s*again/);
+    assert.match(await page.textContent('.rendered'), /Phone edit\s*again/);
     await shot(page, 'real-conflict');
 
     // New note goes to Drive with front matter.
@@ -1609,7 +1680,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

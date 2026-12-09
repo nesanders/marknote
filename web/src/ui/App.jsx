@@ -12,6 +12,7 @@ import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
 import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog, ShareDocDialog } from './dialogs.jsx';
+import { VersionHistory } from './VersionHistory.jsx';
 import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
 import { Tree } from './Tree.jsx';
@@ -338,7 +339,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         const pop = (e) => setScreen(e.state?.screen ?? 'notebooks');
         addEventListener('popstate', pop);
         const authReq = () => setAuthNeeded(!DEMO);
-        const conflicts = (e) => toast(`${e.detail.length} offline edit(s) had changed elsewhere and were saved as conflict copies.`, 'warning');
+        const conflicts = (e) => toast(e.detail.length === 1
+            ? `“${library.items.get(e.detail[0].id) ? e.detail[0].title.replace(/ \(conflict [^)]*\)$/, '') : 'A note'}” was also changed on another device while you were offline. Your version stays in the note; the other device’s version was saved as “${e.detail[0].title}”.`
+            : `${e.detail.length} notes were also changed on another device while you were offline. Your versions stay in the notes; the other device’s versions were saved as conflict copies.`, 'warning');
         const replaced = (e) => setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
         library.addEventListener('auth-required', authReq);
         library.addEventListener('conflicts', conflicts);
@@ -677,6 +680,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         <TagEditor noteTitle={item.title} tags={item.tags} allTags={tags} onChange={(t) => library.setTags(item.id, t)} onClose={() => setDialog(null)} />,
     );
     const move = (item) => setDialog(<MovePicker library={library} item={item} onClose={() => setDialog(null)} />);
+    const versionHistory = (item) => setDialog(<VersionHistory library={library} item={item} toast={toast} onClose={() => setDialog(null)} />);
 
     // The file on drive.google.com, where Google's own Share dialog is.
     const driveUrl = (id, isFolder) => (isFolder ? `https://drive.google.com/drive/folders/${id}` : `https://drive.google.com/file/d/${id}/view`);
@@ -738,6 +742,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             { label: 'Set Icon…', icon: 'smile', action: () => pickIcon(item) },
             { label: 'Edit Tags…', icon: 'tag', action: () => editTags(item) },
             { label: 'Copy Link', icon: 'link', action: () => copyLink(item), disabled: library.isLockedNote(item.id) },
+            { label: 'Version History…', icon: 'history', hint: 'Earlier versions: restore one or save it as a copy', action: () => versionHistory(item), disabled: library.isLockedNote(item.id) },
             showInDrive(item.id, false),
             googleDocItem(item),
             copyDocLinkItem(item),

@@ -21,6 +21,7 @@ import { ReviewPanel, openCount } from './ReviewPanel.jsx';
 import { findRef } from './reviewedit.js';
 import { dispatchBody } from './todoedit.js';
 import { publish, syncNote, unlink, linkOf, docUrl } from '../gdocs/sync.js';
+import { theirsOnto } from '../gdocs/diff.js';
 
 const SAVE_DELAY = 1200;
 
@@ -31,6 +32,9 @@ const countOf = (hay, needle) => {
     for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) ++n;
     return n;
 };
+
+/** The toast after a save whose edit overlapped another device's. */
+export const conflictMessage = (copy) => `This note was also changed on another device. Your version stays here; the other device’s version was saved as “${copy.title}”.`;
 
 export function formatCreated(date) {
     if (!date) return '';
@@ -181,6 +185,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     };
 
     // Load (or reload when the note changes underneath, e.g. after a refresh).
+    // Not while there is typing not saved yet. (A refresh never changes the
+    // text of a note with a save on its way: library.applyListing.)
     useEffect(() => {
         let alive = true;
         const current = library.text(item.id);
@@ -212,10 +218,13 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         setStatus('Saving…');
         try {
             const r = await library.saveNote(item.id, full);
-            if (r.conflictCopy) {
-                setStatus('');
-                setText(library.text(item.id));
-                toast(`This note changed on another device. Your edit was saved as “${r.conflictCopy.title}”.`, 'warning');
+            if (r.merged) {
+                takeMerge(body);
+                setStatus('Saved');
+                toast('This note was also changed on another device: both changes are in it now.');
+            } else if (r.conflictCopy) {
+                setStatus('Saved');
+                toast(conflictMessage(r.conflictCopy), 'warning');
             } else if (r.queued) {
                 setStatus('Saved on this device; will upload when online');
             } else {
@@ -228,15 +237,32 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         }
     };
 
-    // Save when leaving the note, the editor, or the page.
+    /**
+     * A save came back merged with another device's edit: their changes go
+     * into the editor as edits (the caret and anything typed since stay).
+     */
+    const takeMerge = (savedBody) => {
+        const merged = library.text(item.id);
+        const view = viewRef.current;
+        if (view) {
+            const doc = view.state.doc.toString();
+            const changes = theirsOnto(savedBody, doc, FM.split(merged ?? '').body).map((h) => ({ from: h.from, to: h.to, insert: h.text }));
+            if (changes.length) view.dispatch({ changes });
+        }
+        if (!pending.current && merged !== undefined) setText(merged);
+    };
+
+    // Save when leaving the note, the editor, or the page (or before a version is restored).
     useEffect(() => {
         const away = () => flush();
         window.addEventListener('pagehide', away);
         library.addEventListener('before-lock', away);
+        library.addEventListener('flush', away);
         document.addEventListener('visibilitychange', away);
         return () => {
             window.removeEventListener('pagehide', away);
-        library.removeEventListener('before-lock', away);
+            library.removeEventListener('before-lock', away);
+            library.removeEventListener('flush', away);
             document.removeEventListener('visibilitychange', away);
             flush();
         };
@@ -273,9 +299,11 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         setText(full);
         try {
             const r = await library.saveNote(item.id, full);
-            if (r.conflictCopy) {
+            if (r.merged) {
                 setText(library.text(item.id));
-                toast(`This note changed on another device. Your change was saved as “${r.conflictCopy.title}”.`, 'warning');
+                toast('This note was also changed on another device: both changes are in it now.');
+            } else if (r.conflictCopy) {
+                toast(conflictMessage(r.conflictCopy), 'warning');
             }
         } catch (err) {
             toast(`Could not save: ${err.message}`, 'error');
