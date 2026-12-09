@@ -402,6 +402,76 @@ bool GoogleDriveBackend::deleteOldVersions(const RemoteFile &file, int *deleted,
     return true;
 }
 
+bool GoogleDriveBackend::stat(const QString &path, const QString &id, RemoteFile *out, bool *exists, QString *error)
+{
+    if (id.isEmpty()) {
+        return false;
+    }
+    QUrl url = apiUrl(u"/drive/v3/files/"_s + id);
+    url.setQuery(u"fields="_s + fileFields + u",trashed"_s);
+    const Reply reply = send("GET", url, {}, {}, error);
+    if (reply.status == 404) {
+        *exists = false;
+        return true;
+    }
+    QJsonObject json;
+    if (!checkJson(reply, &json, u"Looking up “%1”"_s.arg(path), error)) {
+        return false;
+    }
+    *exists = !json.value(u"trashed"_s).toBool();
+    *out = toRemoteFile(json, path);
+    return true;
+}
+
+bool GoogleDriveBackend::listRevisions(const RemoteFile &file, QList<RemoteRevision> *out, QString *error)
+{
+    if (file.id.isEmpty() || file.isFolder) {
+        return true;
+    }
+    QString pageToken;
+    do {
+        QUrl url = apiUrl(u"/drive/v3/files/"_s + file.id + u"/revisions"_s);
+        QUrlQuery query;
+        query.addQueryItem(u"fields"_s, u"nextPageToken,revisions(id,modifiedTime,lastModifyingUser(displayName),size)"_s);
+        query.addQueryItem(u"pageSize"_s, u"200"_s);
+        if (!pageToken.isEmpty()) {
+            query.addQueryItem(u"pageToken"_s, pageToken);
+        }
+        url.setQuery(query);
+        QJsonObject json;
+        if (!checkJson(send("GET", url, {}, {}, error), &json, u"Listing versions of “%1”"_s.arg(file.path), error)) {
+            return false;
+        }
+        for (const QJsonValue &v : json.value(u"revisions"_s).toArray()) {
+            const QJsonObject o = v.toObject();
+            RemoteRevision rev;
+            rev.id = o.value(u"id"_s).toString();
+            rev.modified = QDateTime::fromString(o.value(u"modifiedTime"_s).toString(), Qt::ISODateWithMs);
+            rev.author = o.value(u"lastModifyingUser"_s).toObject().value(u"displayName"_s).toString();
+            // Drive sends int64 values as strings.
+            const QJsonValue size = o.value(u"size"_s);
+            rev.size = size.isString() ? size.toString().toLongLong() : (size.isDouble() ? qint64(size.toDouble()) : -1);
+            if (!rev.id.isEmpty()) {
+                out->append(rev);
+            }
+        }
+        pageToken = json.value(u"nextPageToken"_s).toString();
+    } while (!pageToken.isEmpty());
+    return true;
+}
+
+bool GoogleDriveBackend::downloadRevision(const RemoteFile &file, const QString &revisionId, QByteArray *data, QString *error)
+{
+    QUrl url = apiUrl(u"/drive/v3/files/"_s + file.id + u"/revisions/"_s + QString::fromLatin1(QUrl::toPercentEncoding(revisionId)));
+    url.setQuery(u"alt=media"_s);
+    const Reply reply = send("GET", url, {}, {}, error);
+    if (!checkJson(reply, nullptr, u"Downloading a version of “%1”"_s.arg(file.path), error)) {
+        return false;
+    }
+    *data = reply.body;
+    return true;
+}
+
 bool GoogleDriveBackend::emptyTrash(int *deleted, QString *error)
 {
     // Only this notebook's folders (known from the last listing): never the

@@ -5,6 +5,8 @@
 #include "commandmanager.h"
 #include "gdocsfake.h"
 #include "mdtreemodel.h"
+#include "notehistory.h"
+#include "reviewblock.h"
 #include "sync/googleauth.h"
 #include "sync/syncmanager.h"
 #include "vaults.h"
@@ -333,6 +335,14 @@ void GoogleDocLink::finished()
     }
     QString status = r.status;
     if (r.noteChanged && m_commands) {
+        // Text changed in the Doc: keep the note as it was (Version History).
+        // Not for review data alone (comments, the link's own bookkeeping).
+        if (!m_notePath.isEmpty() && Review::split(m_input).body != Review::split(r.text).body) {
+            NoteHistory::Options options;
+            options.reason = QString::fromLatin1(NoteHistory::Reason::GoogleDocs);
+            const QString path = m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath;
+            NoteHistory::snapshotFile(path, options);
+        }
         const QString label = m_publishing ? i18nc("@action undo", "Share as Google Doc") : i18nc("@action undo", "Sync with Google Docs");
         switch (m_commands->replaceNote(m_input, r.text, label, outcome.parsed)) {
         case CommandManager::ReplaceResult::Applied:

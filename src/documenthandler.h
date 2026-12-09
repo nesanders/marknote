@@ -106,8 +106,16 @@ Q_SIGNALS:
     void moveCursor(int position);
     void selectCursor(int start, int end);
 
+    /// The open note changed on disk (a sync) while it had unsaved edits.
+    /// Both were merged, or, where they overlap, the edits stayed and the
+    /// version on disk was saved as the separate note @p conflictCopy.
+    void externalChangesMerged(const QString &conflictCopy);
+
 protected:
     virtual void reset() = 0;
+    /// The disk version of the open note goes to a separate note (a conflict
+    /// copy, with its own id); its path.
+    static QString keepDiskVersionAsCopy(const QString &notePath, const QString &diskText);
     QTextCursor textCursor() const;
     QTextDocument *textDocument() const;
 

@@ -122,6 +122,10 @@ public:
     /// if it still is @p expected, only re-creating the blocks that changed.
     /// @p parsed: @p markdown parsed beforehand (TreeItem::parseMarkdown, off the main thread), or null.
     ReplaceResult replaceNote(const QString &expected, const QString &markdown, const QString &label, const QSharedPointer<MD::Document> &parsed = {});
+    /// Version History: replace the open note @p notePath with @p markdown as
+    /// one undo step. False if that note is not the one open here (or a block
+    /// being edited is in the way); the caller then rewrites the file.
+    Q_INVOKABLE bool restoreNote(const QString &notePath, const QString &markdown);
 
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.

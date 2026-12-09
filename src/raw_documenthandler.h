@@ -25,12 +25,14 @@ public:
 public Q_SLOTS:
     void load(const QUrl &fileUrl) override;
     void saveAs(const QUrl &fileUrl) override;
+    void reloadFiles(const QList<QUrl> &fileUrls) override;
 
     // Q_SIGNALS:
     // any additional signals can be defined here
 
 private:
     void reset() override;
+    QString m_savedText; ///< the file's text as last loaded or saved
 };
 
 #endif

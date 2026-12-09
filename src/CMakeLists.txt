@@ -47,6 +47,7 @@ ecm_add_qml_module(marknote_static
         qml/TagChip.qml
         qml/IconPickerDialog.qml
         qml/TagEditorDialog.qml
+        qml/VersionHistoryDialog.qml
         qml/GoogleDocShareDialog.qml
         qml/NoteMetaStrip.qml
         qml/NotebookSyncDialog.qml
@@ -142,6 +143,9 @@ ecm_add_qml_module(marknote_static
         crypto/vaults.h crypto/vaults.cpp
         sync/remotebackend.h
         sync/syncengine.h sync/syncengine.cpp
+        sync/textmerge.h sync/textmerge.cpp
+        notehistory.h notehistory.cpp
+        notehistorymodel.h notehistorymodel.cpp
         sync/localfolderbackend.h sync/localfolderbackend.cpp
         sync/googledrivebackend.h sync/googledrivebackend.cpp
         sync/tokenstore.h sync/tokenstore.cpp

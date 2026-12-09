@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "../mdtreemodel/mdtreemodel.h"
+#include "../commands/commandmanager.h"
+#include "../notehistory.h"
 #include "../rich_documenthandler.h"
+#include <QDir>
+#include <QSignalSpy>
 #include <QFile>
 #include <QObject>
 #include <QTemporaryDir>
@@ -72,6 +76,89 @@ private Q_SLOTS:
         handler.treeModel()->setDocument(nullptr);
         handler.saveAs(url);
         QVERIFY(!readFile(path).contains("Some content"));
+    }
+
+    // A sync rewrote the open note while it had unsaved edits: merged, not dropped.
+    void testUnsavedEditsMergeWithChangesOnDisk()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        NoteHistory::setStoreRoot(dir.filePath(u"history"_s));
+        const QString path = dir.filePath(u"note.md"_s);
+        writeFile(path, "# Title\n\nPara one\n\nPara two\n");
+        RichDocumentHandler handler;
+        CommandManager commands;
+        const QUrl url = QUrl::fromLocalFile(path);
+        handler.load(url);
+        QTRY_VERIFY(handler.treeModel()->toMarkdown().contains(u"Para two"_s));
+        commands.setModel(handler.treeModel());
+        handler.setCommandManager(&commands);
+
+        const QString before = handler.treeModel()->toMarkdown();
+        QString edited = before;
+        edited.replace(u"Para one"_s, u"Para one, typed here"_s);
+        QCOMPARE(commands.replaceNote(before, edited, u"typing"_s), CommandManager::ReplaceResult::Applied);
+
+        writeFile(path, "# Title\n\nPara one\n\nPara two, from another device\n");
+        QSignalSpy merged(&handler, &DocumentHandler::externalChangesMerged);
+        handler.reloadFiles({url});
+        QCOMPARE(merged.size(), 1);
+        QCOMPARE(merged.first().first().toString(), QString());
+        const QString now = handler.treeModel()->toMarkdown();
+        QVERIFY2(now.contains(u"Para one, typed here"_s) && now.contains(u"Para two, from another device"_s), qPrintable(now));
+        handler.saveAs(url);
+        QVERIFY(readFile(path).contains("Para one, typed here"));
+        QVERIFY(readFile(path).contains("Para two, from another device"));
+        // One undo step takes the merge back out.
+        commands.undo();
+        QVERIFY(!handler.treeModel()->toMarkdown().contains(u"another device"_s));
+    }
+
+    void testOverlappingUnsavedEditsStayAndDiskVersionIsKept()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        NoteHistory::setStoreRoot(dir.filePath(u"history"_s));
+        const QString path = dir.filePath(u"note.md"_s);
+        writeFile(path, "# Title\n\nPara one\n");
+        RichDocumentHandler handler;
+        CommandManager commands;
+        const QUrl url = QUrl::fromLocalFile(path);
+        handler.load(url);
+        QTRY_VERIFY(handler.treeModel()->toMarkdown().contains(u"Para one"_s));
+        commands.setModel(handler.treeModel());
+        handler.setCommandManager(&commands);
+        const QString before = handler.treeModel()->toMarkdown();
+        QString edited = before;
+        edited.replace(u"Para one"_s, u"Para one, mine"_s);
+        QCOMPARE(commands.replaceNote(before, edited, u"typing"_s), CommandManager::ReplaceResult::Applied);
+
+        writeFile(path, "# Title\n\nPara one, theirs\n");
+        QSignalSpy merged(&handler, &DocumentHandler::externalChangesMerged);
+        handler.reloadFiles({url});
+        QCOMPARE(merged.size(), 1);
+        const QString copy = merged.first().first().toString();
+        QVERIFY(!copy.isEmpty());
+        QVERIFY(handler.treeModel()->toMarkdown().contains(u"Para one, mine"_s));
+        QVERIFY(readFile(path).contains("Para one, mine"));
+        QVERIFY(readFile(copy).contains("Para one, theirs"));
+    }
+
+    void testReloadWithoutEditsShowsDisk()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(u"note.md"_s);
+        writeFile(path, "# Title\n\nOld\n");
+        RichDocumentHandler handler;
+        const QUrl url = QUrl::fromLocalFile(path);
+        handler.load(url);
+        QTRY_VERIFY(handler.treeModel()->toMarkdown().contains(u"Old"_s));
+        writeFile(path, "# Title\n\nNew\n");
+        QSignalSpy merged(&handler, &DocumentHandler::externalChangesMerged);
+        handler.reloadFiles({url});
+        QTRY_VERIFY(handler.treeModel()->toMarkdown().contains(u"New"_s));
+        QCOMPARE(merged.size(), 0);
     }
 
     void testSaveToUnloadedUrlKeepsOtherNote()

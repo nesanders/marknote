@@ -75,6 +75,7 @@ EditPage {
     replacesInPlace: !EditorActions.viewing
     document: RichDocumentHandler {
         id: richdochandler
+        commandManager: CommandManager
 
         onError: message => {
             console.error("Error message from document handler", message);

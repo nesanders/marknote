@@ -278,6 +278,19 @@ StatetfulApp.StatefulWindow {
         root.showPassiveNotification(i18nc("@info", "Link copied"));
     }
 
+    /// Version History… of a note (its earlier versions; restore one).
+    function openVersionHistory(path: string, name: string): void {
+        if (!path) {
+            return;
+        }
+        const component = Qt.createComponent("org.kde.marknote", "VersionHistoryDialog");
+        if (component.status !== Component.Ready) {
+            console.error(component.errorString());
+            return;
+        }
+        component.createObject(root, { notePath: path, noteName: name }).open();
+    }
+
     function openTagEditor(url: url, name: string): void {
         const component = Qt.createComponent("org.kde.marknote", "TagEditorDialog");
         if (component.status !== Component.Ready) {

@@ -7,6 +7,8 @@
 
 #include "documenthandler.h"
 #include "vaults.h"
+#include "notemetadata/frontmatter.h"
+#include "sync/syncengine.h"
 
 #include <KColorScheme>
 #include <KLocalizedString>
@@ -372,6 +374,17 @@ void DocumentHandler::slotMouseMovedWithControlReleased()
 }
 
 #include "moc_documenthandler.cpp"
+
+QString DocumentHandler::keepDiskVersionAsCopy(const QString &notePath, const QString &diskText)
+{
+    const QString copy = Sync::SyncEngine::conflictCopyPathFor(notePath);
+    FrontMatter::Split parts = FrontMatter::split(diskText);
+    QString text = diskText;
+    if (parts.present) {
+        text = FrontMatter::join(FrontMatter::setValue(parts.raw, u"id"_s, FrontMatter::newId()), parts.body);
+    }
+    return NoteIO::write(copy, text) ? copy : QString();
+}
 
 void DocumentHandler::reloadFiles(const QList<QUrl> &fileUrls)
 {

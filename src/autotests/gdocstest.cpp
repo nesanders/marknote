@@ -209,6 +209,27 @@ private Q_SLOTS:
         QVERIFY(!again.noteChanged);
     }
 
+    // The Doc changes revision without changing its text (typing undone, a
+    // format change): the note is not rewritten, so nothing is written to disk
+    // or sent by the notebook sync for it.
+    void revisionOnlyChangesDoNotRewriteTheNote()
+    {
+        Setup s = setup(Note);
+        FakeApi &api = *s.api;
+        ApiError e;
+        const int at = api.indexOf(s.docId, u"Friday"_s);
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(at, u"next "_s)});
+        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{del(at, at + 5)});
+        api.batchUpdateAs(u"Ben"_s, s.docId,
+                          QJsonArray{req(u"updateTextStyle"_s,
+                                         QJsonObject{{u"range"_s, rng(at, at + 6)}, {u"textStyle"_s, QJsonObject{{u"italic"_s, true}}}, {u"fields"_s, u"italic"_s}})});
+        const SyncResult r = syncNote(s.text, api, opts());
+        QCOMPARE(r.status, u"synced"_s);
+        QVERIFY(!r.noteChanged);
+        QVERIFY(!r.docChanged);
+        QCOMPARE(bodyOf(r.text), bodyOf(s.text));
+    }
+
     void textBothWays()
     {
         Setup s = setup(Note);

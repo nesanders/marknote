@@ -1012,6 +1012,13 @@ Kirigami.ScrollablePage {
                 onTriggered: root._window.openTagEditor(menu.delegateItem.fileUrl, menu.delegateItem.name)
             }
 
+            Kirigami.Action {
+                text: KI18n.i18nc("@action:inmenu", "Version History…")
+                icon.name: "view-history"
+                visible: menu.delegateItem ? !menu.delegateItem.isFolder : false
+                onTriggered: root._window.openVersionHistory(menu.delegateItem.normPath, menu.delegateItem.name)
+            }
+
             Kirigami.Action { separator: true }
 
             Kirigami.Action {

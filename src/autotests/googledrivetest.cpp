@@ -7,6 +7,8 @@
 #include "../sync/googledrivebackend.h"
 #include "../sync/syncengine.h"
 #include "../crypto/vaults.h"
+#include "../notehistory.h"
+#include "../notehistorymodel.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -20,6 +22,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QRegularExpression>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -51,6 +54,8 @@ public:
     int unauthorizedCount = 0;
     bool rejectUploads = false;
     QStringList deletedRevisions; ///< "fileId/revisionId"
+    /// Listings show this instead of the files (a listing that lags behind).
+    std::optional<QHash<QString, Node>> lagging;
     QHttpServer server;
     QTcpServer *tcp = new QTcpServer;
 
@@ -65,15 +70,35 @@ public:
                 return unauthorized();
             }
             QJsonArray revisions;
+            const auto revision = [](const QString &rid, int n, const QByteArray &content) {
+                return QJsonObject{{u"id"_s, rid},
+                                   {u"modifiedTime"_s, QDateTime(QDate(2026, 12, 1), QTime(9, 0), QTimeZone::UTC).addSecs(3600 * n).toString(Qt::ISODateWithMs)},
+                                   {u"lastModifyingUser"_s, QJsonObject{{u"displayName"_s, u"Robin"_s}}},
+                                   {u"size"_s, QString::number(content.size())}}; // int64 as a string, as Drive sends it
+            };
             for (int i = 0; i < nodes[id].oldVersions.size(); ++i) {
-                revisions.append(QJsonObject{{u"id"_s, QString::number(i)}});
+                revisions.append(revision(QString::number(i), i, nodes[id].oldVersions.at(i)));
             }
-            revisions.append(QJsonObject{{u"id"_s, u"head"_s}});
+            revisions.append(revision(u"head"_s, int(nodes[id].oldVersions.size()), nodes[id].content));
             return QHttpServerResponse(QJsonObject{{u"revisions"_s, revisions}});
         });
-        server.route(u"/drive/v3/files/<arg>/revisions/<arg>"_s, Method::Delete, [this](const QString &id, const QString &rev, const QHttpServerRequest &r) {
+        server.route(u"/drive/v3/files/<arg>/revisions/<arg>"_s, Method::Delete | Method::Get, [this](const QString &id, const QString &rev, const QHttpServerRequest &r) {
             if (!guard(r)) {
                 return unauthorized();
+            }
+            if (r.method() == Method::Get) {
+                if (r.query().queryItemValue(u"alt"_s) != u"media"_s) {
+                    return QHttpServerResponse(QHttpServerResponse::StatusCode::BadRequest);
+                }
+                if (rev == u"head"_s) {
+                    return QHttpServerResponse("application/octet-stream"_ba, nodes[id].content);
+                }
+                bool ok = false;
+                const int i = rev.toInt(&ok);
+                if (!ok || i < 0 || i >= nodes[id].oldVersions.size()) {
+                    return QHttpServerResponse(QHttpServerResponse::StatusCode::NotFound);
+                }
+                return QHttpServerResponse("application/octet-stream"_ba, nodes[id].oldVersions.at(i));
             }
             if (rev == u"head"_s) {
                 return QHttpServerResponse(QHttpServerResponse::StatusCode::BadRequest); // Drive refuses this too
@@ -101,6 +126,11 @@ public:
                 return QHttpServerResponse(QHttpServerResponse::StatusCode::NoContent);
             }
             if (r.method() == Method::Get) {
+                if (r.query().queryItemValue(u"alt"_s) != u"media"_s) {
+                    QJsonObject m = meta(id);
+                    m.insert(u"trashed"_s, nodes[id].trashed);
+                    return QHttpServerResponse(m);
+                }
                 return QHttpServerResponse("application/octet-stream"_ba, nodes[id].content);
             }
             const QJsonObject patch = QJsonDocument::fromJson(r.body()).object();
@@ -171,6 +201,7 @@ public:
 
     QHttpServerResponse list(const QHttpServerRequest &r)
     {
+        const QHash<QString, Node> &nodes = lagging ? *lagging : this->nodes;
         const QUrlQuery query(r.url());
         const QString q = query.queryItemValue(u"q"_s, QUrl::FullyDecoded);
         static const QRegularExpression byName(u"^name = '(.*)' and '(.*)' in parents and mimeType = '(.*)' and trashed = false$"_s);
@@ -491,6 +522,105 @@ private Q_SLOTS:
         QVERIFY(!r.ok());
         QVERIFY(r.errors.join(u" "_s).contains(u"Not signed in"_s));
         QCOMPARE(r.changes(), 0);
+    }
+
+    void testRevisions()
+    {
+        FakeDrive drive;
+        const QString a = m_tmp.filePath(u"rev/a"_s);
+        write(a + u"/Note.md"_s, "first\n");
+        QVERIFY(sync(drive, a).ok());
+        write(a + u"/Note.md"_s, "second\n");
+        QVERIFY(sync(drive, a).ok());
+        write(a + u"/Note.md"_s, "third\n");
+        QVERIFY(sync(drive, a).ok());
+
+        const SyncState state = SyncState::load(a + u"/.marknote/sync/gdrive.json"_s);
+        RemoteFile file;
+        file.id = state.ids.value(u"Note.md"_s);
+        file.path = u"Note.md"_s;
+        QVERIFY(!file.id.isEmpty());
+        GoogleDriveBackend backend(u"Marknote/Projects"_s, tokens(), drive.base());
+        QList<RemoteRevision> revisions;
+        QString error;
+        QVERIFY2(backend.listRevisions(file, &revisions, &error), qPrintable(error));
+        QCOMPARE(revisions.size(), 3); // oldest first, the last is the current content
+        QCOMPARE(revisions.first().author, u"Robin"_s);
+        QCOMPARE(revisions.first().size, 6);
+        QVERIFY(revisions.first().modified < revisions.last().modified);
+        QByteArray data;
+        QVERIFY2(backend.downloadRevision(file, revisions.first().id, &data, &error), qPrintable(error));
+        QCOMPARE(data, QByteArray("first\n"));
+        QVERIFY(backend.downloadRevision(file, revisions.last().id, &data, &error));
+        QCOMPARE(data, QByteArray("third\n"));
+        QVERIFY(!backend.downloadRevision(file, u"99"_s, &data, &error));
+    }
+
+    void testHistoryModelShowsDriveVersions()
+    {
+        FakeDrive drive;
+        const QString a = m_tmp.filePath(u"revmodel/a"_s);
+        NoteHistory::setStoreRoot(m_tmp.filePath(u"revmodel/history"_s));
+        QVERIFY(!Vaults::instance()->encryptNotebook(a, u"hunter22"_s).isEmpty());
+        QVERIFY(NoteIO::write(a + u"/Plan.md"_s, u"# Plan\n\nsecret v1\n"_s));
+        QVERIFY(sync(drive, a).ok());
+        QVERIFY(NoteIO::write(a + u"/Plan.md"_s, u"# Plan\n\nsecret v2\n"_s));
+        QVERIFY(sync(drive, a).ok());
+        const QString fileId = SyncState::load(a + u"/.marknote/sync/gdrive.json"_s).ids.value(u"Plan.md"_s);
+        QVERIFY(!fileId.isEmpty());
+
+        const QString base = drive.base();
+        NoteHistoryModel::setRemoteSourceForTesting([this, base, fileId](const QString &, QString *id) {
+            *id = fileId;
+            auto backend = std::make_unique<GoogleDriveBackend>(QString(), tokens(), base);
+            backend->setTimeout(5000);
+            return std::unique_ptr<RemoteBackend>(std::move(backend));
+        });
+        NoteHistoryModel model;
+        model.setNotePath(a + u"/Plan.md"_s);
+        QCOMPARE(model.rowCount(), 1); // the save on this computer
+        QTRY_VERIFY(!model.loadingRemote());
+        QVERIFY2(model.remoteError().isEmpty(), qPrintable(model.remoteError()));
+        QCOMPARE(model.rowCount(), 2); // and Drive's earlier version
+        int driveRow = -1;
+        for (int i = 0; i < model.rowCount(); ++i) {
+            if (model.data(model.index(i), NoteHistoryModel::SourceRole).toString() == u"drive"_s) {
+                driveRow = i;
+            }
+        }
+        QVERIFY(driveRow >= 0);
+        QCOMPARE(model.data(model.index(driveRow), NoteHistoryModel::SourceTextRole).toString(), u"Google Drive · Robin"_s);
+        QSignalSpy loaded(&model, &NoteHistoryModel::textLoaded);
+        QCOMPARE(model.text(driveRow), QString()); // fetched in the background
+        QTRY_COMPARE(loaded.size(), 1);
+        // Stored encrypted on Drive, shown decrypted.
+        QVERIFY(VaultCrypto::isEncryptedNote(QString::fromUtf8(drive.nodes.value(fileId).oldVersions.first())));
+        QCOMPARE(model.text(driveRow), u"# Plan\n\nsecret v1\n"_s);
+        QVERIFY(model.restore(driveRow));
+        QCOMPARE(NoteIO::readText(a + u"/Plan.md"_s), u"# Plan\n\nsecret v1\n"_s);
+        QTRY_VERIFY(!model.loadingRemote()); // read again after the restore
+        NoteHistoryModel::setRemoteSourceForTesting({});
+    }
+
+    void testLaggingListingAfterUpload()
+    {
+        FakeDrive drive;
+        const QString a = m_tmp.filePath(u"lag/a"_s);
+        write(a + u"/Note.md"_s, "v1");
+        QVERIFY(sync(drive, a).ok());
+        const auto before = drive.nodes;
+        write(a + u"/Note.md"_s, "v2");
+        write(a + u"/New.md"_s, "new");
+        QVERIFY(sync(drive, a).ok());
+        // Drive's listing still shows v1 and no New.md: nothing is undone here.
+        drive.lagging = before;
+        const SyncResult r = sync(drive, a);
+        QVERIFY2(r.ok(), qPrintable(r.errors.join(u"; "_s)));
+        QCOMPARE(r.changes(), 0);
+        QCOMPARE(read(a + u"/Note.md"_s), QByteArray("v2"));
+        QCOMPARE(read(a + u"/New.md"_s), QByteArray("new"));
+        drive.lagging.reset();
+        QCOMPARE(sync(drive, a).changes(), 0);
     }
 };
 

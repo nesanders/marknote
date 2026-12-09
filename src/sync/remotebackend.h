@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QHash>
+#include <QList>
 #include <QString>
 
 namespace Sync
@@ -19,6 +20,14 @@ struct RemoteFile {
     QByteArray md5; ///< hex MD5 of the content; empty for folders
     QDateTime modified;
     bool isFolder = false;
+};
+
+/// An earlier version the destination keeps of a file (Drive's revisions).
+struct RemoteRevision {
+    QString id;
+    QDateTime modified;
+    QString author; ///< display name of who saved it, if known
+    qint64 size = -1;
 };
 
 /**
@@ -65,6 +74,39 @@ public:
         Q_UNUSED(deleted)
         Q_UNUSED(error)
         return true;
+    }
+
+    /// Look a file up directly by its id, bypassing the listing (which can lag
+    /// behind on Drive). @p exists false: deleted or in the trash. Returns false
+    /// if the destination cannot do this (its listing is then always current).
+    virtual bool stat(const QString &path, const QString &id, RemoteFile *out, bool *exists, QString *error)
+    {
+        Q_UNUSED(path)
+        Q_UNUSED(id)
+        Q_UNUSED(out)
+        Q_UNUSED(exists)
+        Q_UNUSED(error)
+        return false;
+    }
+
+    /// The versions the destination keeps of a file, oldest first (the last
+    /// one is the current content). Default: none are kept.
+    virtual bool listRevisions(const RemoteFile &file, QList<RemoteRevision> *out, QString *error)
+    {
+        Q_UNUSED(file)
+        Q_UNUSED(out)
+        Q_UNUSED(error)
+        return true;
+    }
+
+    /// The content of one of those versions.
+    virtual bool downloadRevision(const RemoteFile &file, const QString &revisionId, QByteArray *data, QString *error)
+    {
+        Q_UNUSED(file)
+        Q_UNUSED(revisionId)
+        Q_UNUSED(data)
+        *error = QStringLiteral("This destination keeps no earlier versions");
+        return false;
     }
 
     /// Permanently delete what remove() put in this destination's trash (only

@@ -8,6 +8,12 @@
 #include "asyncdocbuilder/asyncdocbuilder.h"
 #include "mdtreemodel/treeitem.h"
 #include "reviewblock.h"
+#include "commands/commandmanager.h"
+#include "crypto/vaults.h"
+#include "notemetadata/frontmatter.h"
+#include "sync/textmerge.h"
+
+#include <KLocalizedString>
 
 #include <QFile>
 #include <QFileInfo>
@@ -393,11 +399,64 @@ QList<QUrl> RichDocumentHandler::heldFiles() const
     return urls;
 }
 
+CommandManager *RichDocumentHandler::commandManager() const
+{
+    return m_commands;
+}
+
+void RichDocumentHandler::setCommandManager(CommandManager *manager)
+{
+    if (m_commands != manager) {
+        m_commands = manager;
+        Q_EMIT commandManagerChanged();
+    }
+}
+
+bool RichDocumentHandler::mergeUnsaved()
+{
+    if (m_fileUrl.isEmpty() || !m_mdTreeModel || m_pendingLoads.contains(m_fileUrl) || !m_savedMarkdown.contains(m_fileUrl)
+        || m_models.value(m_fileUrl) != m_mdTreeModel) {
+        return false;
+    }
+    const QString base = m_savedMarkdown.value(m_fileUrl);
+    const QString ours = m_mdTreeModel->toMarkdown();
+    if (ours == base) {
+        return false; // nothing unsaved: show the file as it is now
+    }
+    const QString path = m_fileUrl.toLocalFile();
+    QString disk;
+    if (NoteIO::read(path, &disk) != NoteIO::Status::Ok) {
+        return false; // locked or gone
+    }
+    const QString theirs = FrontMatter::split(disk).body;
+    if (theirs == base) {
+        return true; // the text on disk did not change: keep editing
+    }
+    const TextMerge::Result merged = TextMerge::mergeNote(base, ours, theirs);
+    if (merged.clean && m_commands && m_commands->model() == m_mdTreeModel) {
+        const auto applied = m_commands->replaceNote(ours, merged.text, i18nc("@action undo", "Changes from Another Device"));
+        if (applied == CommandManager::ReplaceResult::Applied) {
+            m_savedMarkdown.insert(m_fileUrl, theirs); // what the file holds; the next save writes the merge
+            Q_EMIT externalChangesMerged({});
+            return true;
+        }
+    }
+    // Overlapping edits: ours stay here, the version on disk becomes a separate note.
+    const QString copy = keepDiskVersionAsCopy(path, disk);
+    m_savedMarkdown.remove(m_fileUrl);
+    saveAs(m_fileUrl);
+    Q_EMIT externalChangesMerged(copy);
+    return true;
+}
+
 void RichDocumentHandler::reloadFiles(const QList<QUrl> &fileUrls)
 {
     // Drop cached parses of changed files so the next open reads the new text.
     bool current = false;
     for (const QUrl &url : fileUrls) {
+        if (url == m_fileUrl && fileUrls.contains(m_fileUrl) && mergeUnsaved()) {
+            continue; // edits not saved yet: merged with the file, not dropped
+        }
         if (url == m_fileUrl) {
             current = true;
         }

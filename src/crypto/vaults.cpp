@@ -3,6 +3,8 @@
 
 #include "vaults.h"
 
+#include "notehistory.h"
+#include "notemetadata/frontmatter.h"
 #include "notemetadata/notemetadata.h"
 
 #include <marknotesettings.h>
@@ -351,6 +353,11 @@ QString Vaults::encryptNotebook(const QString &notebook, const QString &password
         }
         return VaultCrypto::encryptNote(text, key);
     });
+    // Versions kept before (Version History): encrypted too, never left readable.
+    NoteHistory::rewriteNotebook(nb, [&key](const QByteArray &raw) -> std::optional<QByteArray> {
+        const QString text = QString::fromUtf8(raw);
+        return VaultCrypto::isEncryptedNote(text) ? raw : VaultCrypto::encryptNote(text, key).toUtf8();
+    });
     NoteMetadata::instance()->endRewrite(rewritten);
     return created->recoveryKey;
 }
@@ -407,6 +414,15 @@ bool Vaults::removeEncryption(const QString &notebook, const QString &password)
         NoteMetadata::instance()->endRewrite(rewritten);
         return false;
     }
+    // Versions kept meanwhile: readable again (or gone if they cannot be).
+    NoteHistory::rewriteNotebook(nb, [&key](const QByteArray &raw) -> std::optional<QByteArray> {
+        const QString text = QString::fromUtf8(raw);
+        if (!VaultCrypto::isEncryptedNote(text)) {
+            return raw;
+        }
+        const auto plain = VaultCrypto::decryptNote(text, *key);
+        return plain ? std::optional<QByteArray>(plain->toUtf8()) : std::nullopt;
+    });
     QFile::remove(vaultFile(nb));
     QDir().rmdir(nb + u"/.marknote"_s); // only if nothing else is in it
     {
@@ -455,10 +471,38 @@ QString readText(const QString &path)
     return read(path, &text) == Status::Ok ? text : QString();
 }
 
+namespace
+{
+/// Keep the text a save replaces in the note's history (docs: Version History).
+void keepPrevious(const QString &path, const QString &text, const std::optional<VaultCrypto::Key> &key, const QString &notebook)
+{
+    QFile f(path);
+    if (!f.open(QFile::ReadOnly)) {
+        return;
+    }
+    const QByteArray raw = f.readAll();
+    f.close();
+    const auto previous = NoteHistory::plainText(raw, key);
+    if (!previous || *previous == text) {
+        return;
+    }
+    NoteHistory::Options options;
+    options.throttle = true;
+    options.key = key;
+    options.notebook = notebook;
+    const FrontMatter::Split fm = FrontMatter::split(text);
+    if (fm.present) {
+        options.id = FrontMatter::value(fm.raw, u"id"_s).toString();
+    }
+    NoteHistory::snapshot(path, raw, options);
+}
+} // namespace
+
 bool write(const QString &path, const QString &text, QString *error)
 {
     const QString nb = Vaults::notebookOf(path);
     if (nb.isEmpty()) {
+        keepPrevious(path, text, std::nullopt, {});
         return writeFile(path, text.toUtf8(), error);
     }
     const auto key = Vaults::instance()->keyFor(nb);
@@ -469,6 +513,7 @@ bool write(const QString &path, const QString &text, QString *error)
         }
         return false;
     }
+    keepPrevious(path, text, key, nb);
     // Keep a display title the envelope already had.
     QString title;
     QString existing;
