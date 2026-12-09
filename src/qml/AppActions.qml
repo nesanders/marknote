@@ -331,7 +331,7 @@ QtObject {
         text: KI18n.i18nc("@action:inmenu", "Code Block")
         tooltip: KI18n.i18nc("@info:tooltip", "Make the block a code block, or a paragraph again")
         icon.name: "format-text-code"
-        shortcut: "Ctrl+Shift+C"
+        shortcut: "Ctrl+Alt+C"
         enabled: root.canFormat
         onTriggered: root.editorPage()?.toggleCodeBlock()
     }
