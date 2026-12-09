@@ -1599,7 +1599,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 1
                 onClicked: setHeadingLevel(1)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 1 (largest)", "Heading 1")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 1 (largest)", "Heading 1 (Ctrl+Alt+1)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1610,7 +1610,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 2
                 onClicked: setHeadingLevel(2)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 2", "Heading 2")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 2", "Heading 2 (Ctrl+Alt+2)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1621,7 +1621,7 @@ EditPage {
                 checkable: true
                 checked: currentHeadingLevel === 3
                 onClicked: setHeadingLevel(3)
-                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 3", "Heading 3")
+                ToolTip.text: KI18n.i18nc("@item:inmenu heading level 3", "Heading 3 (Ctrl+Alt+3)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }

@@ -122,6 +122,10 @@ Controls.MenuBar {
             onTriggered: root.field.selectAll()
         }
         Controls.MenuSeparator {}
+        Controls.MenuItem { action: root.actions.heading1 }
+        Controls.MenuItem { action: root.actions.heading2 }
+        Controls.MenuItem { action: root.actions.heading3 }
+        Controls.MenuSeparator {}
         Controls.MenuItem { action: root.actions.addComment }
         Controls.MenuItem { action: root.actions.suggestEdit }
         Controls.MenuItem { action: root.actions.suggestingMode }

@@ -241,6 +241,35 @@ QtObject {
         onTriggered: root.editorPage()?.openSearch()
     }
 
+    // Block type
+
+    property Kirigami.Action heading1: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Heading 1")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 1")
+        icon.name: "format-text-heading"
+        shortcut: "Ctrl+Alt+1"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.setHeadingLevel(1)
+    }
+
+    property Kirigami.Action heading2: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Heading 2")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 2")
+        icon.name: "format-text-heading"
+        shortcut: "Ctrl+Alt+2"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.setHeadingLevel(2)
+    }
+
+    property Kirigami.Action heading3: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Heading 3")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make the block a heading 3")
+        icon.name: "format-text-heading"
+        shortcut: "Ctrl+Alt+3"
+        enabled: root.hasNote && !NavigationController.sourceMode
+        onTriggered: root.editorPage()?.setHeadingLevel(3)
+    }
+
     // Comments and suggested edits (docs/review.md)
 
     property Kirigami.Action addComment: Kirigami.Action {

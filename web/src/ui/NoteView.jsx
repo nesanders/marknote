@@ -745,7 +745,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             { icon: 'code', title: 'Code', run: run('code') },
             '|',
             { label: '¶', title: 'Paragraph', run: run('setHeading', 0), on: () => level === 0 },
-            ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `H${n}`, title: `Heading ${n}`, run: run('setHeading', n), on: () => level === n })),
+            ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `H${n}`, title: n <= 3 ? `Heading ${n} (Ctrl+Alt+${n})` : `Heading ${n}`, run: run('setHeading', n), on: () => level === n })),
             '|',
             { icon: 'quote', title: 'Quote', run: run('quote') },
         ],

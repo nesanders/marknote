@@ -178,6 +178,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         indentWithTab,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },
+                        // Ctrl+Alt+1/2/3: heading 1-3, as on the desktop.
+                        { key: 'Mod-Alt-1', run: (v) => (setHeading(v, 1), true) },
+                        { key: 'Mod-Alt-2', run: (v) => (setHeading(v, 2), true) },
+                        { key: 'Mod-Alt-3', run: (v) => (setHeading(v, 3), true) },
                     ]),
                     markdown({ base: markdownLanguage, codeLanguages: languages, completeHTMLTags: false }),
                     // One source object: autocomplete tells sources apart by identity.
