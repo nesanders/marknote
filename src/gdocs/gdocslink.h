@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "../commands/commandmanager.h"
 #include "gdocssync.h"
 
 #include <QDateTime>
@@ -94,6 +95,10 @@ Q_SIGNALS:
 private:
     void start(bool publishing);
     void finished();
+    /// Puts a sync's result on top of the note as it is now (rebased if it changed since @p input).
+    CommandManager::ReplaceResult applyResult(const QString &input, const QString &result, const QSharedPointer<MD::Document> &parsed, bool &rebased);
+    void applyDeferred();
+    void writeTrace(const GDocs::SyncResult &r, const QString &status, bool rebased);
     void setState(const QString &status, const QString &error);
     QString noteText() const;
 
@@ -111,6 +116,11 @@ private:
     bool m_publishing = false;
     bool m_publishWhenLoaded = false;
     QString m_input;
+    /// A result that could not be applied yet (it would replace the block being edited):
+    /// kept, not dropped, as its link state matches what was sent to the Doc.
+    QString m_deferredInput;
+    QString m_deferredResult;
+    bool m_deferredPublishing = false;
     QTimer m_poll;
     QTimer m_soon;
     /// A sync's result, with its text already parsed when the note changes

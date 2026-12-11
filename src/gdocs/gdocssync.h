@@ -27,12 +27,29 @@ struct SyncResult {
     QString status; ///< synced, pending (the Doc changed meanwhile) or unlinked
     bool noteChanged = false;
     bool docChanged = false;
+    /// For the sync trace (MARKNOTE_GDOCS_TRACE): the note's and the Doc's committed text lengths,
+    /// and where they first differ (empty when they agree).
+    int noteLength = 0;
+    int docLength = 0;
+    QString divergence;
 };
 
 /// Creates the Doc for a note body, links it and syncs.
 SyncResult publish(const QString &text, const QString &title, Api &api, const SyncOptions &opts = {});
 /// One sync of a linked note body with its Doc.
 SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts = {});
+/// A sync result for a note that changed while the sync ran: @p input is the text the sync
+/// started from, @p result what it made of it, @p current the note now. Returns the result's
+/// changes (the Doc's edits, the new link state) on top of @p current. It is never dropped:
+/// its base would then be stale and the next sync would read our own pushed edits as the
+/// Doc's, doubling them.
+QString rebaseResult(const QString &input, const QString &result, const QString &current);
+/// The first place two texts differ: position and up to 40 characters of context from each side, escaped.
+QString firstDifference(const QString &doc, const QString &note);
+/// Appends a JSON line to the sync trace (gdocs-trace.log in the app data folder) when
+/// MARKNOTE_GDOCS_TRACE is set. Never holds tokens or titles.
+bool traceEnabled();
+void trace(const QJsonObject &line);
 /// Removes the link (the Doc stays).
 QString unlink(const QString &text);
 /// The link of a note body ({docId, base, …}), empty when it has none.

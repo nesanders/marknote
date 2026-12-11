@@ -14,6 +14,30 @@
 using namespace Qt::Literals::StringLiterals;
 using namespace GDocs;
 
+namespace
+{
+/// A fake Docs API that runs a function after the first batchUpdate with a text insertion
+/// (someone else typing in the Doc just as our edit goes in).
+class HookedApi : public FakeApi
+{
+public:
+    std::function<void()> afterInsert;
+    std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &wc, ApiError *error) override
+    {
+        auto out = FakeApi::batchUpdate(docId, requests, wc, error);
+        const bool inserts = std::any_of(requests.begin(), requests.end(), [](const QJsonValue &q) {
+            return q.toObject().contains(u"insertText"_s);
+        });
+        if (inserts && afterInsert) {
+            auto f = std::move(afterInsert);
+            afterInsert = nullptr;
+            f();
+        }
+        return out;
+    }
+};
+}
+
 /// The Google Docs link (docs/gdocs.md): ports of web/test/gdocs-diff.test.js
 /// and gdocs-sync.test.js, against the in-memory fake Docs API.
 class GDocsTest : public QObject
@@ -635,6 +659,57 @@ private Q_SLOTS:
         QCOMPARE(s.api->text(s.docId), u"One\nTwo\nThree\n"_s);
         r = syncNote(first(r.text, u"One\n\nTwo\n\nThree\n"_s, u"Three\n"_s), *s.api, opts());
         QCOMPARE(s.api->text(s.docId), u"Three\n"_s);
+    }
+
+    // Typing on while a sync runs does not double the text: the result is rebased, not dropped.
+    void typingOnDuringSyncDoesNotDouble()
+    {
+        Setup s = setup(u"# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n"_s);
+        const QString typed1 = first(s.text, u"First paragraph here."_s, u"First paragraph here. Hello"_s);
+        const SyncResult r1 = syncNote(typed1, *s.api, opts()); // "Hello" goes to the Doc
+        const QString typed2 = first(typed1, u"Hello"_s, u"Hello world"_s); // typed on meanwhile
+        const QString merged = rebaseResult(typed1, r1.text, typed2);
+        QCOMPARE(bodyOf(merged), u"# Plan\n\nFirst paragraph here. Hello world\n\nSecond paragraph here.\n"_s);
+        QCOMPARE(linkOf(merged).value(u"base"_s), linkOf(r1.text).value(u"base"_s)); // the new link state is kept
+        QString t = merged;
+        for (int i = 0; i < 3; ++i) {
+            t = syncNote(t, *s.api, opts()).text;
+        }
+        QCOMPARE(bodyOf(t), u"# Plan\n\nFirst paragraph here. Hello world\n\nSecond paragraph here.\n"_s);
+        QCOMPARE(s.api->text(s.docId), u"Plan\nFirst paragraph here. Hello world\nSecond paragraph here.\n"_s);
+    }
+
+    void docEditsArrivingWhileTypingAreKept()
+    {
+        Setup s = setup(u"# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n"_s);
+        s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(s.api->indexOf(s.docId, u"Second"_s), u"Ben says: "_s)});
+        const SyncResult r = syncNote(s.text, *s.api, opts()); // takes Ben's edit into the note
+        const QString typed = first(s.text, u"First paragraph here."_s, u"First paragraph here, typed meanwhile."_s);
+        const QString merged = rebaseResult(s.text, r.text, typed);
+        QVERIFY2(bodyOf(merged).contains(u"First paragraph here, typed meanwhile."_s), qPrintable(bodyOf(merged)));
+        QVERIFY2(bodyOf(merged).contains(u"Ben says: Second"_s), qPrintable(bodyOf(merged)));
+    }
+
+    // A sync that finds the Doc changed meanwhile keeps the base at what it sent.
+    void pendingKeepsTheBaseAtWhatWasSent()
+    {
+        HookedApi api;
+        SyncResult p = publish(u"# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n"_s, u"Plan"_s, api, opts());
+        const QString docId = linkOf(p.text).value(u"docId"_s).toString();
+        // Ben types in the Doc just as our edit goes in.
+        api.afterInsert = [&] {
+            api.batchUpdateAs(u"Ben"_s, docId, QJsonArray{ins(api.indexOf(docId, u"Mine"_s) + 4, u" and Ben"_s)});
+        };
+        const QString typed = first(p.text, u"First paragraph here."_s, u"First paragraph here. Mine"_s);
+        const SyncResult r = syncNote(typed, api, opts());
+        QCOMPARE(r.status, u"pending"_s);
+        QVERIFY(!r.divergence.isEmpty());
+        QString t = r.text;
+        for (int i = 0; i < 3; ++i) {
+            t = syncNote(t, api, opts()).text;
+        }
+        QCOMPARE(bodyOf(t), u"# Plan\n\nFirst paragraph here. Mine and Ben\n\nSecond paragraph here.\n"_s);
+        QCOMPARE(api.text(docId), u"Plan\nFirst paragraph here. Mine and Ben\nSecond paragraph here.\n"_s);
     }
 };
 
