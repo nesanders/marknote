@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
-import { publish, syncNote, linkOf, unlink } from '../src/gdocs/sync.js';
+import { publish, syncNote, linkOf, unlink, rebaseResult } from '../src/gdocs/sync.js';
 import { project, committed } from '../src/gdocs/project.js';
 import * as Review from '../src/review.js';
 
@@ -347,4 +347,51 @@ test("the Doc's last newline is never deleted", async () => {
     assert.equal(api.text(docId), 'One\nTwo\nThree\n');
     r = await syncNote(r.text.replace('One\n\nTwo\n\nThree\n', 'Three\n'), api, opts);
     assert.equal(api.text(docId), 'Three\n');
+});
+
+test('typing on while a sync runs does not double the text (the result is rebased, not dropped)', async () => {
+    const { api, text } = await setup('# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n');
+    const typed1 = text.replace('First paragraph here.', 'First paragraph here. Hello');
+    const r1 = await syncNote(typed1, api, opts); // "Hello" goes to the Doc
+    // The user kept typing while that ran: the result goes on top of the current text.
+    const typed2 = typed1.replace('Hello', 'Hello world');
+    const merged = rebaseResult(typed1, r1.text, typed2);
+    assert.equal(bodyOf(merged), '# Plan\n\nFirst paragraph here. Hello world\n\nSecond paragraph here.\n');
+    assert.equal(linkOf(merged).base, linkOf(r1.text).base, 'the new link state is kept');
+    let t = merged;
+    for (let i = 0; i < 3; ++i) t = (await syncNote(t, api, opts)).text;
+    assert.equal(bodyOf(t), '# Plan\n\nFirst paragraph here. Hello world\n\nSecond paragraph here.\n');
+    assert.equal(api.text(linkOf(t).docId), 'Plan\nFirst paragraph here. Hello world\nSecond paragraph here.\n');
+});
+
+test("the Doc's edits that arrive while the user types on are kept too", async () => {
+    const { api, docId, text } = await setup('# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n');
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: api.indexOf(docId, 'Second') }, text: 'Ben says: ' } }]));
+    const r = await syncNote(text, api, opts); // takes Ben's edit into the note
+    const typed = text.replace('First paragraph here.', 'First paragraph here, typed meanwhile.');
+    const merged = rebaseResult(text, r.text, typed);
+    assert.match(bodyOf(merged), /First paragraph here, typed meanwhile\./);
+    assert.match(bodyOf(merged), /Ben says: Second/);
+});
+
+test('a sync that finds the Doc changed meanwhile keeps the base at what it sent', async () => {
+    const { api, docId, text } = await setup('# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n');
+    const orig = api.batchUpdate.bind(api);
+    let once = true;
+    // Ben types in the Doc just as our edit goes in.
+    api.batchUpdate = async (id, reqs, wc) => {
+        const out = await orig(id, reqs, wc);
+        if (once && reqs.some((q) => q.insertText)) {
+            once = false;
+            await api.as('Ben', () => orig(id, [{ insertText: { location: { index: api.indexOf(docId, 'Mine') + 4 }, text: ' and Ben' } }]));
+        }
+        return out;
+    };
+    const typed = text.replace('First paragraph here.', 'First paragraph here. Mine');
+    const r = await syncNote(typed, api, opts);
+    assert.equal(r.status, 'pending');
+    let t = r.text;
+    for (let i = 0; i < 3; ++i) t = (await syncNote(t, api, opts)).text;
+    assert.equal(bodyOf(t), '# Plan\n\nFirst paragraph here. Mine and Ben\n\nSecond paragraph here.\n');
+    assert.equal(api.text(docId), 'Plan\nFirst paragraph here. Mine and Ben\nSecond paragraph here.\n');
 });
