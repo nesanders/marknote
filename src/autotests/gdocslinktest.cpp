@@ -291,6 +291,46 @@ private Q_SLOTS:
         QVERIFY2(apply < 1500, qPrintable(u"%1 ms"_s.arg(apply)));
         GoogleDocLink::setApiOverride(nullptr);
     }
+
+    // The note is typed in while a sync runs: the result is rebased onto it (not dropped),
+    // so the link's base moves on and the next syncs do not double the typed text.
+    void resultIsRebasedOntoTypedText()
+    {
+        GDocs::FakeApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString md = published(u"# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n"_s, api);
+        const QString docId = GDocs::linkOf(md).value(u"docId"_s).toString();
+        Note n(md);
+        GoogleDocLink link;
+        link.setCommandManager(&n.manager);
+        link.setModel(&n.model);
+        link.setNotePath(u"/tmp/plan.md"_s);
+        // Ben typed in the Doc; the sync starts, then the user types elsewhere.
+        api.batchUpdateAs(u"Ben"_s, docId, QJsonArray{QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, api.indexOf(docId, u"Second"_s)}}}, {u"text"_s, u"Ben says: "_s}}}}});
+        QSignalSpy done(&link, &GoogleDocLink::stateChanged);
+        link.syncNow();
+        QVERIFY(link.busy());
+        const QString started = n.model.toMarkdown();
+        const Review::Split sp = Review::split(started);
+        const QString typed = Review::join(QString(sp.body).replace(u"First paragraph here."_s, u"First paragraph here, typed meanwhile."_s), sp.data);
+        QVERIFY(typed != started);
+        QCOMPARE(n.manager.replaceNote(started, typed, u"Typing"_s), CommandManager::ReplaceResult::Applied);
+        QTRY_VERIFY(!link.busy());
+        const QString now = n.model.toMarkdown();
+        QVERIFY2(now.contains(u"First paragraph here, typed meanwhile."_s), qPrintable(now));
+        QVERIFY2(now.contains(u"Ben says: Second"_s), qPrintable(now));
+        // The link state is the result's: the base holds what is in the Doc.
+        QCOMPARE(GDocs::linkOf(now).value(u"base"_s).toString(), api.committedText(docId));
+        // Further syncs change neither the note nor the Doc.
+        QString t = now;
+        for (int i = 0; i < 3; ++i) {
+            const GDocs::SyncResult r = GDocs::syncNote(t, api);
+            t = r.text;
+        }
+        QCOMPARE(Review::split(t).body, Review::split(now).body);
+        QVERIFY(api.text(docId).contains(u"First paragraph here, typed meanwhile.\nBen says: Second"_s));
+        GoogleDocLink::setApiOverride(nullptr);
+    }
 };
 
 QTEST_MAIN(GDocsLinkTest)

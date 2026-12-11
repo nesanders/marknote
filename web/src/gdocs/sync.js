@@ -9,7 +9,8 @@
 import * as Review from '../review.js';
 import { project, committed } from './project.js';
 import { readDoc, suggestionsOf, docIndexOf } from './docmodel.js';
-import { diff, theirsOnto } from './diff.js';
+import { diff, theirsOnto, patch } from './diff.js';
+import { mergeReviewData } from '../merge.js';
 
 const MONO = { fontFamily: 'Roboto Mono', weight: 400 };
 const PRESETS = { bullet: 'BULLET_DISC_CIRCLE_SQUARE', number: 'NUMBERED_DECIMAL_ALPHA_ROMAN', check: 'BULLET_CHECKBOX' };
@@ -146,9 +147,11 @@ export async function syncNote(text, api, opts = {}) {
     }
     // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
     const ours = diff(doc.committed.slice(0, -1), pc.text.slice(0, -1));
+    let pushed = false;
     if (ours.length) {
         await api.batchUpdate(docId, textRequests(doc, ours), { targetRevisionId: doc.revisionId });
         docChanged = true;
+        pushed = true;
         doc = await fetch();
     }
     const touched = opts.publishing ? null : touchedParas(p, pc, ours);
@@ -330,10 +333,30 @@ export async function syncNote(text, api, opts = {}) {
 
     function finish(status) {
         const g = { ...data.google, revision: doc.revisionId, synced: now() };
+        // Synced: the Doc and the note agree, so that is the base. Pending: our edits went
+        // to the Doc but it differs from the note (someone typed there meanwhile): the base
+        // is what we sent, so the next sync takes only the other edits and does not read our
+        // own pushed text as theirs (which doubled it).
         if (status === 'synced') g.base = doc.committed;
+        else if (pushed) g.base = pc.text;
         const out = Review.join(body, { ...data, google: g });
         return { text: out, status, noteChanged: stripSynced(out) !== stripSynced(text), docChanged };
     }
+}
+
+/**
+ * A sync result for a note that changed while the sync ran: `input` is the text
+ * the sync started from, `result` what it made of it and `current` the note now.
+ * Returns the result's changes (the Doc's edits, the new link state) on top of
+ * the current text, so nothing typed meanwhile is lost and the result is never
+ * thrown away: its base would then be stale and the next sync would read our
+ * own pushed edits as the Doc's, doubling them.
+ */
+export function rebaseResult(input, result, current) {
+    if (current === input) return result;
+    const [i, r, c] = [input, result, current].map((x) => Review.split(x));
+    const body = i.body === r.body ? c.body : patch(c.body, theirsOnto(i.body, c.body, r.body));
+    return Review.join(body, mergeReviewData(i.data, c.data, r.data));
 }
 
 /**

@@ -114,3 +114,7 @@ them.
 - Images, tables and drawings added in the Doc are not brought into the note.
 - Formatting changed in the Doc does not come back. The next edit to that
   paragraph in Marknote sets it again.
+
+## Debugging
+
+Start the desktop app with `MARKNOTE_GDOCS_TRACE=1` to append one JSON line per sync to `gdocs-trace.log` in the app data folder: time, doc id, status, whether the note, the Doc and the result changed, text lengths, and for a sync that ends pending (or where the Doc and note differ after the push) the first differing hunk. No titles or tokens.

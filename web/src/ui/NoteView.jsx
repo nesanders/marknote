@@ -20,7 +20,7 @@ import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
 import { findRef } from './reviewedit.js';
 import { dispatchBody } from './todoedit.js';
-import { publish, syncNote, unlink, linkOf, docUrl } from '../gdocs/sync.js';
+import { publish, syncNote, unlink, linkOf, docUrl, rebaseResult } from '../gdocs/sync.js';
 import { theirsOnto } from '../gdocs/diff.js';
 
 const SAVE_DELAY = 1200;
@@ -620,12 +620,16 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const syncing = useRef(false);
     const syncAgain = useRef(null);
     const currentBody = () => (editing && viewRef.current ? viewRef.current.state.doc.toString() : bodyRef.current);
-    /** Puts a body from the sync in place, unless the note changed meanwhile (then the next sync merges). */
+    /** Puts a sync's result in place, on top of anything typed meanwhile. */
     const adopt = (input, next) => {
         if (next === input) return true;
-        if (currentBody() !== input) return false;
-        if (editing && viewRef.current) dispatchBody(viewRef.current, next);
-        else saveBody(next);
+        // Typed on meanwhile: the result goes on top of that (it is never dropped: its link
+        // state matches what was sent to the Doc, and the next sync needs it).
+        const now = currentBody();
+        const target = rebaseResult(input, next, now);
+        if (target === now) return true;
+        if (editing && viewRef.current) dispatchBody(viewRef.current, target);
+        else saveBody(target);
         return true;
     };
     // The Doc's link and sharing, after publishing or from the panel (ShareDocDialog).

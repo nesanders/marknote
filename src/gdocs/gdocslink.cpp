@@ -115,6 +115,7 @@ void GoogleDocLink::setNotePath(const QString &path)
         return;
     }
     m_notePath = path;
+    m_deferredResult.clear();
     m_publishWhenLoaded = false;
     m_status = u"idle"_s;
     m_error.clear();
@@ -265,6 +266,13 @@ void GoogleDocLink::syncNow()
         m_soon.start(2500);
         return;
     }
+    if (!m_deferredResult.isEmpty()) {
+        // The last result still has to go in (a sync from the note without it would read our own edits as the Doc's).
+        applyDeferred();
+        if (!m_deferredResult.isEmpty()) {
+            return;
+        }
+    }
     start(false);
 }
 
@@ -274,6 +282,7 @@ void GoogleDocLink::unlink()
         return;
     }
     const QString text = noteText();
+    m_deferredResult.clear();
     if (m_commands->replaceNote(text, GDocs::unlink(text), i18nc("@action undo", "Stop syncing with Google Docs")) == CommandManager::ReplaceResult::Applied) {
         m_status = u"idle"_s;
         m_error.clear();
@@ -324,6 +333,72 @@ void GoogleDocLink::start(bool publishing)
     }));
 }
 
+CommandManager::ReplaceResult GoogleDocLink::applyResult(const QString &input, const QString &result, const QSharedPointer<MD::Document> &parsed, bool &rebased)
+{
+    const QString current = noteText();
+    rebased = current != input;
+    QString target = result;
+    if (rebased) {
+        // Typed (or edited) meanwhile: the result goes on top of that. Never for another Doc's note.
+        if (GDocs::linkOf(current).value(u"docId"_s) != GDocs::linkOf(input).value(u"docId"_s)) {
+            return CommandManager::ReplaceResult::Applied;
+        }
+        target = GDocs::rebaseResult(input, result, current);
+    }
+    if (target == current) {
+        return CommandManager::ReplaceResult::Applied;
+    }
+    // Text changed in the Doc: keep the note as it was (Version History).
+    // Not for review data alone (comments, the link's own bookkeeping).
+    if (!m_notePath.isEmpty() && Review::split(current).body != Review::split(target).body) {
+        NoteHistory::Options options;
+        options.reason = QString::fromLatin1(NoteHistory::Reason::GoogleDocs);
+        const QString path = m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath;
+        NoteHistory::snapshotFile(path, options);
+    }
+    const QString label = m_publishing ? i18nc("@action undo", "Share as Google Doc") : i18nc("@action undo", "Sync with Google Docs");
+    return m_commands->replaceNote(current, target, label, rebased ? QSharedPointer<MD::Document>() : parsed);
+}
+
+void GoogleDocLink::applyDeferred()
+{
+    if (m_deferredResult.isEmpty() || !m_commands) {
+        return;
+    }
+    bool rebased = false;
+    if (applyResult(m_deferredInput, m_deferredResult, {}, rebased) == CommandManager::ReplaceResult::Applied) {
+        m_deferredInput.clear();
+        m_deferredResult.clear();
+        refresh();
+        setState(u"synced"_s, {});
+    } else {
+        m_soon.start(1500);
+    }
+}
+
+void GoogleDocLink::writeTrace(const GDocs::SyncResult &r, const QString &status, bool rebased)
+{
+    if (!GDocs::traceEnabled()) {
+        return;
+    }
+    const QString current = noteText();
+    QJsonObject line{{u"time"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+                     {u"doc"_s, GDocs::linkOf(r.text).value(u"docId"_s).toString()},
+                     {u"status"_s, status},
+                     {u"noteChanged"_s, r.noteChanged},
+                     {u"docChanged"_s, r.docChanged},
+                     {u"rebased"_s, rebased},
+                     {u"inputLength"_s, int(m_input.size())},
+                     {u"resultLength"_s, int(r.text.size())},
+                     {u"currentLength"_s, int(current.size())},
+                     {u"noteCommittedLength"_s, r.noteLength},
+                     {u"docCommittedLength"_s, r.docLength}};
+    if (!r.divergence.isEmpty()) {
+        line.insert(u"firstDifference"_s, r.divergence);
+    }
+    GDocs::trace(line);
+}
+
 void GoogleDocLink::finished()
 {
     m_busy = false;
@@ -334,30 +409,26 @@ void GoogleDocLink::finished()
         return;
     }
     QString status = r.status;
+    bool rebased = false;
     if (r.noteChanged && m_commands) {
-        // Text changed in the Doc: keep the note as it was (Version History).
-        // Not for review data alone (comments, the link's own bookkeeping).
-        if (!m_notePath.isEmpty() && Review::split(m_input).body != Review::split(r.text).body) {
-            NoteHistory::Options options;
-            options.reason = QString::fromLatin1(NoteHistory::Reason::GoogleDocs);
-            const QString path = m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath;
-            NoteHistory::snapshotFile(path, options);
-        }
-        const QString label = m_publishing ? i18nc("@action undo", "Share as Google Doc") : i18nc("@action undo", "Sync with Google Docs");
-        switch (m_commands->replaceNote(m_input, r.text, label, outcome.parsed)) {
+        // A result is never dropped, however the note changed meanwhile: it is rebased onto the
+        // note as it is now. Only when it would replace the block being edited does it wait.
+        switch (applyResult(m_input, r.text, outcome.parsed, rebased)) {
         case CommandManager::ReplaceResult::Applied:
             break;
         case CommandManager::ReplaceResult::Stale:
         case CommandManager::ReplaceResult::Busy:
-            // Typed meanwhile, or the block being edited changed: the next sync merges it.
             status = u"pending"_s;
-            m_soon.start(2500);
+            m_deferredInput = m_input;
+            m_deferredResult = r.text;
+            m_soon.start(1500);
             break;
         }
     }
     if (r.status == u"pending"_s) {
         m_soon.start(1500);
     }
+    writeTrace(r, status, rebased);
     m_syncedAt = QDateTime::currentDateTimeUtc();
     refresh();
     setState(status, {});

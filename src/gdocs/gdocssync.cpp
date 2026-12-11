@@ -6,8 +6,13 @@
 #include "gdocsdoc.h"
 #include "gdocsproject.h"
 #include "reviewblock.h"
+#include "sync/textmerge.h"
 
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QSet>
 #include <QUrl>
 
@@ -818,6 +823,71 @@ SyncResult publish(const QString &text, const QString &title, Api &api, const Sy
     return syncNote(linked, api, o);
 }
 
+QString rebaseResult(const QString &input, const QString &result, const QString &current)
+{
+    if (current == input) {
+        return result;
+    }
+    const Review::Split i = Review::split(input);
+    const Review::Split r = Review::split(result);
+    const Review::Split c = Review::split(current);
+    const QString body = i.body == r.body ? c.body : patch(c.body, theirsOnto(i.body, c.body, r.body));
+    const auto synced = [](const QJsonObject &d) {
+        return d.value(u"google"_s).toObject().value(u"synced"_s).toString();
+    };
+    const QJsonObject data = TextMerge::mergeJson(i.data, c.data, r.data, synced(r.data) > synced(c.data));
+    return Review::join(body, data);
+}
+
+static QString traceEscaped(const QString &s)
+{
+    QString out;
+    for (const QChar ch : s) {
+        if (ch == u'\n') {
+            out += u"\\n"_s;
+        } else if (ch == u'\t') {
+            out += u"\\t"_s;
+        } else if (ch.unicode() < 0x20) {
+            out += u"\\u%1"_s.arg(int(ch.unicode()), 4, 16, QChar(u'0'));
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+}
+
+QString firstDifference(const QString &doc, const QString &note)
+{
+    int at = 0;
+    const int n = std::min(doc.size(), note.size());
+    while (at < n && doc.at(at) == note.at(at)) {
+        ++at;
+    }
+    const int from = std::max(0, at - 10);
+    const auto side = [&](const QString &s) {
+        return traceEscaped(s.mid(from, 40));
+    };
+    return u"at %1: doc \"%2\" note \"%3\""_s.arg(at).arg(side(doc), side(note));
+}
+
+bool traceEnabled()
+{
+    return qEnvironmentVariableIntValue("MARKNOTE_GDOCS_TRACE") != 0;
+}
+
+void trace(const QJsonObject &line)
+{
+    if (!traceEnabled()) {
+        return;
+    }
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dir);
+    QFile file(dir + u"/gdocs-trace.log"_s);
+    if (file.open(QIODevice::Append | QIODevice::Text)) {
+        file.write(QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n');
+    }
+}
+
 SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
 {
     const auto now = opts.now ? opts.now : std::function<QString()>(&Review::now);
@@ -942,7 +1012,8 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     }
     // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
     const QList<Hunk> ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
-    if (!ours.isEmpty()) {
+    const bool pushed = !ours.isEmpty();
+    if (pushed) {
         if (!update(textRequests(doc, ours), QJsonObject{{u"targetRevisionId"_s, doc.revisionId}})) {
             return failed(err);
         }
@@ -969,10 +1040,21 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         QJsonObject g = data.value(u"google"_s).toObject();
         g.insert(u"revision"_s, doc.revisionId);
         g.insert(u"synced"_s, now());
+        // Synced: the Doc and the note agree, so that is the base. Pending: our edits went to
+        // the Doc but it differs from the note (someone typed there meanwhile): the base is
+        // what we sent, so the next sync takes only the other edits and does not read our own
+        // pushed text as theirs (which doubled it).
         if (status == u"synced"_s) {
             g.insert(u"base"_s, doc.committed);
+        } else if (pushed) {
+            g.insert(u"base"_s, pc.text);
         }
         SyncResult r;
+        r.noteLength = pc.text.size();
+        r.docLength = doc.committed.size();
+        if (doc.committed != pc.text) {
+            r.divergence = firstDifference(doc.committed, pc.text);
+        }
         r.text = Review::join(body, with(data, u"google"_s, g));
         r.status = status;
         r.noteChanged = stripSynced(r.text) != stripSynced(text);
