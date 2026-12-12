@@ -1,0 +1,801 @@
+{
+  "about": "Shared action and Inbox cases (docs/todo.md, \"Actions\"), run by web/test/actions.test.js. Each case has a \"kind\"; see that test for what each kind calls. Line numbers are 0-based.",
+  "cases": [
+    {
+      "name": "id after the due date",
+      "kind": "items",
+      "input": "<!-- marknote-todo -->\n- [ ] Call Sam 📅 2026-12-20 ^a3f9",
+      "expected": [
+        {
+          "text": "Call Sam",
+          "checked": false,
+          "due": "2026-12-20",
+          "done": null,
+          "id": "a3f9"
+        }
+      ]
+    },
+    {
+      "name": "id after due and done dates, done item",
+      "kind": "items",
+      "input": "<!-- marknote-todo -->\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Pack 📅 2026-12-01 ✅ 2026-12-02 ^k2m8x\n\n</details>",
+      "expected": [
+        {
+          "text": "Pack",
+          "checked": true,
+          "due": "2026-12-01",
+          "done": "2026-12-02",
+          "id": "k2m8x"
+        }
+      ]
+    },
+    {
+      "name": "id without dates",
+      "kind": "items",
+      "input": "<!-- marknote-todo -->\n- [ ] Buy milk ^milk1",
+      "expected": [
+        {
+          "text": "Buy milk",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": "milk1"
+        }
+      ]
+    },
+    {
+      "name": "a caret inside the text or too short is not an id",
+      "kind": "items",
+      "input": "<!-- marknote-todo -->\n- [ ] x^abcd\n- [ ] Square ^2\n- [ ] Long ^abcdefghi\n- [ ] Upper ^ABCD\n- [ ] Before dates ^abcd 📅 2026-12-01",
+      "expected": [
+        {
+          "text": "x^abcd",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": null
+        },
+        {
+          "text": "Square ^2",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": null
+        },
+        {
+          "text": "Long ^abcdefghi",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": null
+        },
+        {
+          "text": "Upper ^ABCD",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": null
+        },
+        {
+          "text": "Before dates ^abcd",
+          "checked": false,
+          "due": "2026-12-01",
+          "done": null,
+          "id": null
+        }
+      ]
+    },
+    {
+      "name": "id of an empty item",
+      "kind": "items",
+      "input": "<!-- marknote-todo -->\n- [ ] ^abcd",
+      "expected": [
+        {
+          "text": "",
+          "checked": false,
+          "due": null,
+          "done": null,
+          "id": "abcd"
+        }
+      ]
+    },
+    {
+      "name": "find an open row in the first block",
+      "kind": "find",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "ad02",
+      "expected": {
+        "block": 0,
+        "list": "open",
+        "index": 1,
+        "line": 5,
+        "text": "Adapter"
+      }
+    },
+    {
+      "name": "find a done row",
+      "kind": "find",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "pa03",
+      "expected": {
+        "block": 0,
+        "list": "done",
+        "index": 0,
+        "line": 10,
+        "text": "Passport"
+      }
+    },
+    {
+      "name": "find a row in the second block",
+      "kind": "find",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "bb04",
+      "expected": {
+        "block": 1,
+        "list": "open",
+        "index": 0,
+        "line": 15,
+        "text": "Second block"
+      }
+    },
+    {
+      "name": "an unknown id is not found",
+      "kind": "find",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "zzzz",
+      "expected": null
+    },
+    {
+      "name": "tick a row by id moves it to Done and keeps its id",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "ch01",
+      "op": {
+        "type": "toggle",
+        "checked": true
+      },
+      "expected": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (2)</summary>\n\n- [x] Charger ✅ 2026-12-11 ^ch01\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n"
+    },
+    {
+      "name": "untick a done row by id",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "pa03",
+      "op": {
+        "type": "toggle",
+        "checked": false
+      },
+      "expected": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n- [ ] Passport ^pa03\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n"
+    },
+    {
+      "name": "set the due date of a row",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "ad02",
+      "op": {
+        "type": "due",
+        "date": "2026-12-24"
+      },
+      "expected": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter 📅 2026-12-24 ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n"
+    },
+    {
+      "name": "clear the due date of a row",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] A 📅 2026-12-01 ^aaaa\n",
+      "id": "aaaa",
+      "op": {
+        "type": "due",
+        "date": null
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] A ^aaaa\n"
+    },
+    {
+      "name": "edit the text of a row, dates and id stay",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] A 📅 2026-12-01 ^aaaa\n",
+      "id": "aaaa",
+      "op": {
+        "type": "text",
+        "text": "Call Sam"
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] Call Sam 📅 2026-12-01 ^aaaa\n"
+    },
+    {
+      "name": "an unknown row id changes nothing",
+      "kind": "edit",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "zzzz",
+      "op": {
+        "type": "toggle",
+        "checked": true
+      },
+      "expected": null
+    },
+    {
+      "name": "sorting by due keeps the ids",
+      "kind": "todo-op",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] B 📅 2026-12-05 ^bbbb\n- [ ] A 📅 2026-12-01 ^aaaa\n- [ ] C ^cccc",
+      "op": {
+        "type": "sort",
+        "line": 0,
+        "sort": "due"
+      },
+      "expected": "<!-- marknote-todo sort=due -->\n- [ ] A 📅 2026-12-01 ^aaaa\n- [ ] B 📅 2026-12-05 ^bbbb\n- [ ] C ^cccc"
+    },
+    {
+      "name": "moving an item keeps its id",
+      "kind": "todo-op",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] B 📅 2026-12-05 ^bbbb\n- [ ] A 📅 2026-12-01 ^aaaa\n- [ ] C ^cccc",
+      "op": {
+        "type": "move",
+        "line": 3,
+        "to": 0
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] C ^cccc\n- [ ] B 📅 2026-12-05 ^bbbb\n- [ ] A 📅 2026-12-01 ^aaaa"
+    },
+    {
+      "name": "a to-do op on another item keeps ids",
+      "kind": "todo-op",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] B 📅 2026-12-05 ^bbbb\n- [ ] A 📅 2026-12-01 ^aaaa\n- [ ] C ^cccc",
+      "op": {
+        "type": "toggle",
+        "line": 1
+      },
+      "expected": "<!-- marknote-todo -->\n- [ ] A 📅 2026-12-01 ^aaaa\n- [ ] C ^cccc\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] B 📅 2026-12-05 ✅ 2026-12-11 ^bbbb\n\n</details>"
+    },
+    {
+      "name": "transfer to another block keeps the id",
+      "kind": "todo-op",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] A ^aaaa\n\nText\n\n<!-- marknote-todo -->\n- [ ] B ^bbbb",
+      "op": {
+        "type": "transfer",
+        "line": 1,
+        "toLine": 5
+      },
+      "expected": "<!-- marknote-todo -->\n\nText\n\n<!-- marknote-todo -->\n- [ ] B ^bbbb\n- [ ] A ^aaaa"
+    },
+    {
+      "name": "append to the empty block of a new inbox",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "---\nid: INBOXID\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n",
+      "block": 0,
+      "row": {
+        "text": "Call Sam",
+        "due": "2026-12-20",
+        "id": "a3f9"
+      },
+      "expected": {
+        "text": "---\nid: INBOXID\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n- [ ] Call Sam 📅 2026-12-20 ^a3f9\n",
+        "id": "a3f9"
+      }
+    },
+    {
+      "name": "append lands at the bottom of the open list, before Done",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "block": 0,
+      "row": {
+        "text": "Book hotel",
+        "id": "ho05"
+      },
+      "expected": {
+        "text": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n- [ ] Book hotel ^ho05\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+        "id": "ho05"
+      }
+    },
+    {
+      "name": "append to the second block",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "block": 1,
+      "row": {
+        "text": "Third",
+        "id": "th06"
+      },
+      "expected": {
+        "text": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n- [ ] Third ^th06\n",
+        "id": "th06"
+      }
+    },
+    {
+      "name": "append without a due date",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] A ^aaaa\n",
+      "block": 0,
+      "row": {
+        "text": "B",
+        "id": "bbbb"
+      },
+      "expected": {
+        "text": "<!-- marknote-todo -->\n- [ ] A ^aaaa\n- [ ] B ^bbbb\n",
+        "id": "bbbb"
+      }
+    },
+    {
+      "name": "append into a block sorted by due date keeps the order rule",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo sort=due -->\n- [ ] A 📅 2026-12-05 ^aaaa\n- [ ] B 📅 2026-12-20 ^bbbb\n",
+      "block": 0,
+      "row": {
+        "text": "Mid",
+        "due": "2026-12-10",
+        "id": "mid1"
+      },
+      "expected": {
+        "text": "<!-- marknote-todo sort=due -->\n- [ ] A 📅 2026-12-05 ^aaaa\n- [ ] Mid 📅 2026-12-10 ^mid1\n- [ ] B 📅 2026-12-20 ^bbbb\n",
+        "id": "mid1"
+      }
+    },
+    {
+      "name": "append: an id the note already has is replaced by a fresh one",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n- [ ] A ^aaaa\n",
+      "block": 0,
+      "row": {
+        "text": "B",
+        "id": "aaaa"
+      },
+      "expected": {
+        "fresh": true
+      }
+    },
+    {
+      "name": "append to a block that does not exist",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "block": 5,
+      "row": {
+        "text": "X",
+        "id": "xxxx"
+      },
+      "expected": null
+    },
+    {
+      "name": "append keeps the indent of the list",
+      "kind": "append",
+      "today": "2026-12-11",
+      "input": "<!-- marknote-todo -->\n  - [ ] A ^aaaa\n    notes\n",
+      "block": 0,
+      "row": {
+        "text": "B",
+        "id": "bbbb"
+      },
+      "expected": {
+        "text": "<!-- marknote-todo -->\n  - [ ] A ^aaaa\n    notes\n  - [ ] B ^bbbb\n",
+        "id": "bbbb"
+      }
+    },
+    {
+      "name": "move an open row to another note",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "ad02",
+      "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n",
+      "block": 0,
+      "expected": {
+        "src": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+        "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n- [ ] Adapter ^ad02\n",
+        "id": "ad02"
+      }
+    },
+    {
+      "name": "move a done row keeps it done, with its date, at the top of Done",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "pa03",
+      "dst": "<!-- marknote-todo -->\n- [ ] Existing ^exis\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-11-01 ^olda\n\n</details>\n",
+      "block": 0,
+      "expected": {
+        "src": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+        "dst": "<!-- marknote-todo -->\n- [ ] Existing ^exis\n\n<details>\n<summary>Done (2)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n- [x] Old ✅ 2026-11-01 ^olda\n\n</details>\n",
+        "id": "pa03"
+      }
+    },
+    {
+      "name": "move the last open row leaves an empty block",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "<!-- marknote-todo -->\n- [ ] Only ^only\n",
+      "id": "only",
+      "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n",
+      "block": 0,
+      "expected": {
+        "src": "<!-- marknote-todo -->\n",
+        "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n- [ ] Only ^only\n",
+        "id": "only"
+      }
+    },
+    {
+      "name": "move the last done row removes the Done section",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "<!-- marknote-todo -->\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Gone ✅ 2026-12-01 ^gone\n\n</details>\n",
+      "id": "gone",
+      "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n",
+      "block": 0,
+      "expected": {
+        "src": "<!-- marknote-todo -->\n",
+        "dst": "# Plans\n\n<!-- marknote-todo -->\n- [ ] Existing ^exis\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Gone ✅ 2026-12-01 ^gone\n\n</details>\n",
+        "id": "gone"
+      }
+    },
+    {
+      "name": "move a row with notes and sub-items takes them along",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "<!-- marknote-todo -->\n- [ ] Parent ^par1\n    note line\n    - [ ] sub item\n- [ ] Next ^nex1\n",
+      "id": "par1",
+      "dst": "<!-- marknote-todo -->\n  - [ ] Existing ^exis\n",
+      "block": 0,
+      "expected": {
+        "src": "<!-- marknote-todo -->\n- [ ] Next ^nex1\n",
+        "dst": "<!-- marknote-todo -->\n  - [ ] Existing ^exis\n  - [ ] Parent ^par1\n      note line\n      - [ ] sub item\n",
+        "id": "par1"
+      }
+    },
+    {
+      "name": "move keeps the id unless the target has it",
+      "kind": "move",
+      "today": "2026-12-11",
+      "src": "<!-- marknote-todo -->\n- [ ] A ^same\n",
+      "id": "same",
+      "dst": "<!-- marknote-todo -->\n- [ ] Other ^same\n",
+      "block": 0,
+      "expected": {
+        "sameId": false
+      }
+    },
+    {
+      "name": "move between two blocks of the same note",
+      "kind": "move-within",
+      "today": "2026-12-11",
+      "input": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n",
+      "id": "ch01",
+      "block": 1,
+      "expected": {
+        "text": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n- [ ] Charger ^ch01\n",
+        "id": "ch01"
+      }
+    },
+    {
+      "name": "a card line",
+      "kind": "card-read",
+      "line": "<!-- marknote-action {\"id\":\"a3f9\",\"to\":\"01HXYZ\"} -->",
+      "expected": {
+        "id": "a3f9",
+        "to": "01HXYZ",
+        "meta": {
+          "id": "a3f9",
+          "to": "01HXYZ"
+        }
+      }
+    },
+    {
+      "name": "a card with unknown keys",
+      "kind": "card-read",
+      "line": "<!-- marknote-action {\"future\":[1,2],\"id\":\"a3f9\",\"to\":\"01HXYZ\"} -->",
+      "expected": {
+        "id": "a3f9",
+        "to": "01HXYZ",
+        "meta": {
+          "future": [
+            1,
+            2
+          ],
+          "id": "a3f9",
+          "to": "01HXYZ"
+        }
+      }
+    },
+    {
+      "name": "a card with spaces and Windows line end",
+      "kind": "card-read",
+      "line": "<!--  marknote-action  { \"id\" : \"a3f9\", \"to\": \"01HXYZ\" }  -->\r",
+      "expected": {
+        "id": "a3f9",
+        "to": "01HXYZ",
+        "meta": {
+          "id": "a3f9",
+          "to": "01HXYZ"
+        }
+      }
+    },
+    {
+      "name": "no id is not a card",
+      "kind": "card-read",
+      "line": "<!-- marknote-action {\"to\":\"01HXYZ\"} -->",
+      "expected": null
+    },
+    {
+      "name": "a bad id is not a card",
+      "kind": "card-read",
+      "line": "<!-- marknote-action {\"id\":\"A\",\"to\":\"01HXYZ\"} -->",
+      "expected": null
+    },
+    {
+      "name": "broken JSON is not a card",
+      "kind": "card-read",
+      "line": "<!-- marknote-action {\"id\":\"a3f9\", -->",
+      "expected": null
+    },
+    {
+      "name": "an ordinary comment is not a card",
+      "kind": "card-read",
+      "line": "<!-- note -->",
+      "expected": null
+    },
+    {
+      "name": "write a card",
+      "kind": "card-write",
+      "card": {
+        "id": "a3f9",
+        "to": "01HXYZ"
+      },
+      "expected": "<!-- marknote-action {\"id\":\"a3f9\",\"to\":\"01HXYZ\"} -->"
+    },
+    {
+      "name": "write keeps unknown keys, sorted, and escapes < and >",
+      "kind": "card-write",
+      "card": {
+        "id": "a3f9",
+        "to": "x>y",
+        "meta": {
+          "z": 1,
+          "a": "<b>"
+        }
+      },
+      "expected": "<!-- marknote-action {\"a\":\"\\u003cb\\u003e\",\"id\":\"a3f9\",\"to\":\"x\\u003ey\",\"z\":1} -->"
+    },
+    {
+      "name": "cards in a body, none inside code fences",
+      "kind": "cards",
+      "input": "Text\n\n<!-- marknote-action {\"id\":\"a3f9\",\"to\":\"N1\"} -->\n\n```\n<!-- marknote-action {\"id\":\"zzzz\",\"to\":\"N2\"} -->\n```\n\n<!-- marknote-action {\"id\":\"b4g0\",\"to\":\"N1\"} -->\n",
+      "expected": [
+        {
+          "start": 2,
+          "id": "a3f9",
+          "to": "N1"
+        },
+        {
+          "start": 8,
+          "id": "b4g0",
+          "to": "N1"
+        }
+      ]
+    },
+    {
+      "name": "a new inbox is empty",
+      "kind": "inbox",
+      "input": "---\nid: I1\ncreated: 2026-12-11T10:00:00\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n",
+      "expected": {
+        "inbox": true,
+        "empty": true
+      }
+    },
+    {
+      "name": "an inbox with a row is not empty",
+      "kind": "inbox",
+      "input": "---\nid: I1\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n- [ ] Call Sam ^a3f9\n",
+      "expected": {
+        "inbox": true,
+        "empty": false
+      }
+    },
+    {
+      "name": "an inbox with only done rows is not empty",
+      "kind": "inbox",
+      "input": "---\nid: I1\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Call ✅ 2026-12-01 ^a3f9\n\n</details>\n",
+      "expected": {
+        "inbox": true,
+        "empty": false
+      }
+    },
+    {
+      "name": "other content makes an inbox not empty",
+      "kind": "inbox",
+      "input": "---\nid: I1\ninbox: true\n---\n\n# Inbox\n\nSome text\n\n<!-- marknote-todo -->\n",
+      "expected": {
+        "inbox": true,
+        "empty": false
+      }
+    },
+    {
+      "name": "two empty blocks and no title are empty",
+      "kind": "inbox",
+      "input": "---\nid: I1\ninbox: true\n---\n\n<!-- marknote-todo -->\n\n<!-- marknote-todo -->\n",
+      "expected": {
+        "inbox": true,
+        "empty": true
+      }
+    },
+    {
+      "name": "a note without the key is not an inbox",
+      "kind": "inbox",
+      "input": "---\nid: N1\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n",
+      "expected": {
+        "inbox": false,
+        "empty": true
+      }
+    },
+    {
+      "name": "inbox: false is not an inbox",
+      "kind": "inbox",
+      "input": "---\nid: N1\ninbox: false\n---\n\n# Inbox\n",
+      "expected": {
+        "inbox": false,
+        "empty": true
+      }
+    },
+    {
+      "name": "a quoted \"true\" still counts",
+      "kind": "inbox",
+      "input": "---\nid: N1\ninbox: \"true\"\n---\n\n# Inbox\n",
+      "expected": {
+        "inbox": true,
+        "empty": true
+      }
+    },
+    {
+      "name": "destination labels: Inbox first, then notes by path, headings, numbered lists, skipped notes",
+      "kind": "destinations",
+      "notes": [
+        {
+          "id": "f1",
+          "title": "Trip",
+          "path": "Trip.md",
+          "text": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n"
+        },
+        {
+          "id": "f2",
+          "title": "Inbox",
+          "path": "Inbox.md",
+          "text": "---\nid: I1\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n- [ ] Call ^a3f9\n- [ ] Two ^b4g0\n"
+        },
+        {
+          "id": "f3",
+          "title": "Plain",
+          "path": "Plain.md",
+          "text": "# Plain\n\nNothing here"
+        },
+        {
+          "id": "f4",
+          "title": "Locked",
+          "path": "Locked.md"
+        },
+        {
+          "id": "f5",
+          "title": "Chores",
+          "path": "A/Chores.md",
+          "text": "<!-- marknote-todo -->\n- [ ] Dishes\n"
+        },
+        {
+          "id": "f6",
+          "title": "Same",
+          "path": "B/Same.md",
+          "text": "# Same\n\n<!-- marknote-todo -->\n\n## Later\n\n<!-- marknote-todo -->\n- [ ] x\n"
+        }
+      ],
+      "inboxId": "f2",
+      "expected": {
+        "labels": [
+          "Inbox",
+          "Chores › to-do list 1 (1 open)",
+          "Same › to-do list 1 (0 open)",
+          "Same › Later (1 open)",
+          "Trip › Packing (2 open)",
+          "Trip › Packing (1 open)"
+        ],
+        "keys": [
+          "f2#0",
+          "f5#0",
+          "f6#0",
+          "f6#1",
+          "f1#0",
+          "f1#1"
+        ],
+        "skipped": 1
+      }
+    },
+    {
+      "name": "Inbox is listed even when there is none yet",
+      "kind": "destinations",
+      "notes": [
+        {
+          "id": "f1",
+          "title": "Trip",
+          "path": "Trip.md",
+          "text": "# Trip\n\n## Packing\n<!-- marknote-todo -->\n- [ ] Charger ^ch01\n- [ ] Adapter ^ad02\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Passport ✅ 2026-12-01 ^pa03\n\n</details>\n\n<!-- marknote-todo -->\n- [ ] Second block ^bb04\n"
+        }
+      ],
+      "inboxId": null,
+      "expected": {
+        "labels": [
+          "Inbox",
+          "Trip › Packing (2 open)",
+          "Trip › Packing (1 open)"
+        ],
+        "keys": [
+          "null#0",
+          "f1#0",
+          "f1#1"
+        ],
+        "skipped": 0
+      }
+    },
+    {
+      "name": "both devices append a row at the bottom of the open list: both are kept, ours first",
+      "kind": "merge",
+      "base": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "ours": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Ours ^our1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "expected": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Ours ^our1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n"
+    },
+    {
+      "name": "both append to an empty block",
+      "kind": "merge",
+      "base": "<!-- marknote-todo -->\n\n# After\n",
+      "ours": "<!-- marknote-todo -->\n- [ ] Ours ^our1\n\n# After\n",
+      "theirs": "<!-- marknote-todo -->\n- [ ] Theirs ^the1\n\n# After\n",
+      "expected": "<!-- marknote-todo -->\n- [ ] Ours ^our1\n- [ ] Theirs ^the1\n\n# After\n"
+    },
+    {
+      "name": "both append but one also edits the line above: still a conflict",
+      "kind": "merge",
+      "base": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "ours": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One changed ^one1\n- [ ] Ours ^our1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "expected": null
+    },
+    {
+      "name": "both insert plain text at the same place: still a conflict",
+      "kind": "merge",
+      "base": "a\nb\n",
+      "ours": "a\nours\nb\n",
+      "theirs": "a\ntheirs\nb\n",
+      "expected": null
+    },
+    {
+      "name": "both insert task lines outside a to-do block: still a conflict",
+      "kind": "merge",
+      "base": "- [ ] a\n- [ ] b\n",
+      "ours": "- [ ] a\n- [ ] ours\n- [ ] b\n",
+      "theirs": "- [ ] a\n- [ ] theirs\n- [ ] b\n",
+      "expected": null
+    },
+    {
+      "name": "both insert in the Done list: still a conflict",
+      "kind": "merge",
+      "base": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "ours": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n- [x] O ✅ 2026-12-02 ^oo01\n\n</details>\n",
+      "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n- [x] T ✅ 2026-12-02 ^tt01\n\n</details>\n",
+      "expected": null
+    },
+    {
+      "name": "one side appends, the other edits elsewhere: merges as before",
+      "kind": "merge",
+      "base": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "ours": "# Inbox!\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
+      "expected": "# Inbox!\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n"
+    }
+  ]
+}

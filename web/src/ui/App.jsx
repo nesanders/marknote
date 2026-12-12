@@ -571,8 +571,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const counts = useMemo(() => {
         let folders = 0;
         let notes = 0;
+        const hiddenInbox = library.hiddenInboxId(); // an empty Inbox is not counted (docs/todo.md)
         for (const i of library.items.values()) {
             if (visible && !visible.has(i.id)) continue;
+            if (i.id === hiddenInbox) continue;
             if (i.isFolder) folders += library.isSubpagesFolder(i) ? 0 : 1; // sub-pages folders are not shown as folders
             else ++notes;
         }
@@ -919,7 +921,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const notePanel = note ? (
         <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
             live={settings.editorMode !== 'source'} setLive={(on) => setSettings((s) => ({ ...s, editorMode: on ? 'live' : 'source' }))}
-            showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath}
+            showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath} onOpenItem={openNote}
             onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}
             panels={wide ? { sidebar: showSidebar, tree: showTree, focus: settings.focusMode, toggle: togglePanel, toggleFocus } : null}
             fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))}

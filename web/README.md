@@ -59,6 +59,11 @@ nothing is saved).
 - **To-do blocks** (`/todo`, or the + menu): ticked items move to a collapsible Done
   section with the date; due dates with a picker; ordered by hand or by due date; drag rows by their grip to reorder them or
   move them to another to-do block (see [docs/todo.md](../docs/todo.md)).
+- **Actions** (`/action`): capture a task from any note. It goes to the bottom of a to-do
+  list (the notebook's **Inbox** by default, or any to-do list, chosen from a dropdown), and the
+  note gets a live card for it: tick it, edit its text or due date, move it to another list, or
+  open the list. The Inbox is a note that appears only while it has something in it
+  (see [docs/todo.md](../docs/todo.md#actions)).
 - **Database blocks** (`/database`, or the + menu): a table with typed columns
   (text, number, select, date, checkbox) and a saved view with nested filters
   (and/or groups), multi-level sorts and nested group-bys. Stored as a plain

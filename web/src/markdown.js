@@ -9,6 +9,7 @@ import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
 import { parseAttachment, isEmptyAttachment } from './attachments.js';
 import * as Database from './database.js';
+import { findCards } from './actions.js';
 import * as Review from './review.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
@@ -209,6 +210,11 @@ function renderTodo(block, today) {
     return html + '</div>\n';
 }
 
+/** An action card (docs/todo.md): a placeholder the note view draws the live card into (ui/actioncards.js). */
+function renderCard(card) {
+    return `<div class="action-card-host" data-action-line="${card.start}"></div>\n`;
+}
+
 /**
  * A database block: a placeholder the note view mounts the interactive table
  * into (ui/DatabaseView.jsx), holding the rows as a plain table until then.
@@ -232,7 +238,8 @@ function renderWithTodos(text, today = localToday()) {
 }
 
 function renderBody(body, today) {
-    const blocks = [...findBlocks(body), ...Database.findBlocks(body).map((b) => ({ ...b, database: true }))].sort((a, b) => a.start - b.start);
+    const cards = body.includes('marknote-action') ? findCards(body).map((c) => ({ start: c.start, end: c.end, card: true })) : [];
+    const blocks = [...findBlocks(body), ...Database.findBlocks(body).map((b) => ({ ...b, database: true })), ...cards].sort((a, b) => a.start - b.start);
     if (!blocks.length) return md.render(body);
     const env = {};
     md.parse(body, env);
@@ -249,8 +256,9 @@ function renderParts(body, blocks, today) {
     let html = '';
     let at = 0;
     for (const b of blocks) {
+        if (b.start < at) continue; // inside the block before (cannot be drawn twice)
         if (b.start > at) html += md.render(lines.slice(at, b.start).join('\n'), { lineOffset: at, references: noteRefs });
-        html += b.database ? renderDatabase(b) : renderTodo(b, today);
+        html += b.card ? renderCard(b) : b.database ? renderDatabase(b) : renderTodo(b, today);
         at = b.end;
     }
     if (at < lines.length) html += md.render(lines.slice(at).join('\n'), { lineOffset: at, references: noteRefs });

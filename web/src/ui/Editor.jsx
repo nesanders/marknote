@@ -19,6 +19,7 @@ import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { databaseBlocks } from './databaseedit.jsx';
+import { actionCards } from './actionedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
 
 const markdownStyle = HighlightStyle.define([
@@ -169,7 +170,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onImageFiles, onAttachFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onAction, actionEnv, onImageFiles, onAttachFiles }) {
     const host = useRef(null);
     const caretRef = useRef(onCaret);
     caretRef.current = onCaret;
@@ -187,6 +188,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     fileRef.current = onFile;
     const pageRef = useRef(onPage);
     pageRef.current = onPage;
+    const actionRef = useRef(onAction);
+    actionRef.current = onAction;
+    const envRef = useRef(actionEnv);
+    envRef.current = actionEnv;
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
     const mode = useRef(new Compartment());
@@ -194,10 +199,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     const authorRef = useRef(author);
     authorRef.current = author;
     const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
-        const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.()) }, { autocomplete: emojiSource }];
+        const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.(), () => actionRef.current?.()) }, { autocomplete: emojiSource }];
         loadEmoji().catch(() => {}); // for ":tada:" typed in full
         const view = new EditorView({
             parent: host.current,

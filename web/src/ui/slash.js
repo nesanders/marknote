@@ -30,15 +30,16 @@ const BLOCKS = [
     ['Math', 'Blocks', '$$', '$$\n‸\n$$'],
     ['Diagram (Mermaid)', 'Blocks', '```mermaid', '```mermaid\ngraph TD\n    A[Start] --> B[Next]‸\n```'],
     ['Page…', 'Blocks', 'link a note', null],
+    ['Action…', 'Blocks', 'task in a list', null],
     ['Image…', 'Blocks', '![]()', null],
     ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n‸'],
     ['File…', 'Blocks', '📎', null],
 ];
 
 const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks'].map((name, rank) => [name, { name, rank }]));
-const KEYWORDS = { 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
+const KEYWORDS = { 'Action…': 'task todo capture inbox action item', 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
-export function slashSource(onImage, onFile, onPage) {
+export function slashSource(onImage, onFile, onPage, onAction) {
     return (context) => {
         const line = context.state.doc.lineAt(context.pos);
         const before = context.state.sliceDoc(line.from, context.pos);
@@ -69,7 +70,7 @@ export function slashSource(onImage, onFile, onPage) {
                     const applyFrom = afterSlash - 1;
                     if (insert === null) {
                         view.dispatch({ changes: { from: applyFrom, to: applyTo, insert: '' } });
-                        (label === 'File…' ? onFile : label === 'Page…' ? onPage : onImage)?.();
+                        (label === 'File…' ? onFile : label === 'Page…' ? onPage : label === 'Action…' ? onAction : onImage)?.();
                         return;
                     }
                     // A divider or table right under a paragraph line needs a blank line first.
@@ -128,7 +129,7 @@ export function currentBlockType(state) {
  * selected lines (a checklist becomes a to-do block); the others are
  * inserted on a new line below, or in place of an empty line.
  */
-export function applyBlockType(view, label, onImage, onFile) {
+export function applyBlockType(view, label, onImage, onFile, onPage, onAction) {
     const { state } = view;
     const sel = state.selection.main;
     const first = state.doc.lineAt(sel.from);
@@ -158,7 +159,7 @@ export function applyBlockType(view, label, onImage, onFile) {
         return view.focus();
     }
     const insert = BLOCKS.find(([l]) => l === label)?.[3];
-    if (insert === null) return (label === 'File…' ? onFile : onImage)?.();
+    if (insert === null) return (label === 'File…' ? onFile : label === 'Page…' ? onPage : label === 'Action…' ? onAction : onImage)?.();
     if (insert === undefined) return undefined;
     const at = insert.indexOf(CURSOR);
     const text = insert.replace(CURSOR, '');
