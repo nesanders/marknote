@@ -274,7 +274,8 @@ export function Tree({ library, visible, selectedId, settings, setSettings, onOp
     const rows = [];
     const walk = (parentId, depth) => {
         // Sub-pages folders are shown as their note's children, not as folders.
-        const items = library.children(parentId).filter((c) => !library.isSubpagesFolder(c));
+        const hiddenInbox = library.hiddenInboxId();
+        const items = library.children(parentId).filter((c) => !library.isSubpagesFolder(c) && c.id !== hiddenInbox);
         for (const item of sortItems(items, settings.sort, library.orderOf(parentId))) {
             const sub = item.isFolder ? null : library.subpagesFolder(item.id);
             const hasSubpages = Boolean(sub && library.children(sub.id).length);

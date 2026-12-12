@@ -4,6 +4,7 @@
 #include "treeitem.h"
 #include "mddatagenerator.h"
 #include "todoblock.h"
+#include "actionblock.h"
 #include "databaseblock.h"
 #include "reviewblock.h"
 #include "attachments.h"
@@ -21,6 +22,8 @@ static constexpr int s_attachmentOpt = 1 << 25;
 static constexpr int s_databaseOpt = 1 << 26;
 // Marks the raw item groupReview made.
 static constexpr int s_reviewOpt = 1 << 27;
+// Marks the raw items groupActions made.
+static constexpr int s_actionOpt = 1 << 28;
 
 namespace
 {
@@ -289,6 +292,18 @@ void TreeItem::groupDatabases(const QSharedPointer<MD::Document> &doc, const QSt
     groupRanges(doc, markdown, ranges, s_databaseOpt);
 }
 
+void TreeItem::groupActions(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+{
+    if (!doc || !markdown.contains(u"marknote-action"_s)) {
+        return;
+    }
+    QList<std::pair<int, int>> ranges;
+    for (const auto &card : ActionBlock::findCards(markdown)) {
+        ranges.append({card.start, card.end});
+    }
+    groupRanges(doc, markdown, ranges, s_actionOpt);
+}
+
 void TreeItem::groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
     if (!doc || !markdown.contains(u"📎"_s)) {
@@ -336,6 +351,7 @@ void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const
 {
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
+    groupActions(doc, markdown);
     groupAttachments(doc, markdown);
     groupReview(doc, markdown);
 }
@@ -367,6 +383,15 @@ QString TreeItem::databaseMarkdown() const
     return raw->text();
 }
 
+QString TreeItem::actionMarkdown() const
+{
+    const auto raw = m_item.dynamicCast<MD::RawHtml>();
+    if (!raw || !(raw->opts() & s_actionOpt)) {
+        return QString();
+    }
+    return raw->text();
+}
+
 QString TreeItem::reviewMarkdown() const
 {
     const auto raw = m_item.dynamicCast<MD::RawHtml>();
@@ -383,7 +408,11 @@ QString TreeItem::blockMarkdown() const
         return todo;
     }
     const QString database = databaseMarkdown();
-    return database.isNull() ? reviewMarkdown() : database;
+    if (!database.isNull()) {
+        return database;
+    }
+    const QString action = actionMarkdown();
+    return action.isNull() ? reviewMarkdown() : action;
 }
 
 void TreeItem::setTodoMarkdown(const QString &markdown)
@@ -466,6 +495,11 @@ QVariantMap TreeItem::data() const
         if (!database.isNull()) {
             map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Database);
             map[u"database"_s] = database;
+        }
+        const QString action = actionMarkdown();
+        if (!action.isNull()) {
+            map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Action);
+            map[u"action"_s] = action;
         }
         const QString review = reviewMarkdown();
         if (!review.isNull()) {

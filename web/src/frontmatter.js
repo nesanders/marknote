@@ -91,6 +91,7 @@ export function isoLocal(date) {
 function serialize(value) {
     if (Array.isArray(value)) return '[' + value.map(quoted).join(', ') + ']';
     if (value instanceof Date) return isoLocal(value);
+    if (typeof value === 'boolean') return value ? 'true' : 'false'; // a YAML boolean, not the string "true"
     return quoted(String(value));
 }
 
@@ -188,7 +189,7 @@ function parseDate(s) {
     return Number.isNaN(d.getTime()) ? null : d;
 }
 
-/** The keys Marknote uses: { id, created (Date|null), icon, tags, title }. */
+/** The keys Marknote uses: { id, created (Date|null), icon, tags, title, inbox (boolean: the notebook's Inbox, docs/todo.md) }. */
 export function parse(raw) {
     const str = (k) => {
         const v = value(raw, k);
@@ -197,7 +198,7 @@ export function parse(raw) {
     let tags = value(raw, 'tags');
     if (typeof tags === 'string') tags = tags.split(/[,\s]+/);
     tags = [...new Set((tags ?? []).map((t) => t.replace(/^#/, '')).filter(Boolean))];
-    return { id: str('id'), created: parseDate(str('created')), icon: str('icon'), tags, title: str('title') };
+    return { id: str('id'), created: parseDate(str('created')), icon: str('icon'), tags, title: str('title'), inbox: /^(true|yes)$/i.test(str('inbox').trim()) };
 }
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

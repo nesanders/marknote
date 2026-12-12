@@ -3,6 +3,7 @@
 
 #include "textmerge.h"
 
+#include "../actionblock.h"
 #include "../reviewblock.h"
 
 #include <QSet>
@@ -117,6 +118,20 @@ QStringList applyIn(const QStringList &base, int from, int to, const QList<Hunk>
     out += base.mid(pos, to - pos);
     return out;
 }
+
+/// Whether a cluster is one pure insertion from each side at line @p at, in or at the end of a to-do list's open items.
+bool bothAppend(const QStringList &base, const QList<Hunk> &cluster, int at)
+{
+    if (cluster.size() != 2 || cluster.at(0).side == cluster.at(1).side) {
+        return false;
+    }
+    for (const Hunk &h : cluster) {
+        if (h.from != at || h.to != at || h.lines.isEmpty() || !ActionBlock::isListAppend(base.join(QString()), at, h.lines)) {
+            return false;
+        }
+    }
+    return true;
+}
 } // namespace
 
 Result mergeLines(const QString &base, const QString &ours, const QString &theirs)
@@ -172,10 +187,19 @@ Result mergeLines(const QString &base, const QString &ours, const QString &their
             out += applyIn(b, from, to, other);
         } else {
             const QStringList o = applyIn(b, from, to, mine);
-            if (o != applyIn(b, from, to, other)) {
+            if (o == applyIn(b, from, to, other)) {
+                out += o; // the same change on both sides
+            } else if (bothAppend(b, cluster, from)) {
+                // Both devices added rows at the same place in a to-do list (docs/todo.md): keep both, ours first.
+                QStringList first = mine.first().lines;
+                if (!first.last().endsWith(u'\n')) {
+                    first.last() += u'\n';
+                }
+                out += first;
+                out += other.first().lines;
+            } else {
                 return {false, {}};
             }
-            out += o; // the same change on both sides
         }
         pos = to;
     }

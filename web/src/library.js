@@ -20,6 +20,7 @@
 
 import { AuthError, OfflineError } from './drive.js';
 import * as FM from './frontmatter.js';
+import * as Actions from './actions.js';
 import * as Vault from './vault.js';
 import { mergeNote } from './merge.js';
 
@@ -126,6 +127,11 @@ export function sortManual(items, order) {
         if (pa !== pb) return pa - pb;
         return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : a.title.toLowerCase() > b.title.toLowerCase() ? 1 : 0;
     });
+}
+
+/** A conflict copy keeps its note's front-matter id (docs/sync.md): it is never the one a card or the Inbox means. */
+export function isConflictCopy(item) {
+    return / \(conflict \d{4}-\d{2}-\d{2} \d{4}( \d+)?\)\.md$/.test(item.name);
 }
 
 export function noteName(fileName) {
@@ -278,9 +284,12 @@ export class Library extends EventTarget {
         this.busy = 0;
         this.pending = 0;
         this.lastError = '';
+        this.treeRev = 0; // counts 'tree' events: caches below are valid for one value
+        this.memo = { rev: -1 };
     }
 
     emit(type, detail) {
+        if (type === 'tree') this.treeRev += 1;
         this.dispatchEvent(new CustomEvent(type, { detail }));
     }
 
@@ -720,6 +729,57 @@ export class Library extends EventTarget {
         return copy;
     }
 
+    /** Things worked out from the tree, kept until the next 'tree' event. */
+    cache() {
+        if (this.memo.rev !== this.treeRev) this.memo = { rev: this.treeRev };
+        return this.memo;
+    }
+
+    /** The note a card points to: front-matter id → note (a lookup, not a scan). */
+    noteByFrontId(noteId) {
+        const c = this.cache();
+        if (!c.byFrontId) {
+            c.byFrontId = new Map();
+            for (const item of this.items.values()) {
+                if (item.isFolder || !item.noteId || isConflictCopy(item)) continue;
+                if (!c.byFrontId.has(item.noteId)) c.byFrontId.set(item.noteId, item);
+            }
+        }
+        return c.byFrontId.get(noteId) ?? null;
+    }
+
+    /** The notebook's Inbox (docs/todo.md): the note with `inbox: true`, the first by path; or null. */
+    inboxItem() {
+        const c = this.cache();
+        if (c.inbox === undefined) {
+            let best = null;
+            let bestPath = '';
+            for (const item of this.items.values()) {
+                if (item.isFolder || !item.inbox || isConflictCopy(item)) continue;
+                const path = this.pathOf(item.id).toLowerCase();
+                if (!best || path < bestPath) [best, bestPath] = [item, path];
+            }
+            c.inbox = best;
+        }
+        return c.inbox;
+    }
+
+    /** The id of the Inbox while it is empty (it is then hidden from the tree, counts and filter), else null. */
+    hiddenInboxId() {
+        const c = this.cache();
+        if (c.hiddenInbox === undefined) {
+            const item = this.inboxItem();
+            const text = item && this.texts.get(item.id);
+            c.hiddenInbox = item && text !== undefined && Actions.isEmptyInbox(text) ? item.id : null;
+        }
+        return c.hiddenInbox;
+    }
+
+    /** The Inbox, made at the notebook's top level (with one empty to-do block) when there is none. */
+    async createInbox() {
+        return this.inboxItem() ?? this.createNote(null, Actions.INBOX_TITLE, Actions.newInboxText());
+    }
+
     /**
      * Whether a note's text is Drive's current version: the notebook was
      * refreshed from Drive in this session and nothing is waiting to upload.
@@ -741,6 +801,7 @@ export class Library extends EventTarget {
         item.icon = meta.icon;
         item.tags = meta.tags;
         item.noteId = meta.id;
+        item.inbox = meta.inbox;
         if (meta.created) item.created = meta.created;
     }
 
@@ -1303,9 +1364,9 @@ export class Library extends EventTarget {
         return item;
     }
 
-    async createNote(parentId, title) {
+    async createNote(parentId, title, initialText = null) {
         const name = uniqueName(title, this.siblingsNames(parentId));
-        const text = FM.join(FM.initialRaw(new Date()), `# ${noteName(name)}\n`);
+        const text = initialText ?? FM.join(FM.initialRaw(new Date()), `# ${noteName(name)}\n`);
         const raw = await this.encode(text);
         try {
             const file = await this.guard(() => this.drive.createFile(parentId ?? this.notebook.id, name, raw));
@@ -1611,8 +1672,9 @@ export class Library extends EventTarget {
         if (!words.length && !wanted.length) return null;
         const wantedLower = wanted.map((t) => t.toLowerCase());
         const visible = new Set();
+        const hidden = this.hiddenInboxId();
         for (const item of this.items.values()) {
-            if (item.isFolder) continue;
+            if (item.isFolder || item.id === hidden) continue;
             const itemTags = item.tags.map((t) => t.toLowerCase());
             const tagOk = !wantedLower.length || (any ? wantedLower.some((t) => itemTags.includes(t)) : wantedLower.every((t) => itemTags.includes(t)));
             if (!tagOk) continue;

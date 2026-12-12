@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "notebooksmodel.h"
+#include "actionnotes.h"
 #include "notemetadata/imagelinks.h"
 #include "notemetadata/notemetadata.h"
 #include "vaults.h"
@@ -21,6 +22,21 @@ using namespace Qt::StringLiterals;
 NoteBooksModel::NoteBooksModel(QObject *parent)
     : QAbstractListModel(parent)
 {
+    // The Inbox shows in the note count when something is put in it, and goes when it is empty again.
+    connect(ActionNotes::instance(), &ActionNotes::inboxMayHaveChanged, this, [this](const QString &path) {
+        if (!m_directory) {
+            return;
+        }
+        const auto entries = m_directory->entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot);
+        for (int i = 0; i < entries.count(); ++i) {
+            if (path.startsWith(QDir::cleanPath(entries.at(i).filePath()) + u'/')) {
+                const auto idx = index(i, 0);
+                Q_EMIT dataChanged(idx, idx, {Role::NoteCount});
+                break;
+            }
+        }
+    });
+
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString &path) {
         if (!m_directory)
             return;
@@ -90,7 +106,10 @@ QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
 
         while (it.hasNext()) {
             it.next();
-            ++noteCount;
+            // The notebook's Inbox does not count while it is empty (docs/todo.md).
+            if (!ActionNotes::instance()->isHiddenInbox(it.filePath())) {
+                ++noteCount;
+            }
         }
         return noteCount;
     }

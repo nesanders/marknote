@@ -151,6 +151,9 @@ QString serialize(const QVariant &value)
     if (value.metaType().id() == QMetaType::QDateTime) {
         return value.toDateTime().toString(Qt::ISODate);
     }
+    if (value.metaType().id() == QMetaType::Bool) {
+        return value.toBool() ? u"true"_s : u"false"_s; // a YAML boolean, not the string "true"
+    }
     return quoted(value.toString());
 }
 
@@ -282,6 +285,8 @@ Meta parse(const QString &raw)
     meta.id = value(raw, u"id"_s).toString();
     meta.icon = value(raw, u"icon"_s).toString();
     meta.title = value(raw, u"title"_s).toString();
+    meta.inbox = value(raw, u"inbox"_s).toString().trimmed().compare(u"true"_s, Qt::CaseInsensitive) == 0
+        || value(raw, u"inbox"_s).toString().trimmed().compare(u"yes"_s, Qt::CaseInsensitive) == 0;
 
     const QVariant tags = value(raw, u"tags"_s);
     if (tags.metaType().id() == QMetaType::QStringList) {

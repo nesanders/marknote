@@ -6,6 +6,11 @@ import { Icon, ItemIcon } from './icons.jsx';
 import { normalizeTag } from '../frontmatter.js';
 import { EMOJI } from './emoji.js';
 import { noteLinkHref } from '../notelinks.js';
+import * as Todo from '../todo.js';
+import { cardLine } from '../actions.js';
+import { capture, destinationsOf } from '../actionflow.js';
+import { openDuePicker, closeDuePicker } from './duepicker.js';
+import { openDestinationPicker, closeDestinationPicker, destinationPickerOpen } from './destpicker.js';
 
 export function Dialog({ title, onClose, children, footer, wide, className = '' }) {
     const ref = useRef(null);
@@ -359,6 +364,71 @@ export function NoteLinkPicker({ library, from, onPick, onClose, onCreate = null
                 )}
             </div>
             {error && <p class="error">{error}</p>}
+        </Dialog>
+    );
+}
+
+/**
+ * New action (docs/todo.md, "Actions"): text, an optional due date and the
+ * list it goes to (Inbox by default). OK adds the row to that list and gives
+ * the card's line to onCard, which puts it in the note.
+ */
+export function ActionDialog({ library, ctx, onCard, onClose }) {
+    const [text, setText] = useState('');
+    const [due, setDue] = useState(null);
+    // Built now, when the dialog opens (not while typing in a note).
+    const dests = useMemo(() => destinationsOf(library, ctx), []);
+    const [dest, setDest] = useState(dests.entries[0]);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => () => {
+        closeDuePicker();
+        closeDestinationPicker();
+    }, []);
+    // Escape closes a picker first, the dialog next.
+    const close = () => {
+        if (!destinationPickerOpen() && !document.querySelector('.due-picker')) onClose();
+    };
+    const submit = async (e) => {
+        e?.preventDefault();
+        if (!text.trim() || busy) return;
+        setBusy(true);
+        try {
+            const card = await capture(library, ctx, { text, due, dest });
+            onCard(cardLine(card));
+            onClose();
+        } catch (err) {
+            setError(err.message);
+            setBusy(false);
+        }
+    };
+    const dueInfo = due ? Todo.dueInfo(due) : null;
+    return (
+        <Dialog title="New Action" onClose={close}
+            footer={<><button onClick={onClose}>Cancel</button><button class="primary" disabled={!text.trim() || busy} onClick={submit}>OK</button></>}>
+            <form onSubmit={submit}>
+                <label class="field">
+                    <span>Text</span>
+                    <input value={text} autofocus aria-label="Text" placeholder="What needs doing?" onInput={(e) => setText(e.target.value)} />
+                </label>
+                <div class="field">
+                    <span>Due date</span>
+                    <span class="action-fields">
+                        <button type="button" class={'due-chip' + (dueInfo?.state ? ' ' + dueInfo.state : '')} aria-label="Due date"
+                            onClick={(e) => openDuePicker(e.currentTarget, due, setDue)}>{due ? `📅 ${dueInfo.label}` : '📅 Add due date'}</button>
+                        {due && <button type="button" class="text-button" onClick={() => setDue(null)}>Clear</button>}
+                    </span>
+                </div>
+                <div class="field">
+                    <span>Destination</span>
+                    <button type="button" class="action-dest dest-button" aria-label="Destination" aria-haspopup="listbox"
+                        onClick={(e) => openDestinationPicker(e.currentTarget, { load: () => dests, isCurrent: (x) => x.key === dest.key, onPick: setDest })}>
+                        <span>{dest.label.replace(/ \(\d+ open\)$/, '')}</span> ▾
+                    </button>
+                </div>
+                {error && <p class="error">{error}</p>}
+                <button type="submit" hidden />
+            </form>
         </Dialog>
     );
 }

@@ -60,6 +60,11 @@ DelegateChooser {
     }
 
     DelegateChoice {
+        roleValue: MDOptions.ElementType.Action
+        BlockAction { }
+    }
+
+    DelegateChoice {
         roleValue: MDOptions.ElementType.Attachment
         BlockAttachment { }
     }

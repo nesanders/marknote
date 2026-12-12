@@ -13,7 +13,9 @@ import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu } from './dialogs.jsx';
+import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
+import { mountActionCards } from './actioncards.js';
+import { findCards } from '../actions.js';
 import { setPageContext, decorateChips } from './pagechips.js';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
@@ -54,7 +56,7 @@ export function formatCreated(date) {
  * One note: metadata strip, rendered Markdown, or the source editor.
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
-export function NoteView({ library, item, editing, setEditing, focusOnOpen = false, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
+export function NoteView({ library, item, editing, setEditing, focusOnOpen = false, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, onOpenItem, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
     reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {} }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
@@ -294,8 +296,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     }, [html, editing, revision]);
 
     // Saves a body changed in the rendered view (ticks, to-do edits).
-    const saveBody = async (body) => {
-        const full = FM.join(split.raw, body);
+    const saveBody = (body) => saveFull(FM.join(split.raw, body)).catch(() => {}); // (already toasted)
+    const saveFull = async (full) => {
         setText(full);
         try {
             const r = await library.saveNote(item.id, full);
@@ -305,8 +307,10 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             } else if (r.conflictCopy) {
                 toast(conflictMessage(r.conflictCopy), 'warning');
             }
+            return r;
         } catch (err) {
             toast(`Could not save: ${err.message}`, 'error');
+            throw err;
         }
     };
 
@@ -314,6 +318,42 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const bodyRef = useRef(split.body);
     bodyRef.current = split.body;
     useEffect(() => closeDuePicker, [html, editing, item.id]); // its line may be stale after a change
+
+    // ---- Actions (docs/todo.md): this note as the holder of cards, for ../actionflow.js ----
+    const [actionDialog, setActionDialog] = useState(false);
+    const latest = useRef({});
+    latest.current = { editing, saveFull, toast, onOpenItem };
+    const actionEnv = useMemo(() => {
+        let cache = { doc: null, text: '' };
+        const ctx = {
+            noteId: item.id,
+            // The note's text as it is now: the editor's, when it is being edited (it may be newer than the saved one).
+            text() {
+                const v = viewRef.current;
+                if (latest.current.editing && v) {
+                    if (cache.doc !== v.state.doc) cache = { doc: v.state.doc, text: FM.join(FM.split(library.text(item.id) ?? '').raw, v.state.doc.toString()) };
+                    return cache.text;
+                }
+                return library.text(item.id) ?? '';
+            },
+            async apply(next) {
+                const v = viewRef.current;
+                if (!latest.current.editing || !v) return latest.current.saveFull(next);
+                const { raw, body } = FM.split(next);
+                dispatchBody(v, body);
+                if (raw !== FM.split(library.text(item.id) ?? '').raw) await library.editFrontMatter(item.id, () => raw);
+                return {};
+            },
+            toast: (message, kind) => latest.current.toast(message, kind),
+            open: (target) => latest.current.onOpenItem?.(target),
+        };
+        return { library, ctx };
+    }, [item.id, library]);
+    // The cards of the rendered note.
+    useLayoutEffect(() => {
+        if (editing || !articleRef.current || !bodyRef.current.includes('marknote-action')) return undefined;
+        return mountActionCards(articleRef.current, { ...actionEnv, cards: findCards(bodyRef.current) });
+    }, [html, editing]);
 
     // Which to-do blocks have their Done section open (by block number, as a
     // block may gain or lose its Done section), so they stay open across re-renders.
@@ -853,7 +893,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     {suggesting && <div class="suggesting-banner" role="status"><Icon name="suggest" size={16} /> Suggesting: your edits become suggestions{reviewName ? ` by ${reviewName}` : ''}. <button class="text-button" onClick={() => chooseMode('editing')}>Back to editing</button></div>}
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
-                        onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onImageFiles={addImages}
+                        onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onAction={() => setActionDialog(true)} actionEnv={actionEnv} onImageFiles={addImages}
                         onAttachFiles={(files, pos) => addFiles(files, { pos })} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
@@ -870,7 +910,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                                             <button role="menuitemradio" aria-checked={blockMenu.current === b.label} class={blockMenu.current === b.label ? 'on' : ''}
                                                 onClick={() => {
                                                     setBlockMenu(null);
-                                                    if (viewRef.current) applyBlockType(viewRef.current, b.label, () => fileInput.current?.click(), () => chooseFile());
+                                                    if (viewRef.current) applyBlockType(viewRef.current, b.label, () => fileInput.current?.click(), () => chooseFile(), () => setNotePicker(true), () => setActionDialog(true));
                                                 }}>
                                                 <span>{b.label}</span>{b.hint && <code>{b.hint}</code>}
                                             </button>
@@ -879,6 +919,15 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                                 ))}
                             </div>
                         </div>
+                    )}
+                    {/* The card goes in as a block of its own, with the cursor below it so the card is drawn at once. */}
+                    {actionDialog && (
+                        <ActionDialog library={library} ctx={actionEnv.ctx}
+                            onCard={(line) => viewRef.current && insertBlockBelow(viewRef.current, `${line}\n`)}
+                            onClose={() => {
+                                setActionDialog(false);
+                                viewRef.current?.focus();
+                            }} />
                     )}
                     {notePicker && (
                         <NoteLinkPicker library={library} from={item} onClose={() => setNotePicker(false)}

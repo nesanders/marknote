@@ -1090,6 +1090,168 @@ async function demoVersionHistory(browser, errors) {
     await ctx.close();
 }
 
+/** The content of a note file in the demo's fake Drive (null when there is none). */
+const driveText = (page, name) => page.evaluate((n) => [...window.marknoteDemo.drive.nodes.values()].find((f) => f.name === n && !f.trashed)?.content ?? null, name);
+const waitDrive = (page, name, re) => page.waitForFunction(([n, src]) => new RegExp(src).test([...window.marknoteDemo.drive.nodes.values()].find((f) => f.name === n && !f.trashed)?.content ?? ''), [name, re.source], { timeout: 8000 });
+
+async function demoActions(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 820 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    const SHOT = '/tmp/claude-0/-home-user-marknote/cec10070-ea95-5b31-8516-b1fa9bf8e04b/scratchpad/';
+    const shotTo = (name) => page.screenshot({ path: SHOT + name + '.png' });
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.waitForSelector('.tree .row:has-text("Trip to Lisbon")');
+    const titles = () => page.locator('.tree .row:not(.folder) .row-title').allTextContents();
+    assert.ok(!(await titles()).includes('Inbox'), 'no Inbox yet');
+
+    // A note with a list of its own, written into the fake Drive (the app lists it when the notebook is opened).
+    await page.evaluate(() => {
+        const drive = window.marknoteDemo.drive;
+        const projects = [...drive.nodes.values()].find((n) => n.name === 'Projects');
+        drive.add(projects.id, 'Plans.md', 'text/markdown', '---\nid: 01PLANSNOTE00000000000000\ncreated: 2026-12-01T09:00:00\n---\n\n# Plans\n\nCaptured below:\n\n## Errands\n\n<!-- marknote-todo -->\n- [ ] Pay rent\n');
+    });
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.tree .row:has-text("Plans")');
+    await page.waitForSelector('.cm-todo-head');
+    await page.click('.cm-line:has-text("Captured below")');
+    await page.keyboard.press('End');
+    await page.keyboard.type('\n/action');
+    await page.waitForSelector('.cm-tooltip-autocomplete li:has-text("Action…")');
+    await page.keyboard.press('Enter');
+    // /action: the dialog (text, due date, destination: Inbox by default).
+    await page.waitForSelector('.dialog[aria-label="New Action"]');
+    assert.equal(await page.locator('.dialog [aria-label="Destination"]').textContent().then((t) => t.trim()), 'Inbox ▾');
+    await page.fill('.dialog input[aria-label="Text"]', 'Call Sam');
+    await page.click('.dialog [aria-label="Due date"]');
+    await page.click('.due-picker button:has-text("Tomorrow")');
+    await page.waitForSelector('.dialog [aria-label="Due date"]:has-text("Tomorrow")');
+    await shotTo('action-dialog');
+    // Escape closes the dropdown first, not the dialog.
+    await page.click('.dialog [aria-label="Destination"]');
+    await page.waitForSelector('.dest-picker');
+    const options = await page.locator('.dest-picker .sheet-label').allTextContents();
+    assert.match(options[0], /^Inbox/);
+    assert.ok(options.some((o) => /^Plans › Errands1 open$/.test(o)), JSON.stringify(options));
+    assert.ok(options.some((o) => /^Trip to Lisbon › to-do list 1/.test(o)), JSON.stringify(options));
+    await shotTo('action-destination');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dest-picker', { state: 'detached' });
+    assert.equal(await page.locator('.dialog[aria-label="New Action"]').count(), 1);
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.dialog', { state: 'detached' });
+
+    // The card, and the Inbox that now exists with the row at the bottom.
+    await page.waitForSelector('.cm-action .action-text:has-text("Call Sam")');
+    assert.equal(await page.locator('.cm-action .action-dest').textContent().then((t) => t.trim()), 'Inbox ▾');
+    assert.equal(await page.locator('.cm-action .due-chip').textContent(), '📅 Tomorrow');
+    await page.waitForSelector('.tree .row:has-text("Inbox")');
+    const inbox = await driveText(page, 'Inbox.md');
+    assert.match(inbox, /^---\nid: [0-9A-Z]{26}\ncreated: [^\n]+\ninbox: true\n---\n\n# Inbox\n\n<!-- marknote-todo -->\n- \[ \] Call Sam 📅 \d{4}-\d\d-\d\d \^[a-z0-9]{4}\n$/);
+    const rowId = /\^([a-z0-9]{4})\n$/.exec(inbox)[1];
+    await waitDrive(page, 'Plans.md', /marknote-action/);
+    assert.match(await driveText(page, 'Plans.md'), new RegExp(`<!-- marknote-action \\{"id":"${rowId}","to":"[0-9A-Z]{26}"\\} -->`));
+
+    // A second capture into a list of the same note: one save, row at the bottom of the list.
+    await page.click('.cm-line:has-text("Captured below")');
+    await page.keyboard.press('End');
+    await page.keyboard.type('\n/action');
+    await page.waitForSelector('.cm-tooltip-autocomplete li:has-text("Action…")');
+    await page.keyboard.press('Enter');
+    await page.fill('.dialog input[aria-label="Text"]', 'Buy stamps');
+    await page.click('.dialog [aria-label="Destination"]');
+    await page.click('.dest-picker .sheet-item:has-text("Plans › Errands")');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-action .action-text:has-text("Buy stamps")');
+    await page.waitForSelector('.cm-action:has-text("Plans › Errands")');
+    await waitDrive(page, 'Plans.md', /Buy stamps/);
+    assert.match(await driveText(page, 'Plans.md'), /- \[ \] Pay rent\n- \[ \] Buy stamps \^[a-z0-9]{4}\n/);
+    assert.equal(await page.locator('.cm-line:has-text("Buy stamps")').count(), 1, 'the row is in the list (shown in the editor)');
+
+    // A card whose list is in this very note edits the editor's text (Buy stamps is in "Errands" below).
+    const stamps = page.locator('.cm-action', { hasText: 'Buy stamps' });
+    await stamps.locator('.action-check').click();
+    await page.waitForSelector('.cm-todo-done:has-text("Done (1)")');
+    await page.waitForSelector('.cm-action.checked:has-text("Buy stamps")');
+    await stamps.locator('.action-check').click();
+    await page.waitForFunction(() => !document.querySelector('.cm-todo-done:not(:empty)')?.textContent.includes('Done'));
+    await page.waitForSelector('.cm-action:not(.checked):has-text("Buy stamps")');
+    await waitDrive(page, 'Plans.md', /- \[ \] Pay rent\n- \[ \] Buy stamps \^[a-z0-9]{4}\n/);
+
+    // Edits on the card show in the list (the Inbox note), and edits in the list show on the card.
+    const sam = page.locator('.cm-action', { hasText: 'Call Sam' });
+    await sam.locator('.action-text').click();
+    await page.fill('.cm-action .action-edit', 'Call Sam Jones');
+    await page.keyboard.press('Enter');
+    await waitDrive(page, 'Inbox.md', /- \[ \] Call Sam Jones 📅 \d{4}-\d\d-\d\d \^/);
+    await page.waitForSelector('.cm-action .action-text:has-text("Call Sam Jones")');
+    await sam.locator('.action-check').click();
+    await waitDrive(page, 'Inbox.md', /Done \(1\)[\s\S]*- \[x\] Call Sam Jones 📅 \d{4}-\d\d-\d\d ✅ \d{4}-\d\d-\d\d \^/);
+    await page.waitForSelector('.cm-action.checked');
+    await sam.locator('.action-check').click();
+    await waitDrive(page, 'Inbox.md', /^(?![\s\S]*Done)[\s\S]*- \[ \] Call Sam Jones/);
+    await page.waitForSelector('.cm-action:not(.checked):has-text("Call Sam Jones")');
+    await sam.locator('.due-chip').click();
+    await page.click('.due-picker button:has-text("Next week")');
+    await page.waitForFunction(() => !/Tomorrow/.test(document.querySelector('.cm-action .due-chip')?.textContent ?? ''));
+    await shotTo('action-cards-editor');
+
+    // The row in its list: open it from the card, edit there, come back.
+    await sam.locator('.action-open').click();
+    await page.waitForFunction(() => document.querySelector('.note-title')?.textContent === 'Inbox');
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.todo-item:has-text("Call Sam Jones")');
+    assert.equal(await page.locator('.todo-item').count(), 1);
+    assert.ok(!(await page.locator('.rendered').textContent()).includes('^'), 'the id is not shown');
+    await page.locator('.todo-item:has-text("Call Sam Jones") input.task').click();
+    await page.waitForSelector('summary:has-text("Done (1)")');
+    await page.locator('.tree .row:has-text("Plans")').click();
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.rendered .action-card.checked');
+    assert.equal(await page.locator('.rendered .action-card').count(), 2);
+    await shotTo('action-cards-rendered');
+    // Ticking it on the card (rendered view) moves it back.
+    await page.locator('.rendered .action-card:has-text("Call Sam Jones") .action-check').click();
+    await waitDrive(page, 'Inbox.md', /^(?![\s\S]*Done)[\s\S]*- \[ \] Call Sam Jones/);
+    await page.waitForSelector('.rendered .action-card:not(.checked):has-text("Call Sam Jones")');
+
+    // The destination dropdown moves the row to another list; the Inbox is hidden again once empty.
+    await page.locator('.rendered .action-card:has-text("Call Sam Jones") .action-dest').click();
+    await page.click('.dest-picker .sheet-item:has-text("Trip to Lisbon")');
+    await waitDrive(page, 'Trip to Lisbon.md', /- \[ \] Pack charger 📅 [^\n]*\n- \[ \] Call Sam Jones 📅 \d{4}-\d\d-\d\d \^/);
+    await page.waitForSelector('.rendered .action-card:has-text("Trip to Lisbon › to-do list 1")');
+    await waitDrive(page, 'Plans.md', new RegExp(`"id":"${rowId}"`));
+    assert.doesNotMatch(await driveText(page, 'Inbox.md'), /Call Sam/);
+    await page.waitForFunction(() => ![...document.querySelectorAll('.tree .row-title')].some((t) => t.textContent === 'Inbox'));
+    assert.ok(!(await titles()).includes('Inbox'), 'the empty Inbox is hidden again');
+    // ... but it is still in the dropdown, first.
+    await page.locator('.rendered .action-card:has-text("Call Sam Jones") .action-dest').click();
+    assert.match((await page.locator('.dest-picker .sheet-label').allTextContents())[0], /^Inbox/);
+    await page.keyboard.press('Escape');
+    // Deleting the row in the list leaves the card "not found", with a Remove button.
+    await page.locator('.tree .row:has-text("Trip to Lisbon")').click();
+    await setMode(page, 'Editing');
+    await page.click('.cm-line:has-text("Call Sam Jones")');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Shift+End');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+    await waitDrive(page, 'Trip to Lisbon.md', /^(?![\s\S]*Call Sam)/);
+    await page.locator('.tree .row:has-text("Plans")').click();
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.rendered .action-card[data-state="no-row"]:has-text("Action not found")');
+    await shotTo('action-not-found');
+    // The other card still works, and Remove deletes just the card.
+    assert.equal(await page.locator('.rendered .action-card[data-state="ok"]').count(), 1);
+    await page.click('.rendered .action-card[data-state="no-row"] .action-remove');
+    await waitDrive(page, 'Plans.md', /^(?![\s\S]*marknote-action \{"id":"[a-z0-9]{4}","to":"[0-9A-Z]{26}"\}[\s\S]*marknote-action)/);
+    await page.waitForFunction(() => document.querySelectorAll('.rendered .action-card').length === 1);
+    assert.match(await driveText(page, 'Trip to Lisbon.md'), /Pack charger/, 'the list is untouched by removing a card');
+    await ctx.close();
+}
+
 async function demoPages(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 } });
     const page = await ctx.newPage();
@@ -1747,7 +1909,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

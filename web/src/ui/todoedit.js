@@ -195,6 +195,7 @@ class MakeWidget extends WidgetType {
 }
 
 const DUE_TOKEN = /\s?📅\s*(\d{4}-\d{2}-\d{2})/u;
+const ID_TOKEN = /[ \t]+\^[a-z0-9]{4,8}$/;
 const DONE_TOKEN = /\s?✅\s*(\d{4}-\d{2}-\d{2})/u;
 
 function build(state) {
@@ -218,6 +219,9 @@ function build(state) {
             const due = DUE_TOKEN.exec(text);
             if (due) add(ln.from + due.index, ln.from + due.index + due[0].length, Decoration.replace({ widget: new DueWidget(due[1], today, it.checked) }));
             else if (!it.checked && cursorLines.has(it.line)) add(ln.to, ln.to, Decoration.widget({ widget: new DueWidget(null, today), side: 1 }));
+            // A row id (" ^a3f9", docs/todo.md) is shown only while the cursor is on the line.
+            const id = !cursorLines.has(it.line) && ID_TOKEN.exec(text);
+            if (id) add(ln.from + id.index, ln.to, Decoration.replace({}));
             const done = DONE_TOKEN.exec(text);
             if (done) add(ln.from + done.index, ln.from + done.index + done[0].length, Decoration.replace({ widget: new DoneDateWidget(done[1], today) }));
         }

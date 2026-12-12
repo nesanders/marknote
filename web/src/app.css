@@ -918,3 +918,40 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .db-table thead th { color: var(--muted); font-weight: 500; background: none; }
 .db-table tbody tr.db-row:hover td { background: var(--hover-soft); }
 .db-table td, .db-table th { height: 2.05rem; }
+
+/* ---- Actions: cards, the destination dropdown (docs/todo.md) ---- */
+.action-card-host, .cm-action { margin: 0.3rem 0; }
+.action-card {
+    display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; padding: 0.3rem 0.6rem;
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-family: var(--sans);
+}
+.action-card[data-state]:not([data-state="ok"]) { background: transparent; border-style: dashed; color: var(--muted); }
+.action-card .action-check { flex: none; width: 1.1em; height: 1.1em; min-height: 0; margin: 0 0.15em 0 0; accent-color: var(--accent-strong); cursor: pointer; }
+.action-text { flex: 1 1 8em; min-width: 4em; cursor: text; border-radius: 3px; overflow-wrap: anywhere; }
+.action-text:hover { background: var(--hover); }
+.action-card.checked .action-text { color: var(--muted); text-decoration: line-through; }
+.action-card .action-edit { flex: 1 1 8em; min-width: 6em; font: inherit; min-height: 0; padding: 0.1rem 0.3rem; color: var(--text); background: var(--view-bg); border: 1px solid var(--accent); border-radius: 3px; }
+.action-card.checked .due-chip { background: none; padding: 0 0.25rem; }
+.action-dest, .action-open, .action-remove {
+    font: inherit; font-size: 0.78rem; line-height: 1.4; border: 1px solid var(--border); border-radius: 999px; padding: 0 0.55rem; min-height: 0;
+    background: var(--view-bg); color: var(--muted); cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 0.25em;
+}
+.action-dest { max-width: 15rem; }
+.action-dest > span { overflow: hidden; text-overflow: ellipsis; }
+.action-open { padding: 0.1rem 0.35rem; border-color: transparent; background: none; }
+.action-dest:hover, .action-open:hover, .action-remove:hover { background: var(--hover); color: var(--text); }
+.action-missing { flex: 1; font-size: 0.9rem; }
+.action-fields { display: flex; align-items: center; gap: 0.5rem; }
+.dialog .dest-button { max-width: 100%; align-self: flex-start; padding: 0.25rem 0.7rem; font-size: 0.92rem; }
+.dest-picker {
+    position: fixed; z-index: 70; background: var(--view-bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+    padding: 0.35rem; display: flex; flex-direction: column; width: min(24rem, calc(100vw - 16px)); outline: none; font-family: var(--sans);
+}
+.dest-picker input[type="search"] { width: 100%; margin-bottom: 0.25rem; }
+.dest-picker .note-pick { margin-top: 0; max-height: min(18rem, 50vh); }
+.dest-picker .sheet-item { padding: 0.4rem 0.6rem; font: inherit; color: var(--text); cursor: pointer; }
+.dest-picker .sheet-item.active, .dest-picker .sheet-item.on { background: var(--hover); }
+.dest-picker .sheet-item::before { content: ""; flex: none; width: 1em; }
+.dest-picker .sheet-item.on::before { content: "✓"; color: var(--accent-strong); }
+.dest-picker .sheet-hint { display: block; color: var(--muted); font-size: 0.8rem; }
+.dest-picker .dest-skipped { margin: 0.35rem 0.6rem 0.2rem; font-size: 0.8rem; }

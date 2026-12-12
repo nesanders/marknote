@@ -40,6 +40,13 @@ const QRegularExpression &dateRe()
     return re;
 }
 
+/// A row id at the end of an item's first line, after its dates (" ^a3f9").
+const QRegularExpression &idTailRe()
+{
+    static const QRegularExpression re(u"(?:^|[ \\t]+)\\^([a-z0-9]{4,8})$"_s);
+    return re;
+}
+
 bool matches(const QRegularExpression &re, const QString &text)
 {
     return re.match(text).hasMatch();
@@ -81,6 +88,10 @@ std::optional<Item> parseItem(const QString &line, int lineNo)
     item.bullet = m.captured(2);
     item.checked = m.captured(3) != u" "_s;
     QString text = m.captured(4);
+    if (const auto idHit = idTailRe().match(text); idHit.hasMatch()) {
+        item.id = idHit.captured(1);
+        text.truncate(idHit.capturedStart());
+    }
     for (auto hit = tailRe().match(text); hit.hasMatch(); hit = tailRe().match(text)) {
         QString &date = hit.captured(1) == u"📅"_s ? item.due : item.done;
         if (date.isEmpty()) {
@@ -373,6 +384,9 @@ QString itemLine(const Item &item)
     if (!item.done.isEmpty()) {
         parts << u"✅ "_s + item.done;
     }
+    if (!item.id.isEmpty()) {
+        parts << u'^' + item.id;
+    }
     // An empty item keeps the space after "[ ]", so text typed there stays an item.
     return parts.size() == 1 ? parts.first() + u' ' : parts.join(u' ');
 }
@@ -417,6 +431,13 @@ QStringList serialize(const Block &block)
 
 namespace
 {
+/// One line: line breaks (with the spaces around them) become one space, the ends are trimmed.
+QString oneLine(const QString &text)
+{
+    static const QRegularExpression re(u"\\s*\n\\s*"_s);
+    return QString(text).replace(re, u" "_s).trimmed();
+}
+
 /// Gives @p item the indent @p indent, shifting its notes and sub-items along.
 void reindent(Item &item, const QString &indent)
 {
@@ -487,8 +508,28 @@ std::optional<QString> applyLf(const QString &body, const Op &op, const QString 
         block.options.sort = op.sort;
         return replaceBlock(body, block, today);
     case Op::Add: {
+        if (!op.date.isEmpty() && !matches(dateRe(), op.date)) {
+            return std::nullopt;
+        }
         Item item;
         item.text = op.text.simplified(); // one line: pasted text must not break the block
+        item.due = op.date;
+        if (static const QRegularExpression idRe(u"^[a-z0-9]{4,8}$"_s); matches(idRe, op.rowId)) {
+            item.id = op.rowId;
+        }
+        block.open.append(item);
+        return replaceBlock(body, block, today);
+    }
+    case Op::Insert: {
+        // An item taken from another list, at the end of the open list (a ticked one moves to Done).
+        if (list) {
+            return std::nullopt;
+        }
+        Item item = op.item;
+        item.text = oneLine(item.text);
+        item.extra = extraLines(item);
+        item.line = -1;
+        reindent(item, !block.open.isEmpty() ? block.open.first().indent : (!block.done.isEmpty() ? block.done.first().indent : QString()));
         block.open.append(item);
         return replaceBlock(body, block, today);
     }
@@ -497,6 +538,10 @@ std::optional<QString> applyLf(const QString &body, const Op &op, const QString 
             return std::nullopt;
         }
         Item &item = (*list)[index];
+        if (op.plainText) {
+            item.text = oneLine(op.text);
+            return replaceBlock(body, block, today);
+        }
         // Parse the new text like a task line, so typed dates become dates.
         QString text = op.text;
         text.replace(u'\n', u' ');

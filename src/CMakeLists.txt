@@ -109,6 +109,9 @@ ecm_add_qml_module(marknote_static
         qml/BlockTableCell.qml
         qml/BlockTodo.qml
         qml/BlockDatabase.qml
+        qml/BlockAction.qml
+        qml/ActionDialog.qml
+        qml/ActionDestinationPopup.qml
         qml/BlockAttachment.qml
         qml/TodoDueDialog.qml
     SOURCES
@@ -162,6 +165,10 @@ ecm_add_qml_module(marknote_static
         commands/edittodo.h commands/edittodo.cpp
         commands/replaceblocks.h commands/replaceblocks.cpp
         todoblock.h todoblock.cpp
+        actionblock.h actionblock.cpp
+        actionnotes.h actionnotes.cpp
+        actionflow.h actionflow.cpp
+        actionqml.h actionqml.cpp
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
         reviewhighlighter.h reviewhighlighter.cpp

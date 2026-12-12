@@ -42,6 +42,8 @@ enum ElementType {
     Database = 23,
     /// The review data line of a note (docs/review.md): kept as its raw text, never shown.
     Review = 24,
+    /// An action card (docs/todo.md, "Actions"), kept as its raw comment line.
+    Action = 25,
 };
 Q_ENUM_NS(ElementType)
 

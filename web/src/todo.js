@@ -11,6 +11,8 @@ const ITEM_RE = /^( {0,3})([-*+])[ \t]+\[([ xX])\](?:[ \t]+(.*?))?[ \t]*$/;
 // Dates are only read at the end of an item's line (not inside its text or code).
 const TAIL_RE = /[ \t]*(📅|✅)[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/u;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+// A row id (docs/todo.md, "Actions"): " ^a3f9" as the last token of the first line, after the dates.
+const ID_TAIL_RE = /(?:^|[ \t]+)\^([a-z0-9]{4,8})$/;
 const DONE_SUMMARY_RE = /^\s*<summary>\s*Done \(\d+\)\s*<\/summary>\s*$/i;
 
 /** Bodies with Windows line ends are worked on with "\n" and written back with "\r\n". */
@@ -47,13 +49,19 @@ function parseItem(line, lineNo) {
     let text = m[4] ?? '';
     let due = null;
     let done = null;
+    let id = null;
+    const idHit = ID_TAIL_RE.exec(text);
+    if (idHit) {
+        id = idHit[1];
+        text = text.slice(0, idHit.index);
+    }
     let hit;
     while ((hit = TAIL_RE.exec(text))) {
         if (hit[1] === '📅') due ??= hit[2];
         else done ??= hit[2];
         text = text.slice(0, hit.index);
     }
-    return { indent: m[1], bullet: m[2], checked: m[3] !== ' ', text: text.trimEnd(), due, done, extra: [], line: lineNo };
+    return { indent: m[1], bullet: m[2], checked: m[3] !== ' ', text: text.trimEnd(), due, done, id, extra: [], line: lineNo };
 }
 
 const indentOf = (line) => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
@@ -190,6 +198,7 @@ export function itemLine(item) {
     if (item.text) parts.push(item.text);
     if (item.due) parts.push(`📅 ${item.due}`);
     if (item.done) parts.push(`✅ ${item.done}`);
+    if (item.id) parts.push(`^${item.id}`);
     // An empty item keeps the space after "[ ]", so text typed there stays an item.
     return parts.length === 1 ? `${parts[0]} ` : parts.join(' ');
 }
@@ -249,9 +258,12 @@ function replaceBlock(body, block, today) {
  * or null when the line is not in a to-do block (or the operation is invalid).
  * Operations: {type: 'toggle', line, checked?}, {type: 'due', line, date|null},
  * {type: 'sort', line, sort: 'manual'|'due'}, {type: 'add', line, text},
+ * {type: 'text', line, text}, {type: 'remove', line}, {type: 'insert', line, item} (see below),
  * {type: 'move', line, to} (an open item to index `to`; the order becomes manual),
  * {type: 'transfer', line, toLine, to} (an open item into the block holding `toLine`).
  */
+const oneLine = (text) => (text ?? '').replace(/\s*\n\s*/g, ' ').trim();
+
 /** Gives `item` the indent `indent`, shifting its notes and sub-items along. */
 function reindent(item, indent) {
     const old = item.indent;
@@ -322,9 +334,35 @@ function applyLf(body, op, today) {
         const [first, second] = block.start < target.start ? [block, target] : [target, block];
         return replaceBlock(replaceBlock(body, second, today), first, today);
     }
-    case 'add':
-        block.open.push({ indent: '', bullet: '-', checked: false, text: (op.text ?? '').replace(/\s*\n\s*/g, ' ').trim(), due: null, done: null, extra: [], line: -1 });
+    case 'add': {
+        if (op.due !== undefined && op.due !== null && !DATE_RE.test(op.due)) return null;
+        const id = op.id && /^[a-z0-9]{4,8}$/.test(op.id) ? op.id : null;
+        block.open.push({ indent: '', bullet: '-', checked: false, text: oneLine(op.text), due: op.due ?? null, done: null, id, extra: [], line: -1 });
         return replaceBlock(body, block, today);
+    }
+    case 'text': {
+        // The item's text (its dates and id stay).
+        if (list === undefined || typeof op.text !== 'string') return null;
+        block[list][index].text = oneLine(op.text);
+        return replaceBlock(body, block, today);
+    }
+    case 'remove': {
+        // The item with its notes and sub-items; an empty Done section goes too.
+        if (list === undefined) return null;
+        block[list].splice(index, 1);
+        return replaceBlock(body, block, today);
+    }
+    case 'insert': {
+        // An item taken from another list ({text, due, done, id, checked, extra, indent, bullet}),
+        // into the block holding `op.line`: at the end of its open list, or at the top of Done when ticked.
+        const src = op.item;
+        if (list !== undefined || !src || typeof src.text !== 'string') return null;
+        const item = { indent: src.indent ?? '', bullet: src.bullet ?? '-', checked: !!src.checked, text: oneLine(src.text), due: src.due ?? null, done: src.done ?? null, id: src.id ?? null, extra: [...(src.extra ?? [])], line: -1 };
+        item.extra = extraLines(item);
+        reindent(item, block.open[0]?.indent ?? block.done[0]?.indent ?? '');
+        block.open.push(item); // a ticked one moves to Done in normalise
+        return replaceBlock(body, block, today);
+    }
     default:
         return null;
     }

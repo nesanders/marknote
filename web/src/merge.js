@@ -6,6 +6,7 @@
 
 import { myers } from './gdocs/diff.js';
 import * as Review from './review.js';
+import { isListAppend } from './actions.js';
 
 /** The lines of a text, each with its line break. */
 export function splitLines(text) {
@@ -15,6 +16,16 @@ export function splitLines(text) {
 /** Hunks turning line array a into b: {from, to, lines} in a's line indices. */
 function lineHunks(a, b) {
     return myers(a, b).map((h) => ({ from: h.from, to: h.to, lines: b.slice(h.bFrom, h.bTo) }));
+}
+
+/**
+ * Whether a group of overlapping hunks is one pure insertion from each side at
+ * the same place, inside or at the end of a to-do list's open items (docs/todo.md).
+ */
+function bothAppend(base, group, at) {
+    if (group.length !== 2 || group[0].side === group[1].side) return false;
+    if (!group.every((g) => g.from === at && g.to === at)) return false;
+    return group.every((g) => isListAppend(base, at, g.lines));
 }
 
 /**
@@ -56,8 +67,16 @@ export function merge3(base, ours, theirs) {
         } else {
             const o = region(group, 0, lo, hi);
             const t = region(group, 1, lo, hi);
-            if (o.join('') !== t.join('')) return null;
-            out.push(...o);
+            if (o.join('') === t.join('')) {
+                out.push(...o);
+            } else if (bothAppend(base, group, lo)) {
+                // Both devices added rows at the same place in a to-do list: keep both, ours first.
+                const ours = [...group.find((g) => g.side === 0).lines];
+                if (!ours[ours.length - 1].endsWith('\n')) ours[ours.length - 1] += '\n';
+                out.push(...ours, ...group.find((g) => g.side === 1).lines);
+            } else {
+                return null;
+            }
         }
         at = hi;
     }

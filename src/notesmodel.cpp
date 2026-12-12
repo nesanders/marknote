@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "notesmodel.h"
+
+#include "actionnotes.h"
 #include "mdtreemodel/mddatagenerator.h"
 #include "crypto/vaults.h"
 #include "notemetadata/imagelinks.h"
@@ -56,6 +58,13 @@ NotesModel::NotesModel(QObject *parent)
     connect(m_syncTimer, &QTimer::timeout, this, &NotesModel::processPending);
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &NotesModel::scheduleSync);
 
+    // The Inbox appears when something is put in it, and goes when it is empty again.
+    connect(ActionNotes::instance(), &ActionNotes::inboxMayHaveChanged, this, [this](const QString &path) {
+        if (!m_path.isEmpty() && path.startsWith(m_path + u'/')) {
+            scheduleSync(QFileInfo(path).absolutePath());
+        }
+    });
+
     connect(NoteMetadata::instance(), &NoteMetadata::metadataChanged, this, [this](const QString &path) {
         const QModelIndex idx = indexForPath(path);
         if (idx.isValid()) {
@@ -100,8 +109,11 @@ QStringList NotesModel::entriesOf(const QString &folder) const
         if (info.isDir()) {
             dirs << info.fileName();
         } else if (QDir::match(m_nameFilters, info.fileName())) {
-            notes << info.fileName();
             noteBases.insert(info.completeBaseName());
+            // The notebook's Inbox is not shown while it is empty (docs/todo.md, "The Inbox").
+            if (!ActionNotes::instance()->isHiddenInbox(info.filePath())) {
+                notes << info.fileName();
+            }
         }
     }
     QStringList out;
@@ -255,6 +267,7 @@ void NotesModel::processPending()
     }
     if (any) {
         updateTotalNotesCount();
+        ActionNotes::instance()->treeChanged(); // cards look their notes up by id again
     }
 }
 
@@ -1035,7 +1048,7 @@ void NotesModel::updateTotalNotesCount()
             if (!QFileInfo::exists(it.filePath() + u".md"_s)) {
                 folderCount++;
             }
-        } else if (it.fileInfo().suffix() == u"md"_s) {
+        } else if (it.fileInfo().suffix() == u"md"_s && !ActionNotes::instance()->isHiddenInbox(it.filePath())) {
             noteCount++;
         }
     }
