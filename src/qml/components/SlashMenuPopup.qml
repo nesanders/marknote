@@ -35,6 +35,7 @@ Popup {
         { group: i18n("Blocks"), md: "|", name: i18n("Table"), type: "table", icon: "insert-table", description: i18n("Tabular data grid") },
         { group: i18n("Blocks"), md: "database", name: i18n("Database"), type: "database", icon: "view-table-of-contents-ltr", description: i18n("Table with typed columns, filters, sorts and groups") },
         { group: i18n("Blocks"), md: "", name: i18n("Page…"), type: "page", icon: "document-new", description: i18n("Link to a note, or to a new sub-page"), keywords: "page link note subpage sub-page child" },
+        { group: i18n("Blocks"), md: "", name: i18n("Action…"), type: "action", icon: "checkbox", description: i18n("Capture a task into the Inbox or any to-do list"), keywords: "task todo capture inbox action" },
         { group: i18n("Blocks"), md: "attachment", name: i18n("Attachment"), type: "attachment", icon: "mail-attachment", description: i18n("An empty attachment block to drop a file on") },
         { group: i18n("Blocks"), md: "file", name: i18n("File…"), type: "file", icon: "mail-attachment", description: i18n("Attach a file to this note") },
         { group: "", md: "Esc", name: i18n("Close menu"), type: "close", icon: "dialog-close", description: i18n("Dismiss this menu") }

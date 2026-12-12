@@ -47,6 +47,7 @@ struct Meta {
     QString icon;
     QStringList tags;
     QString title; ///< display title (used for encrypted notes later)
+    bool inbox = false; ///< the notebook's Inbox (docs/todo.md): `inbox: true` ("true" and "yes" are also read)
 };
 
 Meta parse(const QString &raw);

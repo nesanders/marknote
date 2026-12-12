@@ -74,6 +74,9 @@ public:
     /// table, docs/database.md) with one raw item holding the block's text.
     static void groupDatabases(const QSharedPointer<MD::Document> &doc, const QString &markdown);
 
+    /// Replace each action card line (docs/todo.md, "Actions") with a raw item holding it.
+    static void groupActions(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+
     /// Replace each top-level paragraph of @p doc that is a file attachment
     /// (docs/attachments.md) with one raw item holding its exact text.
     static void groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown);
@@ -89,6 +92,8 @@ public:
     QString todoMarkdown() const;
     /// The markdown of a database block, or a null string for other blocks.
     QString databaseMarkdown() const;
+    /// The card line of an action block, or a null string for other blocks.
+    QString actionMarkdown() const;
     /// The review data line, or a null string for other blocks.
     QString reviewMarkdown() const;
     /// The markdown of a to-do, database or review block (kept as raw text), else a null string.

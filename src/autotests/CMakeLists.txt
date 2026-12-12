@@ -110,6 +110,13 @@ ecm_add_test(todotest.cpp
 )
 target_compile_definitions(todotest PRIVATE TODO_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/todo.json")
 
+ecm_add_test(actiontest.cpp
+    TEST_NAME actiontest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+target_compile_definitions(actiontest PRIVATE ACTION_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/action.json")
+
 ecm_add_test(databasetest.cpp
     TEST_NAME databasetest
     LINK_LIBRARIES marknote_static Qt::Test

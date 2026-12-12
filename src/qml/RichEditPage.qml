@@ -357,6 +357,57 @@ EditPage {
         noteLinkDialog.open();
     }
 
+    // "/action" (docs/todo.md, "Actions"): capture a task into the Inbox or any to-do list,
+    // and put a card for it in this note.
+    ActionDialog {
+        id: actionDialog
+        parent: root.overlay
+        model: richdochandler.treeModel
+        notePath: NavigationController.absoluteNotePath
+        notebookPath: NavigationController.notebookPath
+        /// The "/action" line was empty: the card becomes that paragraph.
+        property bool replaceTarget: false
+        /// Where the target block is (its parent and row), as it is replaced when parsed.
+        property var targetParent: null
+        property int targetRow: -1
+        onCaptured: (text, due, destination) => root.captureAction(text, due, destination)
+    }
+
+    function openActionDialog(replaceTarget: bool): void {
+        actionDialog.replaceTarget = replaceTarget;
+        const block = root.insertTargetBlock;
+        actionDialog.targetParent = block ? block.parent : null;
+        actionDialog.targetRow = block && block.parent ? block.parent.children.indexOf(block) : -1;
+        actionDialog.open();
+    }
+
+    function captureAction(text: string, due: string, destination: var): void {
+        if (actionDialog.targetParent && actionDialog.targetRow >= 0) {
+            const again = actionDialog.targetParent.children[actionDialog.targetRow];
+            if (again) {
+                root.insertTargetBlock = again;
+            }
+        }
+        const target = root.insertTargetBlock ?? CommandManager.insertionTarget();
+        if (!target) {
+            return;
+        }
+        // The row goes into its list first; the card only when that worked. In this note: one undo step.
+        CommandManager.beginMacro(i18nc("@action undo", "Add Action"));
+        const r = ActionHelper.capture(richdochandler.treeModel, CommandManager, NavigationController.absoluteNotePath, NavigationController.notebookPath, text, due, destination);
+        if (r.ok) {
+            if (actionDialog.replaceTarget) {
+                CommandManager.replaceBlock(target, r.markdown);
+            } else {
+                CommandManager.insertBlockBelow(target, r.markdown);
+            }
+        }
+        CommandManager.endMacro();
+        if (!r.ok) {
+            applicationWindow().showPassiveNotification(r.error, "long");
+        }
+    }
+
     function insertPageLink(path: string): void {
         // The block left editing when the dialog opened, and was parsed anew
         // (a new item in the same place): find it again.
@@ -951,6 +1002,13 @@ EditPage {
             root.openPageLinkDialog(wasEmpty, "");
             return;
         }
+        if (item.type === "action") {
+            // The card goes where the "/action" was, or becomes the empty paragraph.
+            root.insertTargetBlock = currentBlock;
+            root.insertTargetCursorPos = slashPos;
+            root.openActionDialog(wasEmpty);
+            return;
+        }
         if (item.type === "attachment") {
             // An empty attachment block, in place of the empty paragraph (one undo step).
             if (wasEmpty) {
@@ -986,6 +1044,11 @@ EditPage {
         }
         if (type === "attachment") {
             CommandManager.insertBlockBelow(currentBlock, AttachmentHelper.emptyBlock());
+            return;
+        }
+        if (type === "action") {
+            root.insertTargetBlock = currentBlock;
+            root.openActionDialog(false);
             return;
         }
         CommandManager.insertParagraphBelow(currentBlock, "");

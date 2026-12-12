@@ -70,6 +70,12 @@ public:
     Q_INVOKABLE void editDatabase(TreeItem *block, const QString &markdown);
     /// Replace two to-do blocks' markdown (an item dragged from one to the other), as one undo step.
     Q_INVOKABLE void editTodos(TreeItem *first, const QString &firstMarkdown, TreeItem *second, const QString &secondMarkdown);
+    /// Replace the markdown of several to-do blocks and action cards (docs/todo.md, "Actions") as one undo step.
+    /// Blocks whose markdown is the same already are left alone. False when something does not apply (nothing is changed then).
+    Q_INVOKABLE bool editBlocks(const QList<TreeItem *> &blocks, const QStringList &markdowns, const QString &label = QString());
+    /// Several edits (including blocks inserted meanwhile) as one undo step.
+    Q_INVOKABLE void beginMacro(const QString &label);
+    Q_INVOKABLE void endMacro();
     /// The top-level checklist @p block is in, if it can become a to-do block.
     Q_INVOKABLE TreeItem *checklistForTodo(TreeItem *block) const;
     /// Turn the checklist @p block is in into a to-do block.

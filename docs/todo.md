@@ -259,3 +259,16 @@ changes or deletes a neighbouring line) conflicts as before.
   shows (row text, dates, ticked, place, note title) has changed.
 - Saving from a card writes only the target note (a move writes the two or
   three notes involved, once each).
+
+### Desktop
+
+The desktop app follows the same format and behaviour (`src/actionblock.cpp`
+ports `web/src/actions.js` and runs the same shared cases in
+`src/autotests/actiontest.cpp`). Where it differs in how it works: notes are read
+from their files, not from a library in memory, so a note is remembered by its
+path, modification time and size (a rewritten file is parsed once, however many
+cards point at it), the Inbox is hidden by not listing it, and the destination
+list is read in a background thread when the dialog or a dropdown opens. A card
+whose list is in the note being edited reads and edits that list's block in the
+editor (one undo step). `MARKNOTE_ACTION_TRACE=1` prints how long cards and the
+list take.

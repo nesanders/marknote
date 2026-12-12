@@ -26,6 +26,7 @@ struct Item {
     QString text;
     QString due; ///< YYYY-MM-DD, or empty
     QString done; ///< YYYY-MM-DD, or empty
+    QString id; ///< row id ("^a3f9", docs/todo.md "Row ids"), or empty
     QStringList extra; ///< indented lines that belong to the item
     int line = -1;
 };
@@ -64,13 +65,19 @@ struct Op {
         Move,
         // Shared: move an open item into the block holding `toLine` (at `to`; -1: the end).
         Transfer,
+        // Shared (docs/todo.md "Actions"): put a whole item (`item`) at the end of the open list
+        // of the block holding `line` (a ticked one goes to the top of Done).
+        Insert,
     };
     Type type = Toggle;
     int line = 0;
     std::optional<bool> checked; ///< Toggle: the new state; unset flips it
-    QString date; ///< Due: YYYY-MM-DD, or a null string to clear it
+    QString date; ///< Due: YYYY-MM-DD, or a null string to clear it (Add: the new item's due date)
     QString sort; ///< Sort: "manual" or "due"
     QString text; ///< Add / Text
+    bool plainText = false; ///< Text: the text as typed (one line), dates in it are not read (a card's text)
+    QString rowId; ///< Add: the new item's row id (optional)
+    Item item; ///< Insert: the item to put in
     int to = 0; ///< Move / Transfer: the item's index in the open list afterwards (Transfer: -1 for the end)
     int toLine = 0; ///< Transfer: any line of the target block
 };

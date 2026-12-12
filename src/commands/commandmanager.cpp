@@ -326,7 +326,8 @@ void CommandManager::mergeWithPreviousBlock(TreeItem *block, const QString &text
     if (block->row() > 0 && m_model) {
         TreeItem *above = block->parent()->child(block->row() - 1);
         if (above && (above->type() == MDOptions::ElementType::Attachment || above->type() == MDOptions::ElementType::Todo
-                      || above->type() == MDOptions::ElementType::Database)) {
+                      || above->type() == MDOptions::ElementType::Database
+                      || above->type() == MDOptions::ElementType::Action)) {
             if (m_model->isBlockSelected(above)) {
                 removeBlocks({above});
                 m_model->requestFocus(block, 0);
@@ -393,6 +394,52 @@ void CommandManager::editTodos(TreeItem *first, const QString &firstMarkdown, Tr
     }
     editTodo(first, firstMarkdown);
     editTodo(second, secondMarkdown);
+    if (auto stack = currentUndoStack()) {
+        stack->endMacro();
+    }
+}
+
+bool CommandManager::editBlocks(const QList<TreeItem *> &blocks, const QStringList &markdowns, const QString &label)
+{
+    if (!m_model || blocks.size() != markdowns.size()) {
+        return false;
+    }
+    for (TreeItem *block : blocks) {
+        if (!block || block->blockMarkdown().isNull()) {
+            return false;
+        }
+    }
+    bool any = false;
+    for (int i = 0; i < blocks.size(); ++i) {
+        any = any || blocks.at(i)->blockMarkdown() != markdowns.at(i);
+    }
+    if (!any) {
+        return true;
+    }
+    auto stack = currentUndoStack();
+    if (stack) {
+        stack->beginMacro(label.isEmpty() ? u"Edit action"_s : label);
+    }
+    for (int i = 0; i < blocks.size(); ++i) {
+        if (blocks.at(i)->blockMarkdown() != markdowns.at(i)) {
+            pushCommand(new EditTodoCommand(blocks.at(i), markdowns.at(i), m_model));
+        }
+    }
+    if (stack) {
+        stack->endMacro();
+    }
+    return true;
+}
+
+void CommandManager::beginMacro(const QString &label)
+{
+    if (auto stack = currentUndoStack()) {
+        stack->beginMacro(label);
+    }
+}
+
+void CommandManager::endMacro()
+{
     if (auto stack = currentUndoStack()) {
         stack->endMacro();
     }
