@@ -437,6 +437,35 @@ async function demoFormatKeys(browser, errors) {
     await ctx.close();
 }
 
+async function demoArrowAcrossBlocks(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    const caret = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const h = v.state.selection.main.head; const l = v.state.doc.lineAt(h); return { text: l.text, col: h - l.from, len: l.text.length }; });
+    // The first paragraph starts after a blank line: Left from its start lands at the end of the heading.
+    await page.locator('.cm-line', { hasText: 'The tree should feel' }).first().click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowLeft');
+    let c = await caret();
+    assert.match(c.text, /^# Design notes/);
+    assert.equal(c.col, c.len, 'end of the previous block');
+    // Right at the end goes to the start of the next block, over the blank line.
+    await page.keyboard.press('ArrowRight');
+    c = await caret();
+    assert.match(c.text, /The tree should feel/);
+    assert.equal(c.col, 0);
+    // A plain arrow inside a line still moves one character.
+    await page.keyboard.press('ArrowRight');
+    assert.equal((await caret()).col, 1);
+    await ctx.close();
+}
+
 async function demoBlockHandles(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1909,7 +1938,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

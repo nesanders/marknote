@@ -251,6 +251,18 @@ BlockTemplate {
                         event.accepted = true;
                     }
 
+                    if (!(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) && codeText.selectedText.length === 0) {
+                        if (event.key === Qt.Key_Left && codeText.cursorPosition === 0) {
+                            CommandManager.moveToPreviousBlock(root.block, "", 1000000);
+                            flushTimer();
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Right && codeText.cursorPosition === codeText.length) {
+                            CommandManager.moveToNextBlock(root.block, "", 0);
+                            flushTimer();
+                            event.accepted = true;
+                        }
+                    }
+
                     if (event.key === Qt.Key_Up) {
                         let textBeforeCursor = codeText.text.substring(0, codeText.cursorPosition);
                         if (textBeforeCursor.indexOf('\n') === -1) {

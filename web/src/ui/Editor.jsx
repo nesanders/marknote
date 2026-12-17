@@ -9,7 +9,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { indentWithTab, undo, redo, indentMore, indentLess } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { livePreview } from './livepreview.js';
 import { slashSource } from './slash.js';
@@ -121,6 +121,38 @@ function toggleCodeBlock(view) {
     view.focus();
 }
 
+/** Whether pos is inside a fenced or indented code block, a table or a comment (blank lines there are content). */
+function inVerbatim(state, pos) {
+    for (let n = syntaxTree(state).resolveInner(pos, 0); n; n = n.parent) {
+        if (/^(FencedCode|CodeBlock|Table|HTMLBlock|CommentBlock)$/.test(n.name)) return true;
+    }
+    return false;
+}
+
+/**
+ * Left at the start of a block goes to the end of the previous block, and Right
+ * at the end of a block to the start of the next one: the blank lines that
+ * separate blocks in the Markdown are not places to stop (the desktop has no
+ * such lines). Returns false (the editor's own arrow) anywhere else.
+ */
+function stepAcrossBlocks(view, dir) {
+    const { state } = view;
+    const sel = state.selection.main;
+    if (!sel.empty) return false;
+    const line = state.doc.lineAt(sel.head);
+    const blank = (n) => n >= 1 && n <= state.doc.lines && !state.doc.line(n).text.trim();
+    const step = dir < 0 ? -1 : 1;
+    if (dir < 0 ? sel.head !== line.from : sel.head !== line.to) return false;
+    let n = line.number + step;
+    if (!blank(n)) return false; // a plain line break: the editor's own arrow does it
+    while (blank(n)) n += step;
+    if (n < 1 || n > state.doc.lines) return false;
+    if (inVerbatim(state, sel.head) || inVerbatim(state, state.doc.line(n).from)) return false;
+    const target = state.doc.line(n);
+    view.dispatch({ selection: { anchor: dir < 0 ? target.to : target.from }, scrollIntoView: true, userEvent: 'select' });
+    return true;
+}
+
 /** The heading level of the line with the cursor (0: none). */
 export function headingLevel(state) {
     return /^(#{1,6})[ \t]/.exec(state.doc.lineAt(state.selection.main.head).text)?.[1].length ?? 0;
@@ -229,6 +261,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-Alt-c', run: (v) => (actions.codeBlock(v), true) },
                         { key: 'Mod-Shift-x', run: (v) => (actions.strike(v), true) },
                         { key: 'Mod-k', run: (v) => (actions.link(v), true) },
+                        { key: 'ArrowLeft', run: (v) => stepAcrossBlocks(v, -1) },
+                        { key: 'ArrowRight', run: (v) => stepAcrossBlocks(v, 1) },
                         { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
                         { key: 'Mod-Alt-ArrowDown', run: (v) => moveBlockBy(v, 1) },
                     ])),
