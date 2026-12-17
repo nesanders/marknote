@@ -919,6 +919,23 @@ Item {
                 }
             }
 
+            // Left at the very start goes to the end of the previous block, Right at the end to the start of the next.
+            if (!(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) && textEdit.selectedText.length === 0) {
+                const p = textEdit.cursorPosition;
+                if (event.key === Qt.Key_Left && (p === 0 || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, 0, p)))) {
+                    flushTimer();
+                    CommandManager.moveToPreviousBlock(root.block, "", 1000000);
+                    event.accepted = true;
+                    return;
+                }
+                if (event.key === Qt.Key_Right && (p === textEdit.length || (textEdit.hasMarkers && !ReviewHelper.hasVisible(textEdit.text, p, textEdit.length)))) {
+                    flushTimer();
+                    CommandManager.moveToNextBlock(root.block, "", 0);
+                    event.accepted = true;
+                    return;
+                }
+            }
+
             if (event.key === Qt.Key_Up) {
                 let textBeforeCursor = textEdit.text.substring(0, textEdit.cursorPosition);
                 if (textBeforeCursor.indexOf('\n') === -1) {
