@@ -253,6 +253,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .row-sub { display: flex; gap: 0.35rem; align-items: center; font-size: 0.8rem; color: var(--muted); overflow: hidden; white-space: nowrap; }
 .row-menu { opacity: 0; width: 2.25rem; height: 2.25rem; }
 .row:hover .row-menu, .row.selected .row-menu, .row:focus-within .row-menu { opacity: 1; }
+.row-new { color: var(--accent-strong); }
 @media (hover: none) { .row-menu { opacity: 0.7; } }
 .pending-dot { display: inline-block; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--accent); margin-left: 0.4rem; vertical-align: middle; }
 .tree-footer { padding: 0.35rem 0.9rem; font-size: 0.82rem; color: var(--muted); border-top: 1px solid var(--border); }

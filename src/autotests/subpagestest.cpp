@@ -6,6 +6,7 @@
 #include "../notesmodel.h"
 
 #include <QAbstractItemModelTester>
+#include <QDate>
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
@@ -155,6 +156,23 @@ private Q_SLOTS:
         QCOMPARE(model.freeNoteName(nb, u""_s), u"Untitled"_s);
     }
 
+
+    void testDatedNote()
+    {
+        // The folder row's New Note button: named by today's date, a second one that day numbered.
+        const QString nb = freshNotebook();
+        NotesModel model;
+        model.setPath(nb);
+        const QString today = QDate::currentDate().toString(Qt::ISODate);
+        const QString first = model.addDatedNoteIn(QUrl::fromLocalFile(nb + u"/Folder"_s));
+        QCOMPARE(first, nb + u"/Folder/"_s + today + u".md"_s);
+        QVERIFY(QFile::exists(first));
+        const QString second = model.addDatedNoteIn(QUrl::fromLocalFile(nb + u"/Folder"_s));
+        QCOMPARE(second, nb + u"/Folder/"_s + today + u" 2.md"_s);
+        QCOMPARE(model.addDatedNoteIn(QUrl::fromLocalFile(nb + u"/Folder"_s)), nb + u"/Folder/"_s + today + u" 3.md"_s);
+        // In another folder it starts again.
+        QCOMPARE(model.addDatedNoteIn(QUrl()), nb + u"/"_s + today + u".md"_s);
+    }
 
     void testRenameTakesTheFolder()
     {

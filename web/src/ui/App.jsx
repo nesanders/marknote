@@ -8,6 +8,7 @@ import { FakeDrive, seedDemo, seedEncryptedDemo } from '../fakedrive.js';
 import { FakeDocs } from '../gdocs/fakedocs.js';
 import { DocsApi } from '../gdocs/docsapi.js';
 import { linkOf, docUrl } from '../gdocs/sync.js';
+import { localToday } from '../todo.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
@@ -638,6 +639,18 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                 setFocusNote(item.id); // a new note: ready to type
             }} onClose={() => setDialog(null)} />,
     );
+    // The hover button on a folder: a note named by today's date, at once (a second one that day gets " 2", " 3"…).
+    const quickNote = async (folder) => {
+        try {
+            const item = await library.createNote(folder.id, localToday());
+            setSettings((s) => ({ ...s, expanded: { ...s.expanded, [folder.id]: true } }));
+            openNote(item);
+            setEditing(true);
+            setFocusNote(item.id);
+        } catch (e) {
+            toast(`Could not create the note: ${e.message}`, 'error');
+        }
+    };
     // A sub-page of a note (docs/pages.md).
     const newSubpage = (parent) => setDialog(
         <PromptDialog title="New Sub-page" label={`Name (under “${parent.title}”)`} initial="" okText="Create" hint={library.online ? null : 'Needs a connection.'}
@@ -855,7 +868,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             </header>
             {loading && !library.items.size ? <p class="hint pad">Loading…</p> : (
                 <Tree library={library} visible={visible} selectedId={noteId} settings={settings} setSettings={setSettings}
-                    onOpen={openNote} onMenu={itemMenu}
+                    onOpen={openNote} onMenu={itemMenu} onNewNote={quickNote}
                     onPlace={(item, overId, after) => {
                         if (!library.online) {
                             toast('Arranging notes needs a connection.', 'warning');

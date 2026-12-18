@@ -845,7 +845,7 @@ Item {
             if (event.matches(StandardKey.SelectAll)) {
                 if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
                     model.clearFocus();
-                    model.selectAll();
+                    model.selectAll(root.isTitle); // from the title itself, all of it
                     textEdit.focus = false;
                     event.accepted = true;
                     return;

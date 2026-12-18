@@ -681,13 +681,31 @@ bool MDTreeModel::isInSelection(TreeItem *block) const
     return false;
 }
 
-void MDTreeModel::selectAll()
+void MDTreeModel::selectAll(bool includeTitle)
 {
     QList<TreeItem *> allBlocks;
+    TreeItem *title = nullptr;
     if (m_rootItem) {
         int count = m_rootItem->childCount();
         for (int i = 0; i < count; ++i) {
             allBlocks.append(m_rootItem->child(i));
+        }
+        // The note's title: a level 1 heading first in the note, after md4qt's invisible anchor (row 0).
+        for (int i = 0; i < count && i <= 1; ++i) {
+            TreeItem *b = m_rootItem->child(i);
+            if (b->type() == MDOptions::ElementType::Heading && b->data().value(u"level"_s).toInt() == 1) {
+                title = b;
+                break;
+            }
+        }
+    }
+
+    // Select all leaves the title out; once that is selected, selecting all again takes the title too.
+    if (title && !includeTitle) {
+        QList<TreeItem *> body = allBlocks;
+        body.removeOne(title);
+        if (m_selectedBlocksList != body && m_selectedBlocksList != allBlocks) {
+            allBlocks = body;
         }
     }
 

@@ -87,6 +87,8 @@ public:
     Q_INVOKABLE QString addFolder(const QString &name);
     /// Create a note/folder inside @p parentFolder (a folder of this notebook). Returns the new path.
     Q_INVOKABLE QString addNoteIn(const QUrl &parentFolder, const QString &name);
+    /// A note in the folder named by today's date ("2026-12-18"; a second one that day "2026-12-18 2"). Returns its path, or nothing.
+    Q_INVOKABLE QString addDatedNoteIn(const QUrl &parentFolder);
     Q_INVOKABLE QString addFolderIn(const QUrl &parentFolder, const QString &name);
     /// Every folder is loaded already (kept for QML; no-op).
     Q_INVOKABLE void fetchAll();

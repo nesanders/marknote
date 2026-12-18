@@ -466,6 +466,54 @@ async function demoArrowAcrossBlocks(browser, errors) {
     await ctx.close();
 }
 
+async function demoFolderNewNote(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    const today = await page.evaluate(() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; });
+    // Hover the folder: its New note button shows; click creates today's note inside it and opens it.
+    const folder = page.locator('.row.folder', { hasText: 'Reading' });
+    await folder.hover();
+    await shot(page, 'folder-new-note-hover');
+    await folder.locator('[aria-label="New note in Reading"]').click();
+    await page.waitForSelector(`.note-title:has-text("${today}")`);
+    assert.equal((await page.textContent('.note-title')).trim(), today);
+    assert.ok(await page.locator('.row', { hasText: today }).count() >= 1, 'the note is in the tree');
+    // A second one the same day gets a number.
+    await folder.hover();
+    await folder.locator('[aria-label="New note in Reading"]').click();
+    await page.waitForSelector(`.note-title:has-text("${today} 2")`);
+    await ctx.close();
+}
+
+async function demoSelectAll(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    const sel = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const m = v.state.selection.main; return v.state.sliceDoc(m.from, m.to); });
+    await page.locator('.cm-line', { hasText: 'The tree should feel' }).first().click();
+    await page.keyboard.press('Control+a');
+    let t = await sel();
+    assert.ok(!t.includes('# Design notes') && t.includes('The tree should feel') && t.includes('Keep the editor calm'), 'the title is left out');
+    // Again: everything, the title too.
+    await page.keyboard.press('Control+a');
+    t = await sel();
+    assert.ok(t.startsWith('# Design notes'), 'now the title is in');
+    // From inside the title: everything at once.
+    await page.locator('.cm-line', { hasText: 'Design notes' }).first().click();
+    await page.keyboard.press('Control+a');
+    assert.ok((await sel()).startsWith('# Design notes'));
+    await ctx.close();
+}
+
 async function demoBlockHandles(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -1938,7 +1986,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

@@ -223,7 +223,7 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
     return { drag, treeRef, rowHandlers };
 }
 
-function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, settings, filtering, handlers, dropTarget, dropPlace, dragging, hasSubpages }) {
+function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, onNewNote, settings, filtering, handlers, dropTarget, dropPlace, dragging, hasSubpages }) {
     const isOpen = filtering || expanded;
     const expandable = item.isFolder || hasSubpages;
     return (
@@ -256,6 +256,14 @@ function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, settin
                     </span>
                 )}
             </span>
+            {item.isFolder && onNewNote && (
+                <button class="icon-button row-menu row-new" aria-label={`New note in ${item.title}`} title="New note (named by today's date)"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onNewNote(item);
+                    }}><Icon name="plus" size={18} /></button>
+            )}
             <button class="icon-button row-menu" aria-label={`Actions for ${item.title}`} onClick={(e) => {
                 e.stopPropagation();
                 onMenu(item);
@@ -264,7 +272,7 @@ function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, settin
     );
 }
 
-export function Tree({ library, visible, selectedId, settings, setSettings, onOpen, onMenu, onMove, onPlace }) {
+export function Tree({ library, visible, selectedId, settings, setSettings, onOpen, onMenu, onNewNote, onMove, onPlace }) {
     const expanded = settings.expanded ?? {};
     const toggle = (folder) => setSettings((s) => ({ ...s, expanded: { ...s.expanded, [folder.id]: !s.expanded?.[folder.id] } }));
     const expand = (id) => setSettings((s) => ({ ...s, expanded: { ...s.expanded, [id]: true } }));
@@ -281,7 +289,7 @@ export function Tree({ library, visible, selectedId, settings, setSettings, onOp
             const hasSubpages = Boolean(sub && library.children(sub.id).length);
             if (visible && !visible.has(item.id) && !(sub && visible.has(sub.id))) continue;
             rows.push(<Row key={item.id} item={item} depth={depth} expanded={!!expanded[item.id]} selected={item.id === selectedId}
-                onToggle={toggle} onOpen={onOpen} onMenu={onMenu} settings={settings} filtering={!!visible}
+                onToggle={toggle} onOpen={onOpen} onMenu={onMenu} onNewNote={onNewNote} settings={settings} filtering={!!visible}
                 handlers={rowHandlers(item)} dropTarget={drag?.target && !drag.target.same && !drag.target.place && drag.target.rowId === item.id}
                 dropPlace={drag?.target?.place && drag.target.overId === item.id ? drag.target.place : null}
                 dragging={drag?.item.id === item.id} hasSubpages={hasSubpages} />);

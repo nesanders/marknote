@@ -102,7 +102,7 @@ public:
     Q_INVOKABLE void toggleSelection(TreeItem *block);
     /// Whether the block, or a block holding it (its list item), is selected.
     Q_INVOKABLE bool isInSelection(TreeItem *block) const;
-    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void selectAll(bool includeTitle = false);
     /// The row of the top-level block holding @p block (-1 if none): the
     /// rows a selection made with Shift+arrows covers.
     Q_INVOKABLE int topLevelRow(TreeItem *block) const;
