@@ -199,6 +199,38 @@ private Q_SLOTS:
         QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
     }
 
+    // Select all leaves the note's title (its first level 1 heading) out; again, it takes the title too.
+    void selectAllLeavesTheTitleOut()
+    {
+        auto titleOf = [](Doc &d) -> TreeItem * {
+            for (int i = 0; i < d.model.rootItem()->childCount(); ++i) {
+                if (d.model.rootItem()->child(i)->type() == MDOptions::ElementType::Heading) {
+                    return d.model.rootItem()->child(i);
+                }
+            }
+            return nullptr;
+        };
+        Doc d(u"# Title\n\nOne\n\nTwo\n"_s);
+        TreeItem *title = titleOf(d);
+        QVERIFY(title);
+        const int all = d.model.rootItem()->childCount();
+        d.model.selectAll();
+        QVERIFY(!d.model.selectedBlocks().contains(title));
+        QCOMPARE(d.model.selectedBlocks().size(), all - 1);
+        d.model.selectAll();
+        QVERIFY(d.model.selectedBlocks().contains(title));
+        QCOMPARE(d.model.selectedBlocks().size(), all);
+        // From the title itself: all of it at once.
+        d.model.clearSelection();
+        d.model.selectAll(true);
+        QVERIFY(d.model.selectedBlocks().contains(title));
+        QCOMPARE(d.model.selectedBlocks().size(), all);
+        // A note without a title selects everything at once.
+        Doc e(u"One\n\nTwo\n"_s);
+        e.model.selectAll();
+        QCOMPARE(e.model.selectedBlocks().size(), e.model.rootItem()->childCount());
+    }
+
     // Ctrl+Alt+Up/Down: a block moves one place among its siblings, undoable.
     void moveBlockByOnePlace()
     {

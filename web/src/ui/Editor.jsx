@@ -153,6 +153,29 @@ function stepAcrossBlocks(view, dir) {
     return true;
 }
 
+/**
+ * Select all leaves the note's title (its first line, a level 1 heading) out; with
+ * everything below it already selected, or from inside the title, it selects all.
+ * Returns false (the editor's own select all) in those cases and in notes without a title.
+ */
+function selectBelowTitle(view) {
+    const { state } = view;
+    const doc = state.doc;
+    let n = 1;
+    while (n <= doc.lines && !doc.line(n).text.trim()) ++n;
+    if (n > doc.lines || !/^#[ \t]+\S/.test(doc.line(n).text)) return false;
+    const title = doc.line(n);
+    let b = n + 1;
+    while (b <= doc.lines && !doc.line(b).text.trim()) ++b;
+    if (b > doc.lines) return false; // nothing below the title
+    const start = doc.line(b).from;
+    const { from, to, head } = state.selection.main;
+    if (head <= title.to) return false; // in the title itself: everything
+    if (from <= start && to >= doc.length) return false; // the body is selected already: now the title too
+    view.dispatch({ selection: { anchor: start, head: doc.length }, userEvent: 'select' });
+    return true;
+}
+
 /** The heading level of the line with the cursor (0: none). */
 export function headingLevel(state) {
     return /^(#{1,6})[ \t]/.exec(state.doc.lineAt(state.selection.main.head).text)?.[1].length ?? 0;
@@ -261,6 +284,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-Alt-c', run: (v) => (actions.codeBlock(v), true) },
                         { key: 'Mod-Shift-x', run: (v) => (actions.strike(v), true) },
                         { key: 'Mod-k', run: (v) => (actions.link(v), true) },
+                        { key: 'Mod-a', run: selectBelowTitle },
                         { key: 'ArrowLeft', run: (v) => stepAcrossBlocks(v, -1) },
                         { key: 'ArrowRight', run: (v) => stepAcrossBlocks(v, 1) },
                         { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
