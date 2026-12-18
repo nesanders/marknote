@@ -18,6 +18,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
+#include <QDate>
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QTimer>
@@ -507,6 +508,17 @@ QHash<int, QByteArray> NotesModel::roleNames() const
 QString NotesModel::addNote(const QString &name)
 {
     return addNoteIn(QUrl::fromLocalFile(m_path), name).isEmpty() ? QString() : name;
+}
+
+QString NotesModel::addDatedNoteIn(const QUrl &parentFolder)
+{
+    const QString parent = parentFolder.isEmpty() ? m_path : parentFolder.toLocalFile();
+    const QString today = QDate::currentDate().toString(Qt::ISODate);
+    QString name = today;
+    for (int n = 2; QFile::exists(parent + u'/' + name + u".md"_s); ++n) {
+        name = today + u' ' + QString::number(n);
+    }
+    return addNoteIn(parentFolder, name);
 }
 
 QString NotesModel::addNoteIn(const QUrl &parentFolder, const QString &name)

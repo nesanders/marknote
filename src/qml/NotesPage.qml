@@ -551,6 +551,18 @@ Kirigami.ScrollablePage {
         root.toggleExpandAll();
     }
 
+    // The folder row's New Note button: a note named by today's date, at once; it opens, ready to type.
+    function newDatedNote(folderDelegate): void {
+        const parent = root.cleanPath(folderDelegate.normPath);
+        const createdPath = pageNotesModel.addDatedNoteIn("file://" + parent);
+        if (createdPath.length === 0) {
+            return;
+        }
+        let notebookRoot = pageNotesModel.path;
+        if (!notebookRoot.endsWith("/")) notebookRoot += "/";
+        NavigationController.notePath = createdPath.startsWith(notebookRoot) ? createdPath.substring(notebookRoot.length) : createdPath;
+    }
+
     function openNewEntryDialog(type: int, parentPath: string): void {
         if (noteMetadataDialogComponent.status !== Component.Ready) {
             console.error("Error loading NoteMetadataDialog:", noteMetadataDialogComponent.errorString());
@@ -1626,6 +1638,35 @@ Kirigami.ScrollablePage {
                             verticalAlignment: Text.AlignVCenter
                         }
                     }
+                }
+
+                ToolButton {
+                    id: newNoteButton
+                    visible: delegateItem.isFolder
+                    text: KI18n.i18nc("@action:button", "New Note Here (named by today's date)")
+                    icon.name: "list-add"
+                    display: ToolButton.IconOnly
+                    focusPolicy: Qt.NoFocus
+
+                    opacity: {Kirigami.Settings.isMobile ? 1 : delegateItem.hovered || down ? 1 : 0 }
+                    Layout.maximumWidth: {Kirigami.Settings.isMobile ? implicitWidth : delegateItem.hovered || down ? implicitWidth : 0 }
+                    Behavior on opacity {
+                        PropertyAnimation {
+                            duration: Kirigami.Units.shortDuration
+                        }
+                    }
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.margins: 0
+                    Layout.maximumHeight: delegateItem.compact ? Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+                        : delegateItem.comfortable ? -1 : Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
+                    icon.width: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                    icon.height: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+
+                    ToolTip.visible: hovered
+                    ToolTip.text: text
+                    ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                    onClicked: root.newDatedNote(delegateItem)
                 }
 
                 ToolButton{
