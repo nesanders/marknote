@@ -118,3 +118,24 @@ them.
 ## Debugging
 
 Start the desktop app with `MARKNOTE_GDOCS_TRACE=1` to append one JSON line per sync to `gdocs-trace.log` in the app data folder: time, doc id, status, whether the note, the Doc and the result changed, text lengths, and for a sync that ends pending (or where the Doc and note differ after the push) the first differing hunk. No titles or tokens.
+
+## Testing against Google
+
+`web/test/live-gdocs.mjs` runs publishing, typing, Doc edits and suggestions
+against the real Docs API, prints how long the calls took, and deletes the Docs
+it made. `--fake` runs the same steps on the fake API, and `--record <file>`
+saves the requests and responses (no headers or tokens) as material for tests.
+
+Use a throwaway Google account, never your own. It needs a Google Cloud project
+with the Docs and Drive APIs enabled, a "Web application" OAuth client with the
+redirect URI `https://developers.google.com/oauthplayground`, and a refresh
+token for the scope `https://www.googleapis.com/auth/drive.file` alone, made in
+the [OAuth Playground](https://developers.google.com/oauthplayground) with "Use
+your own OAuth credentials". The script reads them from the environment and
+refuses a token with any other scope:
+
+- `MARKNOTE_TEST_GOOGLE_CLIENT_ID`
+- `MARKNOTE_TEST_GOOGLE_CLIENT_SECRET`
+- `MARKNOTE_TEST_GOOGLE_REFRESH_TOKEN`
+
+They never belong in this repository. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.
