@@ -73,7 +73,10 @@ StatetfulApp.StatefulWindow {
         }
     }
     /// The note list's width as it fits the window (View › Focus Mode hides it).
-    readonly property int listWidth: Math.round(Math.max(minimalColumnWidth, Math.min(root.width * maximalColumWidthPercentage, currentWidth)) * listShare)
+    readonly property int listWidth: Math.round(Math.max(minimalColumnWidth, Math.min(maximalColumnWidth, currentWidth)) * listShare)
+    // Not above half of what the notebooks sidebar leaves: the editor is at least as wide as the
+    // list (FixedColumns), and with no room for both the list slid under the sidebar.
+    readonly property int maximalColumnWidth: Math.floor(Math.min(root.width * maximalColumWidthPercentage, root.pageStack.width / 2))
     property real listShare: Config.fillWindow ? 0 : 1
     Behavior on listShare {
         NumberAnimation {
@@ -167,11 +170,11 @@ StatetfulApp.StatefulWindow {
         id: collumnResizeArea
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        parent: root.overlay
+        parent: root.pageStack // where the columns are, wherever the window and the notebooks sidebar are
         visible: pageStack.columnView.columnResizeMode !== Kirigami.ColumnView.SingleColumn
-        x: pageStack.defaultColumnWidth - width / 2 + root.x + root.globalDrawer.width
+        x: root.listWidth - width / 2
         width: Kirigami.Units.smallSpacing * 2
-        z: root.z + 1
+        z: 1000 // above the pages and their headers
         cursorShape: Qt.SplitHCursor
         hoverEnabled: true
         preventStealing: true // from the note's own drag (selecting blocks), beside it
@@ -186,7 +189,7 @@ StatetfulApp.StatefulWindow {
         onPositionChanged: mouse => {
             if (pressed) {
                 const wanted = startWidth + mapToItem(null, mouse.x, 0).x - startX;
-                root.currentWidth = Math.round(Math.max(root.minimalColumnWidth, Math.min(root.width * root.maximalColumWidthPercentage, wanted)));
+                root.currentWidth = Math.round(Math.max(root.minimalColumnWidth, Math.min(root.maximalColumnWidth, wanted)));
             }
         }
         onReleased: {
