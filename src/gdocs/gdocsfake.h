@@ -43,7 +43,7 @@ public:
 
 private:
     QJsonObject toJson(const Document &d) const;
-    std::optional<QJsonObject> apply(Document &d, const QJsonObject &r, bool suggest, QJsonArray &created, ApiError *error);
+    std::optional<QJsonObject> apply(Document &d, const QJsonObject &r, bool suggest, QJsonArray &created, QJsonArray &updated, ApiError *error);
     QString now();
 
     mutable QMutex m_mutex;

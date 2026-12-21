@@ -6,6 +6,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -60,15 +61,27 @@ struct Doc {
     QString revisionId;
     QString title;
     int endIndex = 1;
+    QSet<int> hidden; ///< characters of blank lines only the Doc has (withoutBlankLines)
 };
 
 /// documents.get query parameters.
 QList<QPair<QString, QString>> getParams();
 Doc readDoc(const QJsonObject &json);
 
+/// The Doc without the blank lines only it has: a note has no blank paragraphs, so they are
+/// left out of `committed` (and of what the sync compares) and stay in the Doc. A blank
+/// paragraph that was in @p base (an empty list item, say) is not left out: the note removed it.
+Doc withoutBlankLines(const Doc &doc, const QString &noteText, const QString &base);
+
+struct DocInsertion {
+    int pos = 0; ///< committed position
+    QString text;
+    QStringList after; ///< the suggestions with text before it at that place (or just above a break)
+};
+
 struct DocSuggestion {
     QString id;
-    QList<QPair<int, QString>> inserts; ///< {committed pos, text}
+    QList<DocInsertion> inserts;
     QList<QPair<int, int>> deletes; ///< committed [from, to)
 };
 /// The suggestions in a document, in order of appearance.

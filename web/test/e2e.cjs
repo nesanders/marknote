@@ -982,15 +982,17 @@ async function demoGoogleDoc(browser, errors) {
     }, docId);
     await page.click('.rv-gdoc [aria-label="Sync now"]');
     await page.waitForSelector('.rv-thread .rv-author:has-text("Ben")');
-    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 2);
+    // The replacement is one suggestion (Google joins touching ones by the same person), with both words.
+    await page.waitForFunction(() => document.querySelectorAll('.rv-suggestion').length === 1);
+    assert.match(await page.textContent('.rv-suggestion'), /Friday[\s\S]*Monday|Monday[\s\S]*Friday/);
     await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Order lunch for 12'));
     assert.equal(await page.textContent('.rendered mark.rv-anchor'), '40k');
     await shot(page, 'gdoc-panel');
 
-    // In Marknote: reply, accept both suggestions; they reach the Doc.
+    // In Marknote: reply, accept the suggestion; both reach the Doc.
     await page.fill('.rv-thread .rv-reply input', 'Yes, signed off.');
     await page.press('.rv-thread .rv-reply input', 'Enter');
-    await page.getByRole('button', { name: 'Accept all' }).click();
+    await page.locator('.rv-suggestion').getByRole('button', { name: /^Accept/ }).click();
     await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
     await page.click('.rv-gdoc [aria-label="Sync now"]');
     await page.waitForFunction(async (id) => {

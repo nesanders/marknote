@@ -134,9 +134,9 @@ export class FakeDocs {
         const suggestionResponses = [];
         try {
             for (const r of requests) {
-                const created = [];
-                replies.push(this.apply(d, r, suggest, created));
-                suggestionResponses.push({ createdSuggestionIds: created });
+                const made = { createdSuggestionIds: [], updatedSummarySuggestionIds: [] };
+                replies.push(this.apply(d, r, suggest, made));
+                suggestionResponses.push(made);
             }
         } catch (e) {
             Object.assign(d, snapshot);
@@ -146,7 +146,7 @@ export class FakeDocs {
         return { documentId: d.id, replies, suggestionResponses, writeControl: { requiredRevisionId: 'r' + d.revision } };
     }
 
-    apply(d, r, suggest, created) {
+    apply(d, r, suggest, made) {
         const bad = (m) => Object.assign(new Error('Google Docs: Invalid requests: ' + m), { status: 400 });
         const at = (index) => index - 1;
         const range = (rg) => {
@@ -155,10 +155,18 @@ export class FakeDocs {
             if (!(a >= 0 && b > a && b <= d.chars.length)) throw bad(`bad range ${rg.startIndex}-${rg.endIndex}`);
             return [a, b];
         };
-        const newSuggestion = () => {
+        // Google makes one suggestion of touching ones by the same person: [a, b) joins the one before or after it.
+        const suggestionFor = (a, b) => {
+            for (const c of [d.chars[a - 1], d.chars[b]]) {
+                const id = [...(c?.ins ?? []), ...(c?.del ?? [])].find((x) => d.suggestions.get(x)?.status === 'OPEN' && d.suggestions.get(x).author === this.user);
+                if (id) {
+                    made.updatedSummarySuggestionIds.push(id);
+                    return id;
+                }
+            }
             const id = 'suggest.' + (++uid);
             d.suggestions.set(id, { status: 'OPEN', author: this.user, time: this.now() });
-            created.push(id);
+            made.createdSuggestionIds.push(id);
             return id;
         };
         if (r.insertText) {
@@ -166,7 +174,7 @@ export class FakeDocs {
             if (!(i >= 0 && i < d.chars.length)) throw bad(`insert index ${r.insertText.location?.index} out of bounds`);
             const prev = d.chars[i - 1]?.ch !== '\n' ? d.chars[i - 1] : d.chars[i];
             const style = prev && prev.ch !== '\n' ? prev.style : {};
-            const sid = suggest ? newSuggestion() : null;
+            const sid = suggest ? suggestionFor(i, i) : null;
             const para = d.paraOf(i).para;
             const add = [...r.insertText.text].map((ch) => {
                 const c = d.char(ch, style, sid ? [sid] : null);
@@ -180,8 +188,8 @@ export class FakeDocs {
             const [a, b] = range(r.deleteContentRange.range);
             if (b >= d.chars.length) throw bad('cannot delete the last newline');
             if (suggest) {
-                const sid = newSuggestion();
-                for (let k = a; k < b; ++k) d.chars[k].del = [...(d.chars[k].del ?? []), sid];
+                const sid = suggestionFor(a, b);
+                for (let k = a; k < b; ++k) d.chars[k].del = [...(d.chars[k].del ?? []).filter((x) => x !== sid), sid];
                 return {};
             }
             d.chars.splice(a, b - a);

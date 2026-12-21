@@ -26,13 +26,34 @@ Item {
     onMdChanged: {
         if (textEdit) {
             if (textEdit.text !== root.md) {
+                // Changed under the caret (a Google Docs sync): it stays by the text it was at.
+                const was = textEdit.text;
+                const now = root.md;
+                const pos = textEdit.cursorPosition;
                 textEdit.internalSet = true;
-                textEdit.text = root.md;
+                textEdit.text = now;
                 textEdit.internalSet = false;
+                if (root.editing) {
+                    textEdit.cursorPosition = root.caretAfter(was, now, pos);
+                    textEdit.lastSavedTextParsed = false; // parsed when it is left
+                }
             }
             textEdit.suggestShadow = root.md;
             textEdit.lastSavedText = root.md;
         }
+    }
+
+    /// Where the caret at @p pos of @p was is in @p now.
+    function caretAfter(was: string, now: string, pos: int): int {
+        const least = Math.min(was.length, now.length);
+        let pre = 0;
+        while (pre < least && was[pre] === now[pre]) ++pre;
+        if (pos <= pre) {
+            return pos;
+        }
+        let suf = 0;
+        while (suf < least - pre && was[was.length - 1 - suf] === now[now.length - 1 - suf]) ++suf;
+        return pos >= was.length - suf ? now.length - (was.length - pos) : Math.min(pos, now.length - suf);
     }
 
     readonly property var model: delegateModel.model
@@ -987,6 +1008,10 @@ Item {
                     lastSavedTextParsed = true;
                 }
             } else {
+                // No longer bound: a text set from outside keeps the caret (root.onMdChanged).
+                textEdit.internalSet = true;
+                textEdit.text = textEdit.text;
+                textEdit.internalSet = false;
                 textEdit.lastSavedCursorPos = textEdit.cursorPosition;
                 model.setFocusedBlock(root.block, textEdit.cursorPosition);
                 if (EditorActions.pendingClipboard) {
@@ -1034,6 +1059,12 @@ Item {
 
         function onSearchMatchedBlockChanged() {
             root.showSearchMatch();
+        }
+
+        function onEditsFlushRequested() {
+            if (root.editing) {
+                textEdit.flushTimer();
+            }
         }
 
         function onReviewSelectionFlushRequested() {

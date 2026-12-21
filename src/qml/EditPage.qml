@@ -405,8 +405,6 @@ Kirigami.Page {
             ToolButton {
                 id: fillWindowButton
 
-                property int columnWidth: Config.fillWindow ? 0 : (Config.columnWidth > 0 ? Config.columnWidth : Kirigami.Units.gridUnit * 15) // back to the width it had
-
                 ToolTip.delay: Kirigami.Units.toolTipDelay
                 ToolTip.text: text
                 ToolTip.visible: hovered
@@ -417,15 +415,7 @@ Kirigami.Page {
                 text: KI18n.i18n("Focus Mode")
                 visible: (root.isWideScreen || Config.fillWindow) && !root.singleDocumentMode && !Kirigami.Settings.isMobile
 
-                Behavior on columnWidth {
-                    NumberAnimation {
-                        duration: Kirigami.Units.shortDuration * 2
-                        easing.type: Easing.InOutQuart
-                    }
-                }
-
                 onClicked: Config.fillWindow = !Config.fillWindow
-                onColumnWidthChanged: root.pageStack.defaultColumnWidth = columnWidth
             }
 
             ToolButton {

@@ -27,7 +27,7 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  * - md0[i], md1[i]: the note range character i stands for (an insertion
  *   before i goes at md0[i]; deleting i deletes [md0, md1));
  * - sugg[i]: null, or {type: 'insert'|'delete', id} for suggested text;
- * - paras: [{start, end, kind, level, list, quote, prefix, code}] (end after its "\n");
+ * - paras: [{start, end, kind, level, list, quote, prefix, code, suggested}] (end after its "\n");
  * - spans: [{start, end, bold|italic|strike|code|link}];
  * - anchors: [{id, start, end}] comment anchors;
  * - wrappers: [{start, end, md: [[a, b], …]}]: syntax (emphasis, markers)
@@ -69,12 +69,36 @@ export function project(body) {
         emit('\n', last.end, md1);
         out.paras.push({ start, end: out.text.length, kind: b.kind, level: b.level ?? 0, list: b.list ?? null, prefix: b.newPrefix ?? '', code: b.kind === 'code' || b.kind === 'raw' });
     }
+    markSuggestedParagraphs(out);
     if (!blocks.length) {
         const end = body.replace(/\s+$/, '').length;
         emit('\n', end, end);
         out.paras.push({ start: 0, end: 1, kind: 'normal', level: 0, list: null, prefix: '', code: false });
     }
     return out;
+}
+
+/**
+ * A paragraph that is suggested insertions as a whole is a suggested paragraph
+ * (para.suggested): the break before it belongs to the first of them. List items
+ * only in a list, as the Doc gives a new paragraph the kind of the one above.
+ */
+function markSuggestedParagraphs(out) {
+    let above = out.paras[0]; // the last paragraph that is not suggested
+    for (let pi = 1; pi < out.paras.length; ++pi) {
+        const para = out.paras[pi];
+        const over = above;
+        above = para;
+        if (para.kind !== 'normal' && !(para.kind === 'list' && over.kind === 'list')) continue;
+        const first = out.sugg[para.start];
+        if (para.end - para.start < 2 || first?.type !== 'insert') continue;
+        let whole = true;
+        for (let i = para.start; i < para.end - 1 && whole; ++i) whole = out.sugg[i]?.type === 'insert';
+        if (!whole) continue;
+        para.suggested = true;
+        above = over;
+        out.sugg[para.start - 1] = { type: 'insert', id: first.id };
+    }
 }
 
 /** The blocks of a body: [{kind, level, list, newPrefix, lines: [{start, end, prefix}]}] (content ranges). */
@@ -122,7 +146,7 @@ function blocksOf(body) {
             let end = l.end;
             const closing = / +#+ *$/.exec(t);
             if (closing && closing.index >= m[0].length) end = l.start + closing.index;
-            blocks.push({ kind: 'heading', level: m[2].length, newPrefix: '', lines: [{ start: l.start + m[0].length, end, prefix: m[0] }] });
+            blocks.push({ kind: 'heading', level: m[2].length, newPrefix: '\n', lines: [{ start: l.start + m[0].length, end, prefix: m[0] }] });
             continue;
         }
         m = LIST.exec(t);

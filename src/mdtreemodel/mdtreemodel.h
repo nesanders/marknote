@@ -134,6 +134,8 @@ public:
     QVariantMap reviewSelection() const;
     /// Asks the block being edited to report its selection now (before a review action).
     Q_INVOKABLE void flushReviewSelection();
+    /// Text typed in the last moments, not in the model yet, goes in (editsFlushRequested).
+    void flushEdits();
     QStringList resolvedComments() const;
     /// The review data line's text (empty when the note has none).
     Q_INVOKABLE QString reviewData() const;
@@ -157,6 +159,8 @@ Q_SIGNALS:
     void reviewSelectionChanged();
     void reviewChanged();
     void reviewSelectionFlushRequested();
+    /// The block being edited puts what was just typed into the model now.
+    void editsFlushRequested();
 
 private:
     bool m_loaded = false;

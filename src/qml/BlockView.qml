@@ -207,8 +207,17 @@ Item {
         }
     }
 
+    // Keys typed while a new block's editor is not there yet (after Enter) go to it once it is.
+    TypeAhead {
+        id: typeAhead
+        window: root.Window.window
+    }
+
     Connections {
         target: richDocumentHandler ? richDocumentHandler.treeModel : null
+        function onFocusRequested(block, cursorPosition) {
+            typeAhead.hold(block);
+        }
         function onHasSelectionChanged() {
             if (!richDocumentHandler.treeModel.hasSelection) {
                 root.kbAnchor = -1;

@@ -30,6 +30,8 @@ GDocs::Api *fakeFromEnvironment()
 }
 }
 
+QHash<QString, QFuture<GoogleDocLink::Outcome>> GoogleDocLink::s_leftRunning;
+
 GoogleDocLink::GoogleDocLink(QObject *parent)
     : QObject(parent)
 {
@@ -55,11 +57,19 @@ void GoogleDocLink::authChanged()
 
 GoogleDocLink::~GoogleDocLink()
 {
-    m_watcher.waitForFinished();
+    // The sync goes on by itself (waiting here for Google's answers froze the window).
+    if (m_busy && !m_syncingDoc.isEmpty()) {
+        s_leftRunning.insert(m_syncingDoc, m_watcher.future());
+    }
 }
 
 void GoogleDocLink::setApiOverride(GDocs::Api *api)
 {
+    // The last one may be going away: nothing must still use it.
+    for (QFuture<Outcome> &left : s_leftRunning) {
+        left.waitForFinished();
+    }
+    s_leftRunning.clear();
     s_override = api;
 }
 
@@ -266,6 +276,13 @@ void GoogleDocLink::syncNow()
         m_soon.start(2500);
         return;
     }
+    if (const auto left = s_leftRunning.constFind(m_docId); left != s_leftRunning.constEnd()) {
+        if (!left->isFinished()) {
+            m_soon.start(300);
+            return;
+        }
+        s_leftRunning.erase(left);
+    }
     if (!m_deferredResult.isEmpty()) {
         // The last result still has to go in (a sync from the note without it would read our own edits as the Doc's).
         applyDeferred();
@@ -307,6 +324,7 @@ void GoogleDocLink::start(bool publishing)
     m_busy = true;
     m_publishing = publishing;
     m_input = noteText();
+    m_syncingDoc = publishing ? QString() : m_docId;
     setState(u"syncing"_s, {});
     GDocs::Api *shared = s_override ? s_override : fakeFromEnvironment();
     GDocs::NetworkApi::TokenProvider tokens;
@@ -335,6 +353,9 @@ void GoogleDocLink::start(bool publishing)
 
 CommandManager::ReplaceResult GoogleDocLink::applyResult(const QString &input, const QString &result, const QSharedPointer<MD::Document> &parsed, bool &rebased)
 {
+    if (m_model) {
+        m_model->flushEdits(); // the block being edited may get new text
+    }
     const QString current = noteText();
     rebased = current != input;
     QString target = result;
@@ -404,6 +425,11 @@ void GoogleDocLink::finished()
     m_busy = false;
     const Outcome outcome = m_watcher.result();
     const GDocs::SyncResult &r = outcome.result;
+    if (!r.ok && r.error.status == 429) {
+        setState(u"pending"_s, {});
+        m_soon.start(20000);
+        return;
+    }
     if (!r.ok) {
         setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
         return;
@@ -425,13 +451,20 @@ void GoogleDocLink::finished()
             break;
         }
     }
-    if (r.status == u"pending"_s) {
-        m_soon.start(1500);
+    // Google's limit of edits a minute: try again when it has room.
+    const bool full = r.error.status == 429;
+    if (r.status == u"pending"_s && (r.error.message.isEmpty() || full)) {
+        m_soon.start(full ? 20000 : 1500);
     }
     writeTrace(r, status, rebased);
     m_syncedAt = QDateTime::currentDateTimeUtc();
     refresh();
-    setState(status, {});
+    if (!r.error.message.isEmpty() && !full) {
+        // What was sent is in the note; the next sync goes on from there.
+        setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
+    } else {
+        setState(status, {});
+    }
     if (m_publishing && m_linked) {
         m_publishing = false;
         Q_EMIT published(url());

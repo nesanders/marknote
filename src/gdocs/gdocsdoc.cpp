@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gdocsdoc.h"
+#include "gdocsdiff.h"
 
 #include <QJsonArray>
 
@@ -134,6 +135,35 @@ Doc readDoc(const QJsonObject &json)
     return d;
 }
 
+Doc withoutBlankLines(const Doc &doc, const QString &noteText, const QString &base)
+{
+    const QStringList mine = lines(doc.committed);
+    const QSet<int> extra = unmatched(mine, lines(noteText));
+    if (extra.isEmpty()) {
+        return doc;
+    }
+    const QSet<int> isNew = unmatched(mine, lines(base));
+    Doc out = doc;
+    out.hidden.clear();
+    out.cAt.clear();
+    out.committed.clear();
+    int k = 0;
+    for (int i = 0; i < mine.size(); ++i) {
+        const QString &l = mine.at(i);
+        const bool blank = l.trimmed().isEmpty() && extra.contains(i) && isNew.contains(i);
+        for (int c = 0; c < l.size(); ++c, ++k) {
+            const int at = doc.cAt.at(k);
+            if (blank) {
+                out.hidden.insert(at);
+            } else {
+                out.cAt << at;
+                out.committed += doc.text.at(at);
+            }
+        }
+    }
+    return out;
+}
+
 QList<DocSuggestion> suggestionsOf(const Doc &doc)
 {
     QList<DocSuggestion> out;
@@ -147,14 +177,25 @@ QList<DocSuggestion> suggestionsOf(const Doc &doc)
     };
     int c = 0;
     QString open;
+    QStringList here; // suggestions with text since the last committed character (a break aside)
     for (int i = 0; i < doc.text.size(); ++i) {
+        if (doc.hidden.contains(i)) {
+            // A left out break after suggested text counts as part of that suggestion.
+            if (!open.isEmpty()) {
+                get(open).inserts.last().text += doc.text.at(i);
+            }
+            continue;
+        }
         if (!doc.ins.at(i).isEmpty()) {
             const QString id = doc.ins.at(i).first();
             DocSuggestion &s = get(id);
-            if (open == id && !s.inserts.isEmpty() && s.inserts.last().first == c) {
-                s.inserts.last().second += doc.text.at(i);
+            if (open == id && !s.inserts.isEmpty() && s.inserts.last().pos == c) {
+                s.inserts.last().text += doc.text.at(i);
             } else {
-                s.inserts << qMakePair(c, QString(doc.text.at(i)));
+                s.inserts << DocInsertion{c, QString(doc.text.at(i)), here};
+            }
+            if (!here.contains(id)) {
+                here << id;
             }
             open = id;
             for (int k = 1; k < doc.ins.at(i).size(); ++k) {
@@ -172,6 +213,9 @@ QList<DocSuggestion> suggestionsOf(const Doc &doc)
             }
         }
         ++c;
+        if (doc.text.at(i) != u'\n') {
+            here.clear(); // paragraphs suggested on both sides of a break follow each other
+        }
     }
     return out;
 }

@@ -307,13 +307,14 @@ std::optional<QJsonObject> FakeApi::batchUpdate(const QString &docId, const QJso
     QJsonArray suggestionResponses;
     for (const QJsonValue &r : requests) {
         QJsonArray created;
-        const auto reply = apply(d, r.toObject(), suggest, created, error);
+        QJsonArray updated;
+        const auto reply = apply(d, r.toObject(), suggest, created, updated, error);
         if (!reply) {
             d = snapshot;
             return std::nullopt;
         }
         replies.append(*reply);
-        suggestionResponses.append(QJsonObject{{u"createdSuggestionIds"_s, created}});
+        suggestionResponses.append(QJsonObject{{u"createdSuggestionIds"_s, created}, {u"updatedSummarySuggestionIds"_s, updated}});
     }
     d.revision += 1;
     return QJsonObject{{u"documentId"_s, d.id},
@@ -322,7 +323,7 @@ std::optional<QJsonObject> FakeApi::batchUpdate(const QString &docId, const QJso
                        {u"writeControl"_s, QJsonObject{{u"requiredRevisionId"_s, u"r%1"_s.arg(d.revision)}}}};
 }
 
-std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, bool suggest, QJsonArray &created, ApiError *error)
+std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, bool suggest, QJsonArray &created, QJsonArray &updated, ApiError *error)
 {
     const auto fail = [&](const ApiError &e) -> std::optional<QJsonObject> {
         *error = e;
@@ -333,7 +334,21 @@ std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, boo
         *b = rg.value(u"endIndex"_s).toInt() - 1;
         return *a >= 0 && *b > *a && *b <= d.chars.size();
     };
-    const auto newSuggestion = [&]() {
+    // Google makes one suggestion of touching ones by the same person: [a, b) joins the one before or after it.
+    const auto suggestionFor = [&](int a, int b) {
+        for (const int k : {a - 1, b}) {
+            if (k < 0 || k >= d.chars.size()) {
+                continue;
+            }
+            for (const QString &x : d.chars.at(k).ins + d.chars.at(k).del) {
+                for (const auto &[id, s] : std::as_const(d.suggestions)) {
+                    if (id == x && s.status == u"OPEN"_s && s.author == m_user) {
+                        updated.append(id);
+                        return id;
+                    }
+                }
+            }
+        }
         const QString id = u"suggest.%1"_s.arg(++m_uid);
         d.suggestions.append({id, FSuggestion{u"OPEN"_s, m_user, now()}});
         created.append(id);
@@ -375,7 +390,7 @@ std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, boo
         } else if (i > 0 && d.chars.at(i).ch != u'\n') {
             style = d.chars.at(i).style;
         }
-        const QString sid = suggest ? newSuggestion() : QString();
+        const QString sid = suggest ? suggestionFor(i, i) : QString();
         const ParaAttrs para = d.chars.at(d.paraEnd(i)).para;
         QList<FChar> add;
         for (const QChar ch : it.value(u"text"_s).toString()) {
@@ -404,8 +419,9 @@ std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, boo
             return fail(bad(u"cannot delete the last newline"_s));
         }
         if (suggest) {
-            const QString sid = newSuggestion();
+            const QString sid = suggestionFor(a, b);
             for (int k = a; k < b; ++k) {
+                d.chars[k].del.removeAll(sid);
                 d.chars[k].del << sid;
             }
             return QJsonObject();

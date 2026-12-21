@@ -8,6 +8,7 @@
 
 #include <QDateTime>
 #include <QFutureWatcher>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
@@ -130,4 +131,8 @@ private:
         QSharedPointer<MD::Document> parsed;
     };
     QFutureWatcher<Outcome> m_watcher;
+    QString m_syncingDoc; ///< the Doc the running sync is for
+    /// Syncs still running when their link (its editor) was closed, by Doc: closing does
+    /// not wait for Google, but no other sync of that Doc starts until it is through.
+    static QHash<QString, QFuture<Outcome>> s_leftRunning;
 };

@@ -10,10 +10,32 @@
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QRandomGenerator>
+#include <functional>
 #include <QtTest/QtTest>
+#include <atomic>
 #include <md4qt/parser.h>
 
 using namespace Qt::Literals::StringLiterals;
+
+/// Answers as slowly as Google can, and notes how many syncs ask at once.
+class SlowApi : public GDocs::FakeApi
+{
+public:
+    std::atomic<int> gets = 0;
+    std::atomic<int> threads = 0;
+    std::atomic<bool> overlapped = false;
+    std::optional<QJsonObject> get(const QString &docId, GDocs::ApiError *error) override
+    {
+        if (++threads > 1) {
+            overlapped = true;
+        }
+        ++gets;
+        QThread::msleep(800);
+        --threads;
+        return FakeApi::get(docId, error);
+    }
+};
 
 /// The open note's Google Doc link (GoogleDocLink) and how a sync's result is
 /// applied to the editor's blocks, with long notes: a sync must change only
@@ -294,6 +316,148 @@ private Q_SLOTS:
 
     // The note is typed in while a sync runs: the result is rebased onto it (not dropped),
     // so the link's base moves on and the next syncs do not double the typed text.
+    // Closing a note while it syncs does not wait for Google; opening it again does not sync it twice at once.
+    void closingDoesNotWaitForTheSync()
+    {
+        SlowApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString md = published(u"# Plan\n\nOne.\n"_s, api);
+        const QString docId = GDocs::linkOf(md).value(u"docId"_s).toString();
+        Note n(QString(md).replace(md.indexOf(u"One."_s), 4, u"One and more."_s));
+        api.gets = 0;
+        auto link = std::make_unique<GoogleDocLink>();
+        link->setCommandManager(&n.manager);
+        link->setModel(&n.model);
+        link->syncNow();
+        QVERIFY(link->busy());
+        QTRY_VERIFY(api.gets == 1);
+        QElapsedTimer timer;
+        timer.start();
+        link.reset();
+        QVERIFY2(timer.elapsed() < 200, qPrintable(u"closing took %1 ms"_s.arg(timer.elapsed())));
+        // Open again at once.
+        link = std::make_unique<GoogleDocLink>();
+        link->setCommandManager(&n.manager);
+        link->setModel(&n.model);
+        link->setNotePath(u"/tmp/plan.md"_s);
+        link->setActive(true);
+        link->syncNow();
+        QVERIFY(!link->busy());
+        QTRY_VERIFY_WITH_TIMEOUT(link->status() == u"synced"_s, 15000);
+        QVERIFY(!api.overlapped);
+        QCOMPARE(api.text(docId), u"Plan\nOne and more.\n"_s);
+        QVERIFY(Review::split(n.model.toMarkdown()).body.contains(u"One and more."_s));
+        link->setActive(false);
+        link.reset();
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
+    // A sync's result that reaches the block being edited: only its text changes
+    // (the editor stays, nothing waits), and so do blocks between two changes.
+    void resultReachesTheBlockBeingEdited()
+    {
+        const QString md = u"# Plan\n\nOne {++a++}{#s1}\n\nKept.\n\n- x\n- y {++b++}{#s2}\n- z\n\nAlso kept.\n\nLast.\n"_s;
+        Note n(md);
+        const auto block = [&](const QString &text) -> TreeItem * {
+            std::function<TreeItem *(TreeItem *)> find = [&](TreeItem *b) -> TreeItem * {
+                if (b->data().value(u"md"_s).toString().startsWith(text)) {
+                    return b;
+                }
+                for (TreeItem *c : b->children()) {
+                    if (TreeItem *f = find(c)) {
+                        return f;
+                    }
+                }
+                return nullptr;
+            };
+            return find(n.model.rootItem());
+        };
+        const QString start = n.model.toMarkdown();
+        QVERIFY(block(u"One"_s) && block(u"y "_s));
+        for (const QString &edited : {u"One"_s, u"y "_s, u"Kept"_s}) {
+            TreeItem *focused = block(edited);
+            TreeItem *kept = block(u"Kept"_s);
+            TreeItem *also = block(u"Also"_s);
+            TreeItem *x = block(u"x"_s);
+            n.model.setFocusedBlock(focused, 2);
+            const QString next = QString(start).replace(u"{#s1}"_s, u"{#s9}"_s).replace(u"{#s2}"_s, u"{#s9}"_s).replace(u"Last."_s, u"Last, longer."_s);
+            QCOMPARE(n.manager.replaceNote(n.model.toMarkdown(), next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+            QCOMPARE(n.model.toMarkdown(), next);
+            QCOMPARE(n.model.focusedBlock(), focused);
+            QCOMPARE(block(edited), focused);
+            QCOMPARE(block(u"Kept"_s), kept);
+            QCOMPARE(block(u"Also"_s), also);
+            QCOMPARE(block(u"x"_s), x);
+            n.manager.undo();
+            QCOMPARE(n.model.toMarkdown(), start);
+            n.manager.redo();
+            QCOMPARE(n.model.toMarkdown(), next);
+            n.manager.undo();
+        }
+        // A line added before it, its marker renamed.
+        n.model.setFocusedBlock(block(u"One"_s), 2);
+        TreeItem *focused = n.model.focusedBlock();
+        const QString next = QString(start).replace(u"One {++a++}{#s1}"_s, u"New line.\n\nOne {++a++}{#s9}"_s);
+        QCOMPARE(n.manager.replaceNote(start, next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+        QCOMPARE(n.model.toMarkdown(), next);
+        QCOMPARE(block(u"One"_s), focused);
+        // The block is gone in the result: that waits.
+        const QString without = QString(next).remove(u"One {++a++}{#s9}\n\n"_s);
+        QCOMPARE(n.manager.replaceNote(next, without, u"Sync"_s), CommandManager::ReplaceResult::Busy);
+        QCOMPARE(n.model.toMarkdown(), next);
+    }
+
+    // Any two notes: applied, undone and redone exactly, whichever block is being edited.
+    void anyChangeAppliesExactly()
+    {
+        QRandomGenerator rng(7);
+        const QStringList blocks{u"Alpha one."_s, u"Beta **two**."_s, u"## Head"_s, u"- a\n- b\n- c"_s, u"- a\n- b2\n- c\n- d"_s, u"- a\n  - deep\n- c"_s, u"> quote"_s, u"{++ins++}{#s1}"_s, u"{++ins++}{#s2}"_s, u"---"_s, u"| h |\n| - |\n| c |"_s, u"```\ncode\n```"_s, u"1. n\n2. m"_s};
+        const auto note = [&]() {
+            QStringList out{u"# T"_s};
+            for (int i = rng.bounded(1, 12); i > 0; --i) {
+                out << blocks.at(rng.bounded(blocks.size()));
+                out << u"P"_s + QString::number(rng.bounded(4)); // no two lists side by side
+            }
+            return out.join(u"\n\n"_s) + u"\n"_s;
+        };
+        int busy = 0;
+        for (int round = 0; round < 1500; ++round) {
+            Note n(note());
+            Note other(note());
+            const QString from = n.model.toMarkdown();
+            const QString to = other.model.toMarkdown();
+            QList<TreeItem *> leaves;
+            std::function<void(TreeItem *)> collect = [&](TreeItem *b) {
+                if (b->data().contains(u"md"_s)) {
+                    leaves << b;
+                }
+                for (TreeItem *c : b->children()) {
+                    collect(c);
+                }
+            };
+            collect(n.model.rootItem());
+            TreeItem *focused = rng.bounded(3) && !leaves.isEmpty() ? leaves.at(rng.bounded(leaves.size())) : nullptr;
+            n.model.setFocusedBlock(focused, 0);
+            const auto r = n.manager.replaceNote(from, to, u"Sync"_s);
+            if (r == CommandManager::ReplaceResult::Busy) {
+                ++busy;
+                QVERIFY(focused);
+                QCOMPARE(n.model.toMarkdown(), from);
+                continue;
+            }
+            QCOMPARE(r, CommandManager::ReplaceResult::Applied);
+            QCOMPARE(n.model.toMarkdown(), to);
+            if (from == to) {
+                continue;
+            }
+            n.manager.undo();
+            QCOMPARE(n.model.toMarkdown(), from);
+            n.manager.redo();
+            QCOMPARE(n.model.toMarkdown(), to);
+        }
+        QVERIFY(busy < 1200);
+    }
+
     void resultIsRebasedOntoTypedText()
     {
         GDocs::FakeApi api;
