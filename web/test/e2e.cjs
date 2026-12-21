@@ -992,7 +992,7 @@ async function demoGoogleDoc(browser, errors) {
     // In Marknote: reply, accept the suggestion; both reach the Doc.
     await page.fill('.rv-thread .rv-reply input', 'Yes, signed off.');
     await page.press('.rv-thread .rv-reply input', 'Enter');
-    await page.getByRole('button', { name: 'Accept all' }).click();
+    await page.locator('.rv-suggestion').getByRole('button', { name: /^Accept/ }).click();
     await page.waitForFunction(() => !document.querySelector('.rv-suggestion'));
     await page.click('.rv-gdoc [aria-label="Sync now"]');
     await page.waitForFunction(async (id) => {
