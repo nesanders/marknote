@@ -85,6 +85,9 @@ suggestion's text, suggested in the Doc.
   In the Doc it is the suggested text `⏎A suggested paragraph.` after "A line.".
   Rejecting it leaves nothing behind. Once accepted, it gets the formatting it
   has in the note.
+- **Touching suggestions** by the same person are one suggestion to Google: it
+  adds the new text to the first one (`updatedSummarySuggestionIds`). They then
+  become one in the note too, and are accepted or rejected together.
 - Several suggestions at the same place keep their order on both sides. Where
   text typed beside a suggestion leaves the sides in a different order, the
   note follows the Doc.
@@ -127,6 +130,17 @@ and shortly after it changes. Each sync:
 Steps 4 and 5 only run when the committed text matches on both sides after
 step 3. If someone was typing in the Doc at that moment, the next sync finishes
 them.
+
+### When a call fails
+
+Google allows 60 edits a minute for each user, and a connection can drop. A
+sync that fails before it sent anything leaves the note unchanged. After that,
+it returns what it did send together with the error, and the note takes it in:
+`base` is the text that went to the Doc, and new threads and suggestions have
+their ids. The next sync goes on from there. `"unstyled": true` in the link
+means that text was sent without its formatting; the next sync formats the whole
+Doc. If a result is lost altogether (the app was closed), text of the note that
+starts with what the Doc has at that place counts as sent.
 
 ## Limits
 

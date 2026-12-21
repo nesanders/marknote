@@ -6,17 +6,20 @@
 //
 //   NODE_USE_ENV_PROXY=1 node test/live-gdocs.mjs            the real API
 //   node test/live-gdocs.mjs --fake                          the same steps on the fake
+//   … --cases 0,1,2    also replays those of src/autotests/data/gdocs.json
+//   … --only <text>      only the steps with this in their name (a regular expression)
 //   … --record <file>   also writes every request and response (no headers, no tokens)
 //
 // It reads MARKNOTE_TEST_GOOGLE_CLIENT_ID, …_CLIENT_SECRET and …_REFRESH_TOKEN,
 // never prints them, refuses a sign-in with more access than drive.file, and
 // deletes the Docs it made.
 
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { DocsApi } from '../src/gdocs/docsapi.js';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { publish, syncNote, linkOf } from '../src/gdocs/sync.js';
 import * as Review from '../src/review.js';
+import { replay } from './gdocs-cases.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const fake = process.argv.includes('--fake');
@@ -44,16 +47,27 @@ const timed = (name) => async (...args) => {
     const entry = { call: name, args: structuredClone(args) };
     log.push(entry);
     try {
-        entry.response = structuredClone(await real[name](...args));
-        return entry.response;
+        // Google allows 60 writes a minute: wait for more (the app itself retries sooner, then gives up).
+        for (let tries = 0; ; ++tries) {
+            try {
+                const t0 = performance.now();
+                entry.response = structuredClone(await real[name](...args));
+                entry.ms = Math.round(performance.now() - t0);
+                return entry.response;
+            } catch (e) {
+                if (e.status !== 429 || tries >= 8) throw e;
+                await new Promise((r) => setTimeout(r, 12000));
+            }
+        }
     } catch (e) {
         entry.error = { status: e.status, message: e.message };
         throw e;
     } finally {
-        entry.ms = Math.round(performance.now() - t);
+        entry.ms ??= Math.round(performance.now() - t);
     }
 };
 const api = { create: timed('create'), get: timed('get'), batchUpdate: timed('batchUpdate') };
+const cases = process.argv.includes('--cases') ? process.argv[process.argv.indexOf('--cases') + 1].split(',').map(Number) : [];
 
 const bodyOf = (text) => Review.split(text).body;
 const made = [];
@@ -74,8 +88,10 @@ async function start(note) {
     made.push(linkOf(r.text).docId);
     return { text: r.text, docId: linkOf(r.text).docId };
 }
-async function step(name, run) {
-    const from = log.length;
+const steps = [];
+const only = process.argv.includes('--only') ? new RegExp(process.argv[process.argv.indexOf('--only') + 1]) : /./;
+const step = (name, run) => only.test(name) && steps.push([name, run]);
+async function runStep([name, run]) {
     const t = performance.now();
     try {
         await run();
@@ -84,7 +100,7 @@ async function step(name, run) {
         ++failed;
         console.log(`FAILED  ${name}\n        ${e.message.replaceAll('\n', '\n        ')}`);
     }
-    console.log(`        ${log.length - from} calls, ${Math.round(performance.now() - t)} ms`);
+    console.log(`        ${Math.round(performance.now() - t)} ms`);
 }
 function same(got, want, what) {
     const [g, w] = [got, want].map((x) => JSON.stringify(x));
@@ -94,13 +110,13 @@ function same(got, want, what) {
 const NOTE = '# Plan\n\nFirst paragraph.\n\n- one\n- two\n\nLast paragraph.\n';
 
 try {
-    await step('publishing, then syncing again, changes nothing', async () => {
+    step('publishing, then syncing again, changes nothing', async () => {
         const { text } = await start(NOTE);
         same(bodyOf(text), NOTE, 'the note after publishing');
         const r = await syncNote(text, api);
         same([r.status, r.noteChanged, r.docChanged], ['synced', false, false], '[status, note changed, Doc changed]');
     });
-    await step('typing in the note reaches the Doc once', async () => {
+    step('typing in the note reaches the Doc once', async () => {
         let { text, docId } = await start(NOTE);
         for (const typed of ['Hello', 'Hello world', 'Hello world again']) {
             const { body, data } = Review.split(text);
@@ -108,13 +124,13 @@ try {
         }
         same((await paragraphs(docId))[1], 'First paragraph. Hello world again', 'the paragraph in the Doc');
     });
-    await step('new paragraphs typed in the Doc stay separate in the note', async () => {
+    step('new paragraphs typed in the Doc stay separate in the note', async () => {
         const { text, docId } = await start(NOTE);
         await api.batchUpdate(docId, [{ insertText: { location: { index: await endOf(docId) }, text: '\nFrom the Doc.\nAnd another.' } }]);
         const r = await syncNote(text, api);
         same(bodyOf(r.text), `${NOTE}\nFrom the Doc.\n\nAnd another.\n`, 'the note');
     });
-    await step('a paragraph suggested in the Doc stays separate in the note', async () => {
+    step('a paragraph suggested in the Doc stays separate in the note', async () => {
         const { text, docId } = await start(NOTE);
         await api.batchUpdate(docId, [{ insertText: { location: { index: await endOf(docId) }, text: '\nSuggested one.\nSuggested two.' } }], { writeMode: 'SUGGEST' });
         const r = await syncNote(text, api);
@@ -122,6 +138,84 @@ try {
         const at = [line('Last paragraph.'), line('Suggested one.'), line('Suggested two.')];
         if (at.includes(-1) || new Set(at).size !== 3) throw new Error(`they share a line in the note:\n${bodyOf(r.text).trimEnd().split('\n').pop()}`);
     });
+    const insertAfter = async (docId, where, text, suggest) => {
+        const { content } = (await api.get(docId)).tabs[0].documentTab.body;
+        for (const e of content.flatMap((c) => c.paragraph?.elements ?? [])) {
+            const at = e.textRun?.content.indexOf(where) ?? -1;
+            if (at >= 0) return api.batchUpdate(docId, [{ insertText: { location: { index: e.startIndex + at + where.length }, text } }], suggest ? { writeMode: 'SUGGEST' } : {});
+        }
+        throw new Error(`"${where}" is not in the Doc`);
+    };
+    const settle = async (text) => {
+        let r;
+        for (let i = 0; i < 3; ++i) text = (r = await syncNote(text, api)).text;
+        same([r.status, r.noteChanged, r.docChanged], ['synced', false, false], 'the third sync: [status, note changed, Doc changed]');
+        return text;
+    };
+    const visible = (t) => t.replace(/\{#[\w-]+\}/g, '').split('\n').filter((l) => l.trim());
+    const docLines = async (docId) => (await paragraphs(docId)).filter((l) => l.trim());
+    for (const side of ['note', 'Doc']) {
+        for (const type of ['accept', 'reject']) {
+            step(`suggested paragraphs, ${type}ed in the ${side}`, async () => {
+                const { text, docId } = await start('One.\n\nTwo.\n');
+                await insertAfter(docId, 'One.', ' more\n\nNew one.\nNew two.', true);
+                let t = await settle(text);
+                same(visible(bodyOf(t)), ['One.{++ more++}', '{++New one.++}', '{++New two.++}', 'Two.'], 'the note');
+                const [id, entry] = Object.entries(Review.readData(t).data.suggestions)[0];
+                if (side === 'note') t = Review.apply(t, { type, id });
+                else for (const g of entry.google) await api.batchUpdate(docId, [{ [`${type}Suggestion`]: { suggestionId: g } }]);
+                t = await settle(t);
+                const want = type === 'accept' ? ['One. more', 'New one.', 'New two.', 'Two.'] : ['One.', 'Two.'];
+                same([visible(bodyOf(t)), await docLines(docId)], [want, want], '[note, Doc]');
+            });
+        }
+    }
+    step('suggesting in Marknote, then suggesting and editing in the Doc', async () => {
+        const { text, docId } = await start('Start.\n');
+        const { body, data } = Review.split(text);
+        let t = await settle(Review.join(`${body}\n{++suggest mode on marknote++}{#s1}\n`, { ...data, suggestions: { s1: { author: 'Me', time: Review.now() } } }));
+        same(await paragraphs(docId), ['Start.', 'suggest mode on marknote'], 'the Doc');
+        await insertAfter(docId, 'marknote', '\n\nNow suggesting in google doc', true);
+        t = await settle(t);
+        await insertAfter(docId, 'in google doc', '\n\nNow editing in google doc');
+        t = await settle(t);
+        same(visible(bodyOf(t)).map((l) => l.replace(/^\{\+\+|\+\+\}$/g, '')), ['Start.', 'suggest mode on marknote', 'Now suggesting in google doc', 'Now editing in google doc'], 'the note');
+    });
+    step('two lines suggested in Marknote one after the other', async () => {
+        const { text, docId } = await start('Start.\n');
+        let t = text;
+        for (const n of [1, 2]) {
+            const { body, data } = Review.split(t);
+            t = await settle(Review.join(`${body}\n{++Line ${n}++}{#s${n}}\n`, { ...data, suggestions: { ...data.suggestions, [`s${n}`]: { author: 'Me', time: Review.now() } } }));
+        }
+        same([visible(bodyOf(t)), await paragraphs(docId)], [['Start.', '{++Line 1++}', '{++Line 2++}'], ['Start.', 'Line 1', 'Line 2']], '[note, Doc]');
+        t = await settle(Review.apply(t, { type: 'reject', id: 's1' }) ?? t);
+        same([visible(bodyOf(t)), await paragraphs(docId)], [['Start.'], ['Start.']], 'after rejecting them, one suggestion to Google: [note, Doc]');
+    });
+    step('blank lines typed in the Doc stay there', async () => {
+        const { text, docId } = await start('One.\n\nTwo.\n');
+        await insertAfter(docId, 'One.', '\n\n');
+        const before = await paragraphs(docId);
+        const t = await settle(text);
+        same([bodyOf(t), await paragraphs(docId)], ['One.\n\nTwo.\n', before], '[note, Doc]');
+    });
+    const recorded = JSON.parse(readFileSync(new URL('../../src/autotests/data/gdocs.json', import.meta.url)));
+    for (const n of cases) {
+        // Google makes one suggestion of two touching ones by the same person: compare without the markers' edges.
+        const plain = ([note, doc]) => [note.replace(/\+\+\}\{#\d+\}\{\+\+/g, '').replace(/\{#\d+\}/g, ''), doc];
+        step(`recorded case ${n}`, () => replay(recorded[n], ({ sync }, note, doc) => same(plain([note, doc]), plain(sync), '[note, Doc]'), {
+            create: async (title) => {
+                const d = await api.create(title);
+                made.push(d.documentId);
+                return d;
+            },
+            get: api.get,
+            batchUpdate: api.batchUpdate,
+            as: (_, run) => run(),
+            text: async (id) => `${(await paragraphs(id)).join('\n')}\n`,
+        }));
+    }
+    await Promise.all(steps.map(runStep));
 } finally {
     if (recordTo) writeFileSync(recordTo, JSON.stringify(log, null, 1));
     for (const id of fake ? [] : made) {

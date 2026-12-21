@@ -129,6 +129,8 @@ function clash(h, g) {
 // line break the note could not show, accepted on both sides, has a space there).
 const squash = (t) => t.replace(/\s+/g, ' ').trim();
 const same = (h, g) => h.from === g.from && h.to === g.to && (h.text === g.text || (Boolean(squash(h.text)) && squash(h.text) === squash(g.text)));
+/** Whether h (theirs) is the start of g (ours): our own text, sent by a sync whose result was lost, typed on since. */
+const begins = (g, h) => g.from === h.from && g.to === h.to && Boolean(squash(h.text)) && squash(g.text).startsWith(squash(h.text));
 
 /**
  * Three-way merge: the hunks of theirs (base → theirs) to apply to ours,
@@ -141,7 +143,7 @@ export function theirsOnto(base, ours, theirs) {
     const yours = diff(base, theirs, { words: true });
     const out = [];
     for (const h of yours) {
-        if (mine.some((g) => same(g, h))) continue;
+        if (mine.some((g) => same(g, h) || begins(g, h))) continue;
         if (mine.some((g) => clash(g, h))) continue;
         // Shift by our hunks before it (an insertion of ours at the same point goes after theirs).
         let shift = 0;

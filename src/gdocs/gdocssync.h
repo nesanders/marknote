@@ -22,7 +22,7 @@ struct SyncOptions {
 
 struct SyncResult {
     bool ok = true; ///< false: Google could not be reached or refused (note unchanged)
-    ApiError error;
+    ApiError error; ///< also with ok, when a later call failed: the result holds what was sent before it
     QString text; ///< the note body (with its review data line)
     QString status; ///< synced, pending (the Doc changed meanwhile) or unlinked
     bool noteChanged = false;

@@ -682,10 +682,17 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         try {
             const r = await how(input);
             const placed = r.noteChanged ? adopt(input, r.text) : true;
+            if (r.error) throw r.error; // refused halfway: what was sent is noted, the next sync goes on
             setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
             if (!placed || r.status === 'pending') schedule(1500);
             return r;
         } catch (e) {
+            if (e?.status === 429) {
+                // Google's limit of edits a minute: try again when it has room.
+                setGstate((g) => ({ ...g, status: 'pending', error: '', busy: false }));
+                schedule(20000);
+                return undefined;
+            }
             const offline = e?.name === 'OfflineError' || /offline/i.test(e?.message ?? '');
             setGstate((g) => ({ ...g, status: offline ? 'offline' : 'error', error: offline ? '' : e.message, busy: false }));
         } finally {

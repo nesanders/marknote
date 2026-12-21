@@ -328,9 +328,9 @@ std::optional<QString> pullInsertion(const QString &body, const Projection &p, c
     }
     if (!parts.first().isEmpty()) {
         int on = p.md0.at(own);
-        // Outside the markers there, never in one.
+        // Outside the markers there, never in one: after the last it follows, or before the first or the deleted text it replaces.
         for (const Wrapper &w : p.wrappers) {
-            if ((prior >= 0 ? w.end == prior + 1 : first < own && w.start == first) && QStringView(body).mid(w.md.first().first).startsWith(u"{++")) {
+            if ((prior >= 0 ? w.end == prior + 1 : w.start == first) && (QStringView(body).mid(w.md.first().first).startsWith(u"{++") || QStringView(body).mid(w.md.first().first).startsWith(u"{--"))) {
                 on = prior >= 0 ? w.md.last().second : w.md.first().first;
                 break;
             }
@@ -772,7 +772,8 @@ QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString
         i = j;
     }
     std::stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
-        return a.at > b.at;
+        // From the end; a deletion before the insertion in front of it, or it would take that text.
+        return a.at != b.at ? a.at > b.at : a.del && !b.del;
     });
     QJsonArray reqs;
     for (const Item &it : std::as_const(items)) {
@@ -988,6 +989,27 @@ QList<int> docPlaces(const Doc &doc, const QHash<QString, DocSuggestion> &inDoc,
     }
     std::sort(out.begin(), out.end());
     return out;
+}
+
+/// The suggestion's markers with another id.
+QString renameSuggestion(QString body, const QString &id, const QString &to)
+{
+    QList<Review::Mark> marks;
+    for (const Review::Mark &m : Review::parseMarks(body)) {
+        if (m.type != u"comment"_s && m.id == id) {
+            marks << m;
+        }
+    }
+    std::sort(marks.begin(), marks.end(), [](const Review::Mark &a, const Review::Mark &b) {
+        return a.start > b.start;
+    });
+    const QString tail = u"{#"_s + id + u'}';
+    for (const Review::Mark &m : std::as_const(marks)) {
+        if (body.mid(m.end - tail.size(), tail.size()) == tail) {
+            body.replace(m.end - tail.size(), tail.size(), u"{#"_s + to + u'}');
+        }
+    }
+    return body;
 }
 
 /// Takes a suggestion out of the note (rejected), its suggested paragraphs with their breaks.
@@ -1212,7 +1234,52 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         return d; // from step 3 on: without the blank lines only the Doc has
     };
     bool restyle = false; // a suggestion was accepted: its paragraphs get their formatting
+    Projection p;
+    Committed pc;
+    std::optional<QJsonObject> comments;
+    bool pushed = false;
+    bool agreed = false; // the texts matched after step 3
+    bool unstyled = link.value(u"unstyled"_s).toBool(); // text went to the Doc in a sync that failed before its formatting
+    const auto finish = [&](const QString &status) {
+        if (comments) {
+            data.insert(u"comments"_s, *comments);
+        }
+        QJsonObject g = data.value(u"google"_s).toObject();
+        g.insert(u"revision"_s, doc.revisionId);
+        g.insert(u"synced"_s, now());
+        if (unstyled) {
+            g.insert(u"unstyled"_s, true);
+        } else {
+            g.remove(u"unstyled"_s);
+        }
+        // Synced: the Doc and the note agree, so that is the base. Pending: our edits went to
+        // the Doc but it differs from the note (someone typed there meanwhile): the base is
+        // what we sent, so the next sync takes only the other edits and does not read our own
+        // pushed text as theirs (which doubled it).
+        if (status == u"synced"_s) {
+            g.insert(u"base"_s, doc.committed);
+        } else if (pushed || agreed) {
+            g.insert(u"base"_s, pc.text);
+        }
+        SyncResult r;
+        r.noteLength = pc.text.size();
+        r.docLength = doc.committed.size();
+        if (doc.committed != pc.text) {
+            r.divergence = firstDifference(doc.committed, pc.text);
+        }
+        r.text = Review::join(body, with(data, u"google"_s, g));
+        r.status = status;
+        r.noteChanged = stripSynced(r.text) != stripSynced(text);
+        r.docChanged = docChanged;
+        return r;
+    };
     const auto failed = [&](const ApiError &e) {
+        if (docChanged) {
+            // What was sent: the next sync goes on from there.
+            SyncResult r = finish(u"pending"_s);
+            r.error = e;
+            return r;
+        }
         SyncResult r;
         r.ok = false;
         r.error = e;
@@ -1315,8 +1382,8 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     // 3. Text: merge on committed text.
     const QJsonObject g0 = data.value(u"google"_s).toObject();
     const QString base = g0.contains(u"base"_s) && !g0.value(u"base"_s).isNull() ? g0.value(u"base"_s).toString() : doc.committed;
-    Projection p = project(body);
-    Committed pc = committed(p);
+    p = project(body);
+    pc = committed(p);
     const Doc whole = doc;
     view = [&pc, base](const Doc &d) {
         return withoutBlankLines(d, pc.text, base);
@@ -1331,22 +1398,24 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     }
     // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
     const QList<Hunk> ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
-    const bool pushed = !ours.isEmpty();
-    if (pushed) {
+    const bool styleAll = unstyled || opts.publishing;
+    if (!ours.isEmpty()) {
         if (!update(textRequests(doc, ours), QJsonObject{{u"targetRevisionId"_s, doc.revisionId}})) {
             return failed(err);
         }
         docChanged = true;
+        pushed = true;
+        unstyled = true;
         if (!fetch()) {
             return failed(err);
         }
     }
-    if (!ours.isEmpty() || restyle || opts.publishing) {
-        QSet<int> touched = opts.publishing ? QSet<int>() : touchedParas(p, pc, ours);
+    if (!ours.isEmpty() || restyle || styleAll) {
+        QSet<int> touched = styleAll ? QSet<int>() : touchedParas(p, pc, ours);
         if (restyle) {
             touched += touchedParas(p, pc, diff(base, pc.text));
         }
-        const QJsonArray reqs = styleRequests(doc, p, pc, opts.publishing ? nullptr : &touched);
+        const QJsonArray reqs = styleRequests(doc, p, pc, styleAll ? nullptr : &touched);
         if (!reqs.isEmpty()) {
             if (!update(reqs)) {
                 return failed(err);
@@ -1358,34 +1427,11 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         }
     }
 
-    const auto finish = [&](const QString &status) {
-        QJsonObject g = data.value(u"google"_s).toObject();
-        g.insert(u"revision"_s, doc.revisionId);
-        g.insert(u"synced"_s, now());
-        // Synced: the Doc and the note agree, so that is the base. Pending: our edits went to
-        // the Doc but it differs from the note (someone typed there meanwhile): the base is
-        // what we sent, so the next sync takes only the other edits and does not read our own
-        // pushed text as theirs (which doubled it).
-        if (status == u"synced"_s) {
-            g.insert(u"base"_s, doc.committed);
-        } else if (pushed) {
-            g.insert(u"base"_s, pc.text);
-        }
-        SyncResult r;
-        r.noteLength = pc.text.size();
-        r.docLength = doc.committed.size();
-        if (doc.committed != pc.text) {
-            r.divergence = firstDifference(doc.committed, pc.text);
-        }
-        r.text = Review::join(body, with(data, u"google"_s, g));
-        r.status = status;
-        r.noteChanged = stripSynced(r.text) != stripSynced(text);
-        r.docChanged = docChanged;
-        return r;
-    };
+    unstyled = false;
     if (doc.committed != pc.text) {
         return finish(u"pending"_s);
     }
+    agreed = true;
 
     // 4. Suggestions.
     {
@@ -1534,16 +1580,42 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 return failed(err);
             }
             docChanged = true;
-            QJsonArray gids;
+            QStringList gids;
             for (const QJsonValue &x : r->value(u"suggestionResponses"_s).toArray()) {
-                for (const QJsonValue &gid : x.toObject().value(u"createdSuggestionIds"_s).toArray()) {
-                    gids.append(gid);
+                for (const QString &gid : strings(x.toObject().value(u"createdSuggestionIds"_s)) + strings(x.toObject().value(u"updatedSummarySuggestionIds"_s))) {
+                    if (!gids.contains(gid)) {
+                        gids << gid;
+                    }
                 }
             }
-            QJsonObject e = hasEntry ? entry : QJsonObject{{u"author"_s, QString()}, {u"time"_s, now()}};
-            e.insert(u"google"_s, gids);
+            // Google adds a suggestion touching another one of the same person to that one: they are one in the note too.
+            QString owner;
+            for (auto it = all.begin(); it != all.end() && owner.isEmpty(); ++it) {
+                const QStringList theirs = strings(it.value().toObject().value(u"google"_s));
+                if (it.key() != id && std::any_of(theirs.begin(), theirs.end(), [&](const QString &g) {
+                        return gids.contains(g);
+                    })) {
+                    owner = it.key();
+                }
+            }
             QJsonObject all2 = all;
-            all2.insert(id, e);
+            if (owner.isEmpty()) {
+                QJsonObject e = hasEntry ? entry : QJsonObject{{u"author"_s, QString()}, {u"time"_s, now()}};
+                e.insert(u"google"_s, QJsonArray::fromStringList(gids));
+                all2.insert(id, e);
+            } else {
+                QStringList joined = strings(all.value(owner).toObject().value(u"google"_s));
+                for (const QString &g : std::as_const(gids)) {
+                    if (!joined.contains(g)) {
+                        joined << g;
+                    }
+                }
+                all2.remove(id);
+                all2.insert(owner, with(all.value(owner).toObject(), u"google"_s, QJsonArray::fromStringList(joined)));
+                body = renameSuggestion(body, id, owner);
+                p = project(body);
+                pc = committed(p);
+            }
             data.insert(u"suggestions"_s, all2);
             if (!fetch()) {
                 return failed(err);
@@ -1574,11 +1646,11 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     for (const DocComment &c : std::as_const(doc.comments)) {
         docThreads.insert(c.id, c);
     }
-    QJsonObject comments = data.value(u"comments"_s).toObject();
+    comments = data.value(u"comments"_s).toObject();
     QSet<QString> linkedC;
-    const QStringList keys = comments.keys();
+    const QStringList keys = comments->keys();
     for (const QString &id : keys) {
-        const QJsonObject t = comments.value(id).toObject();
+        const QJsonObject t = comments->value(id).toObject();
         if (!truthy(t.value(u"google"_s))) {
             continue;
         }
@@ -1586,10 +1658,10 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         linkedC.insert(gid);
         if (!docThreads.contains(gid)) {
             // Deleted in the Doc.
-            const auto nt = Review::apply(Review::join(body, with(data, u"comments"_s, comments)), QJsonObject{{u"type"_s, u"deleteComment"_s}, {u"id"_s, id}, {u"quiet"_s, true}});
+            const auto nt = Review::apply(Review::join(body, with(data, u"comments"_s, *comments)), QJsonObject{{u"type"_s, u"deleteComment"_s}, {u"id"_s, id}, {u"quiet"_s, true}});
             if (nt) {
                 body = Review::split(*nt).body;
-                comments.remove(id);
+                comments->remove(id);
             }
             continue;
         }
@@ -1623,6 +1695,12 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             docChanged = true;
             posts[i].insert(u"google"_s,
                             r->value(u"replies"_s).toArray().at(0).toObject().value(u"addCommentReply"_s).toObject().value(u"post"_s).toObject().value(u"postId"_s).toString());
+            QJsonArray soFar;
+            for (const QJsonObject &x : std::as_const(posts)) {
+                soFar.append(x);
+            }
+            thread.insert(u"posts"_s, soFar);
+            comments->insert(id, thread);
         }
         const QString status = thread.value(u"status"_s).toString();
         const QString gstatus = thread.contains(u"gstatus"_s) && !thread.value(u"gstatus"_s).isNull() ? thread.value(u"gstatus"_s).toString() : g.status;
@@ -1661,7 +1739,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             sorted.append(posts.at(i));
         }
         thread.insert(u"posts"_s, sorted);
-        comments.insert(id, thread);
+        comments->insert(id, thread);
     }
     // New in the Doc.
     for (const DocComment &g : std::as_const(doc.comments)) {
@@ -1669,7 +1747,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             continue;
         }
         const QString id = idFor(g.id, u"c"_s, [&](const QString &x) {
-            if (comments.contains(x) || data.value(u"suggestions"_s).toObject().contains(x)) {
+            if (comments->contains(x) || data.value(u"suggestions"_s).toObject().contains(x)) {
                 return true;
             }
             const QList<Review::Mark> marks = Review::parseMarks(body);
@@ -1684,14 +1762,14 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 posts.append(QJsonObject{{u"author"_s, x.author}, {u"google"_s, x.id}, {u"text"_s, x.text}, {u"time"_s, x.time}});
             }
         }
-        comments.insert(id, QJsonObject{{u"google"_s, g.id}, {u"gstatus"_s, g.status}, {u"posts"_s, posts}, {u"quote"_s, g.quote}, {u"status"_s, g.status}});
+        comments->insert(id, QJsonObject{{u"google"_s, g.id}, {u"gstatus"_s, g.status}, {u"posts"_s, posts}, {u"quote"_s, g.quote}, {u"status"_s, g.status}});
     }
     // New in the note.
     p = project(body);
     pc = committed(p);
-    const QStringList keys2 = comments.keys();
+    const QStringList keys2 = comments->keys();
     for (const QString &id : keys2) {
-        const QJsonObject t = comments.value(id).toObject();
+        const QJsonObject t = comments->value(id).toObject();
         const QJsonArray tposts = t.value(u"posts"_s).toArray();
         if (truthy(t.value(u"google"_s)) || tposts.isEmpty()) {
             continue;
@@ -1707,29 +1785,34 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         docChanged = true;
         const QJsonObject ct = r->value(u"replies"_s).toArray().at(0).toObject().value(u"insertComment"_s).toObject().value(u"commentThread"_s).toObject();
         const QString cid = ct.value(u"commentId"_s).toString();
-        QJsonArray posts{with(tposts.at(0).toObject(), u"google"_s, ct.value(u"headPost"_s).toObject().value(u"postId"_s).toString())};
-        for (int i = 1; i < tposts.size(); ++i) {
+        // Kept after each step, so that nothing is sent twice if a later one fails.
+        QJsonArray posts = tposts;
+        posts[0] = with(tposts.at(0).toObject(), u"google"_s, ct.value(u"headPost"_s).toObject().value(u"postId"_s).toString());
+        QJsonObject sent = t;
+        sent.insert(u"google"_s, cid);
+        sent.insert(u"gstatus"_s, u"open"_s);
+        sent.insert(u"posts"_s, posts);
+        comments->insert(id, sent);
+        for (int i = 1; i < posts.size(); ++i) {
             const auto rr = update(QJsonArray{
-                QJsonObject{{u"addCommentReply"_s, QJsonObject{{u"commentId"_s, cid}, {u"post"_s, QJsonObject{{u"content"_s, tposts.at(i).toObject().value(u"text"_s)}}}}}}});
+                QJsonObject{{u"addCommentReply"_s, QJsonObject{{u"commentId"_s, cid}, {u"post"_s, QJsonObject{{u"content"_s, posts.at(i).toObject().value(u"text"_s)}}}}}}});
             if (!rr) {
                 return failed(err);
             }
-            posts.append(with(tposts.at(i).toObject(),
-                              u"google"_s,
-                              rr->value(u"replies"_s).toArray().at(0).toObject().value(u"addCommentReply"_s).toObject().value(u"post"_s).toObject().value(u"postId"_s).toString()));
+            posts[i] = with(posts.at(i).toObject(),
+                            u"google"_s,
+                            rr->value(u"replies"_s).toArray().at(0).toObject().value(u"addCommentReply"_s).toObject().value(u"post"_s).toObject().value(u"postId"_s).toString());
+            sent.insert(u"posts"_s, posts);
+            comments->insert(id, sent);
         }
         if (t.value(u"status"_s).toString() == u"resolved"_s) {
             if (!update(QJsonArray{QJsonObject{{u"addCommentReply"_s, QJsonObject{{u"commentId"_s, cid}, {u"post"_s, QJsonObject{{u"commentAction"_s, u"RESOLVE"_s}}}}}}})) {
                 return failed(err);
             }
         }
-        QJsonObject nt = t;
-        nt.insert(u"google"_s, cid);
-        nt.insert(u"gstatus"_s, t.value(u"status"_s));
-        nt.insert(u"posts"_s, posts);
-        comments.insert(id, nt);
+        sent.insert(u"gstatus"_s, t.value(u"status"_s));
+        comments->insert(id, sent);
     }
-    data.insert(u"comments"_s, comments);
     if (docChanged && !fetch()) {
         return failed(err);
     }

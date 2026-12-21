@@ -27,8 +27,7 @@ export function numbered(body) {
 }
 
 /** Runs a case; calls onSync(step, note, doc) at each sync, and returns {note, doc} as they are at the end. */
-export async function replay({ note, steps }, onSync) {
-    const api = new FakeDocs();
+export async function replay({ note, steps }, onSync, api = new FakeDocs()) {
     let text = (await publish(note, 'Case', api, { now })).text;
     const { docId } = linkOf(text);
     let n = 0;
@@ -50,10 +49,10 @@ export async function replay({ note, steps }, onSync) {
             text = Review.apply(text, { type, id: ids[step[type]] }) ?? text;
         } else {
             text = (await syncNote(text, api, { now })).text;
-            onSync(step, numbered(Review.split(text).body), api.text(docId));
+            onSync(step, numbered(Review.split(text).body), await api.text(docId));
         }
     }
-    return { note: Review.split(text).body, doc: api.text(docId) };
+    return { note: Review.split(text).body, doc: await api.text(docId) };
 }
 
 async function record() {

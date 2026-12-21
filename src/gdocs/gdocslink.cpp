@@ -422,6 +422,11 @@ void GoogleDocLink::finished()
     m_busy = false;
     const Outcome outcome = m_watcher.result();
     const GDocs::SyncResult &r = outcome.result;
+    if (!r.ok && r.error.status == 429) {
+        setState(u"pending"_s, {});
+        m_soon.start(20000);
+        return;
+    }
     if (!r.ok) {
         setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
         return;
@@ -443,13 +448,20 @@ void GoogleDocLink::finished()
             break;
         }
     }
-    if (r.status == u"pending"_s) {
-        m_soon.start(1500);
+    // Google's limit of edits a minute: try again when it has room.
+    const bool full = r.error.status == 429;
+    if (r.status == u"pending"_s && (r.error.message.isEmpty() || full)) {
+        m_soon.start(full ? 20000 : 1500);
     }
     writeTrace(r, status, rebased);
     m_syncedAt = QDateTime::currentDateTimeUtc();
     refresh();
-    setState(status, {});
+    if (!r.error.message.isEmpty() && !full) {
+        // What was sent is in the note; the next sync goes on from there.
+        setState(r.error.network ? u"offline"_s : u"error"_s, r.error.network ? QString() : r.error.message);
+    } else {
+        setState(status, {});
+    }
     if (m_publishing && m_linked) {
         m_publishing = false;
         Q_EMIT published(url());

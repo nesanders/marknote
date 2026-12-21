@@ -42,6 +42,32 @@ public:
 
 /// The Google Docs link (docs/gdocs.md): ports of web/test/gdocs-diff.test.js
 /// and gdocs-sync.test.js, against the in-memory fake Docs API.
+/// Refuses one call, as Google does past its limit of edits a minute.
+class LimitedApi : public FakeApi
+{
+public:
+    int refused = 0; ///< which call (from 1; 0: none)
+    int calls = 0;
+    std::optional<QJsonObject> get(const QString &docId, ApiError *error) override
+    {
+        return refuse(error) ? std::nullopt : FakeApi::get(docId, error);
+    }
+    std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) override
+    {
+        return refuse(error) ? std::nullopt : FakeApi::batchUpdate(docId, requests, writeControl, error);
+    }
+
+private:
+    bool refuse(ApiError *error)
+    {
+        if (++calls != refused) {
+            return false;
+        }
+        *error = ApiError{u"Google Docs: Quota exceeded"_s, 429, false, false};
+        return true;
+    }
+};
+
 class GDocsTest : public QObject
 {
     Q_OBJECT
@@ -301,12 +327,14 @@ private Q_SLOTS:
         const int at = api.indexOf(s.docId, u"Friday"_s);
         const auto res = api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{del(at, at + 6)}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
         const QString gid = res->value(u"suggestionResponses"_s).toArray().at(0).toObject().value(u"createdSuggestionIds"_s).toArray().at(0).toString();
-        api.batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(at, u"Monday"_s)}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
+        api.batchUpdateAs(u"Cat"_s, s.docId, QJsonArray{ins(at, u"Monday"_s)}, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
         SyncResult r = syncNote(s.text, api, opts());
         QVERIFY2(QRegularExpression(u"on \\*\\*\\{\\+\\+Monday\\+\\+\\}\\{#g[\\w-]+\\}\\{--Friday--\\}\\{#g[\\w-]+\\}\\*\\* and"_s).match(bodyOf(r.text)).hasMatch(), qPrintable(bodyOf(r.text)));
         QJsonArray sugg = overviewOf(r.text, u"suggestions"_s);
         QCOMPARE(sugg.size(), 2);
-        QCOMPARE(sugg.at(0).toObject().value(u"author"_s).toString(), u"Ben"_s);
+        QStringList authors{sugg.at(0).toObject().value(u"author"_s).toString(), sugg.at(1).toObject().value(u"author"_s).toString()};
+        authors.sort();
+        QCOMPARE(authors, (QStringList{u"Ben"_s, u"Cat"_s}));
         QString delId;
         for (const QJsonValue &v : sugg) {
             if (v.toObject().value(u"deleted"_s).toString() == u"Friday"_s) {
@@ -337,7 +365,7 @@ private Q_SLOTS:
         const QString t = apply(s.text, QJsonObject{{u"type"_s, u"suggest"_s}, {u"from"_s, from}, {u"to"_s, from + 3}, {u"insert"_s, u"45k"_s}, {u"id"_s, u"s1"_s}, {u"author"_s, u"Ann"_s}, {u"time"_s, u"2026-11-30T12:00:00Z"_s}});
         SyncResult r = syncNote(t, api, opts());
         const QJsonArray g = Review::readData(r.text).data.value(u"suggestions"_s).toObject().value(u"s1"_s).toObject().value(u"google"_s).toArray();
-        QCOMPARE(g.size(), 2);
+        QCOMPARE(g.size(), 1); // a replacement is one suggestion
         QVERIFY(api.text(s.docId).contains(u"40k45k"_s) || api.text(s.docId).contains(u"45k40k"_s));
         QVERIFY(!api.committedText(s.docId).contains(u"45k"_s));
         ApiError e;
@@ -460,7 +488,7 @@ private Q_SLOTS:
         Setup s = setup(note);
         const QJsonObject j = json(*s.api, s.docId);
         QCOMPARE(j.value(u"comments"_s).toArray().size(), 1);
-        QCOMPARE(j.value(u"suggestions"_s).toArray().size(), 2);
+        QCOMPARE(j.value(u"suggestions"_s).toArray().size(), 1);
         QCOMPARE(s.api->committedText(s.docId), committedOf(s.text));
         QVERIFY(!syncNote(s.text, *s.api, opts()).docChanged);
     }
@@ -506,6 +534,50 @@ private Q_SLOTS:
         QVERIFY(!r.ok);
         QVERIFY(r.error.network);
         QCOMPARE(r.text, s.text);
+    }
+
+    // A sync refused at any call loses and doubles nothing (the same test as the web's).
+    void refusedCallsLoseNothing()
+    {
+        static const QRegularExpression idRe(u"\\{#[\\w-]+\\}"_s);
+        for (int refused = 1; refused < 40; ++refused) {
+            LimitedApi api;
+            const QString text = publish(u"# Plan\n\nOne.\n\nTwo.\n"_s, u"Plan"_s, api, opts()).text;
+            const QString docId = linkOf(text).value(u"docId"_s).toString();
+            const Review::Split sp = Review::split(text);
+            QJsonObject data = sp.data;
+            data.insert(u"suggestions"_s, QJsonObject{{u"s1"_s, QJsonObject{{u"author"_s, u"Me"_s}, {u"time"_s, u"t"_s}}}});
+            QString t = Review::join(first(sp.body, u"One."_s, u"One. **Hello**\n\n## New\n\n{++Mine++}{#s1}"_s), data);
+            const int at = t.indexOf(u"Two."_s);
+            t = apply(t, QJsonObject{{u"type"_s, u"comment"_s}, {u"from"_s, at}, {u"to"_s, at + 4}, {u"id"_s, u"c1"_s}, {u"author"_s, u"Me"_s}, {u"time"_s, u"t"_s}, {u"text"_s, u"First?"_s}});
+            t = apply(t, QJsonObject{{u"type"_s, u"reply"_s}, {u"id"_s, u"c1"_s}, {u"author"_s, u"Me"_s}, {u"time"_s, u"t"_s}, {u"text"_s, u"Second."_s}});
+            QVERIFY(!t.isEmpty());
+            api.calls = 0;
+            api.refused = refused;
+            SyncResult r = syncNote(t, api, opts());
+            if (api.calls < refused) {
+                QVERIFY(refused > 8);
+                return;
+            }
+            QCOMPARE(r.error.status, 429);
+            api.refused = 0;
+            t = first(r.text, u"**Hello**"_s, u"**Hello** world"_s);
+            for (int i = 0; i < 3; ++i) {
+                r = syncNote(t, api, opts());
+                QVERIFY(r.ok && r.error.message.isEmpty());
+                t = r.text;
+            }
+            QVERIFY(!r.noteChanged && !r.docChanged);
+            const QByteArray where = "call " + QByteArray::number(refused);
+            const QString body = bodyOf(t).remove(idRe);
+            QVERIFY2(body == u"# Plan\n\nOne. **Hello** world\n\n## New\n\n{++Mine++}\n\n{==Two.==}\n"_s, qPrintable(QString::fromUtf8(where) + u": "_s + body));
+            QVERIFY2(api.text(docId) == u"Plan\nOne. Hello world\nNew\nMine\nTwo.\n"_s, qPrintable(QString::fromUtf8(where) + u": "_s + api.text(docId)));
+            const QJsonObject j = json(api, docId);
+            const QJsonArray comments = j.value(u"comments"_s).toArray();
+            QVERIFY2(comments.size() == 1 && comments.at(0).toObject().value(u"replies"_s).toArray().size() == 1, where.constData());
+            QVERIFY2(paragraphs(j).at(2).value(u"paragraphStyle"_s).toObject().value(u"namedStyleType"_s).toString() == u"HEADING_2"_s, where.constData());
+        }
+        QFAIL("never got through a whole sync");
     }
 
     // The cases of web/test/gdocs-cases.js (which records them): the same edits and syncs give the same notes and Docs.
@@ -712,7 +784,7 @@ private Q_SLOTS:
         QVERIFY2(re.match(sp.body).hasMatch(), qPrintable(sp.body));
         QCOMPARE(ty.s.api->text(ty.s.docId), u"Alpha deltabeta gamma\n"_s);
         const QJsonObject sugg = sp.data.value(u"suggestions"_s).toObject();
-        QCOMPARE(sugg.size(), 2);
+        QCOMPARE(sugg.size(), 1);
         for (const QJsonValue &e : sugg) {
             for (const QJsonValue &g : e.toObject().value(u"google"_s).toArray()) {
                 ty.s.api->batchUpdateAs(u"Ben"_s, ty.s.docId, QJsonArray{req(u"acceptSuggestion"_s, QJsonObject{{u"suggestionId"_s, g}})});

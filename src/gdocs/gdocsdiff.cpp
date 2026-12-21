@@ -163,6 +163,12 @@ bool same(const Hunk &h, const Hunk &g)
 {
     return h.from == g.from && h.to == g.to && (h.text == g.text || (!h.text.simplified().isEmpty() && h.text.simplified() == g.text.simplified()));
 }
+
+/// Whether h (theirs) is the start of g (ours): our own text, sent by a sync whose result was lost, typed on since.
+bool begins(const Hunk &g, const Hunk &h)
+{
+    return g.from == h.from && g.to == h.to && !h.text.simplified().isEmpty() && g.text.simplified().startsWith(h.text.simplified());
+}
 }
 
 QStringList lines(const QString &text)
@@ -219,7 +225,7 @@ QList<Hunk> theirsOnto(const QString &base, const QString &ours, const QString &
     for (const Hunk &h : yours) {
         bool skip = false;
         for (const Hunk &g : mine) {
-            if (same(g, h) || clash(g, h)) {
+            if (same(g, h) || begins(g, h) || clash(g, h)) {
                 skip = true;
                 break;
             }
