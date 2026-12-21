@@ -966,6 +966,11 @@ void MDTreeModel::flushReviewSelection()
     Q_EMIT reviewSelectionFlushRequested();
 }
 
+void MDTreeModel::flushEdits()
+{
+    Q_EMIT editsFlushRequested();
+}
+
 QStringList MDTreeModel::resolvedComments() const
 {
     return m_resolvedComments;

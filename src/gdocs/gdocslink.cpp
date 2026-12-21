@@ -353,6 +353,9 @@ void GoogleDocLink::start(bool publishing)
 
 CommandManager::ReplaceResult GoogleDocLink::applyResult(const QString &input, const QString &result, const QSharedPointer<MD::Document> &parsed, bool &rebased)
 {
+    if (m_model) {
+        m_model->flushEdits(); // the block being edited may get new text
+    }
     const QString current = noteText();
     rebased = current != input;
     QString target = result;

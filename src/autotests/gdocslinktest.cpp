@@ -10,6 +10,8 @@
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QRandomGenerator>
+#include <functional>
 #include <QtTest/QtTest>
 #include <atomic>
 #include <md4qt/parser.h>
@@ -348,6 +350,112 @@ private Q_SLOTS:
         link->setActive(false);
         link.reset();
         GoogleDocLink::setApiOverride(nullptr);
+    }
+
+    // A sync's result that reaches the block being edited: only its text changes
+    // (the editor stays, nothing waits), and so do blocks between two changes.
+    void resultReachesTheBlockBeingEdited()
+    {
+        const QString md = u"# Plan\n\nOne {++a++}{#s1}\n\nKept.\n\n- x\n- y {++b++}{#s2}\n- z\n\nAlso kept.\n\nLast.\n"_s;
+        Note n(md);
+        const auto block = [&](const QString &text) -> TreeItem * {
+            std::function<TreeItem *(TreeItem *)> find = [&](TreeItem *b) -> TreeItem * {
+                if (b->data().value(u"md"_s).toString().startsWith(text)) {
+                    return b;
+                }
+                for (TreeItem *c : b->children()) {
+                    if (TreeItem *f = find(c)) {
+                        return f;
+                    }
+                }
+                return nullptr;
+            };
+            return find(n.model.rootItem());
+        };
+        const QString start = n.model.toMarkdown();
+        QVERIFY(block(u"One"_s) && block(u"y "_s));
+        for (const QString &edited : {u"One"_s, u"y "_s, u"Kept"_s}) {
+            TreeItem *focused = block(edited);
+            TreeItem *kept = block(u"Kept"_s);
+            TreeItem *also = block(u"Also"_s);
+            TreeItem *x = block(u"x"_s);
+            n.model.setFocusedBlock(focused, 2);
+            const QString next = QString(start).replace(u"{#s1}"_s, u"{#s9}"_s).replace(u"{#s2}"_s, u"{#s9}"_s).replace(u"Last."_s, u"Last, longer."_s);
+            QCOMPARE(n.manager.replaceNote(n.model.toMarkdown(), next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+            QCOMPARE(n.model.toMarkdown(), next);
+            QCOMPARE(n.model.focusedBlock(), focused);
+            QCOMPARE(block(edited), focused);
+            QCOMPARE(block(u"Kept"_s), kept);
+            QCOMPARE(block(u"Also"_s), also);
+            QCOMPARE(block(u"x"_s), x);
+            n.manager.undo();
+            QCOMPARE(n.model.toMarkdown(), start);
+            n.manager.redo();
+            QCOMPARE(n.model.toMarkdown(), next);
+            n.manager.undo();
+        }
+        // A line added before it, its marker renamed.
+        n.model.setFocusedBlock(block(u"One"_s), 2);
+        TreeItem *focused = n.model.focusedBlock();
+        const QString next = QString(start).replace(u"One {++a++}{#s1}"_s, u"New line.\n\nOne {++a++}{#s9}"_s);
+        QCOMPARE(n.manager.replaceNote(start, next, u"Sync"_s), CommandManager::ReplaceResult::Applied);
+        QCOMPARE(n.model.toMarkdown(), next);
+        QCOMPARE(block(u"One"_s), focused);
+        // The block is gone in the result: that waits.
+        const QString without = QString(next).remove(u"One {++a++}{#s9}\n\n"_s);
+        QCOMPARE(n.manager.replaceNote(next, without, u"Sync"_s), CommandManager::ReplaceResult::Busy);
+        QCOMPARE(n.model.toMarkdown(), next);
+    }
+
+    // Any two notes: applied, undone and redone exactly, whichever block is being edited.
+    void anyChangeAppliesExactly()
+    {
+        QRandomGenerator rng(7);
+        const QStringList blocks{u"Alpha one."_s, u"Beta **two**."_s, u"## Head"_s, u"- a\n- b\n- c"_s, u"- a\n- b2\n- c\n- d"_s, u"- a\n  - deep\n- c"_s, u"> quote"_s, u"{++ins++}{#s1}"_s, u"{++ins++}{#s2}"_s, u"---"_s, u"| h |\n| - |\n| c |"_s, u"```\ncode\n```"_s, u"1. n\n2. m"_s};
+        const auto note = [&]() {
+            QStringList out{u"# T"_s};
+            for (int i = rng.bounded(1, 12); i > 0; --i) {
+                out << blocks.at(rng.bounded(blocks.size()));
+                out << u"P"_s + QString::number(rng.bounded(4)); // no two lists side by side
+            }
+            return out.join(u"\n\n"_s) + u"\n"_s;
+        };
+        int busy = 0;
+        for (int round = 0; round < 1500; ++round) {
+            Note n(note());
+            Note other(note());
+            const QString from = n.model.toMarkdown();
+            const QString to = other.model.toMarkdown();
+            QList<TreeItem *> leaves;
+            std::function<void(TreeItem *)> collect = [&](TreeItem *b) {
+                if (b->data().contains(u"md"_s)) {
+                    leaves << b;
+                }
+                for (TreeItem *c : b->children()) {
+                    collect(c);
+                }
+            };
+            collect(n.model.rootItem());
+            TreeItem *focused = rng.bounded(3) && !leaves.isEmpty() ? leaves.at(rng.bounded(leaves.size())) : nullptr;
+            n.model.setFocusedBlock(focused, 0);
+            const auto r = n.manager.replaceNote(from, to, u"Sync"_s);
+            if (r == CommandManager::ReplaceResult::Busy) {
+                ++busy;
+                QVERIFY(focused);
+                QCOMPARE(n.model.toMarkdown(), from);
+                continue;
+            }
+            QCOMPARE(r, CommandManager::ReplaceResult::Applied);
+            QCOMPARE(n.model.toMarkdown(), to);
+            if (from == to) {
+                continue;
+            }
+            n.manager.undo();
+            QCOMPARE(n.model.toMarkdown(), from);
+            n.manager.redo();
+            QCOMPARE(n.model.toMarkdown(), to);
+        }
+        QVERIFY(busy < 1200);
     }
 
     void resultIsRebasedOntoTypedText()

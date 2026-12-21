@@ -164,6 +164,7 @@ ecm_add_qml_module(marknote_static
         commands/edittext.h commands/edittext.cpp
         commands/edittodo.h commands/edittodo.cpp
         commands/replaceblocks.h commands/replaceblocks.cpp
+        typeahead.h typeahead.cpp
         todoblock.h todoblock.cpp
         actionblock.h actionblock.cpp
         actionnotes.h actionnotes.cpp
