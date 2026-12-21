@@ -21,7 +21,7 @@ StatetfulApp.StatefulWindow {
     property bool isWideScreen: width >= minWideScreenWidth && !Config.fillWindow
     property int normalColumnWidth: Kirigami.Units.gridUnit * 15
     property double maximalColumWidthPercentage: 0.45
-    property int minimalColumnWidth: (minWideScreenWidth * maximalColumWidthPercentage) - (Kirigami.Units.gridUnit * 2)
+    property int minimalColumnWidth: Kirigami.Units.gridUnit * 10
     property bool columnModeDelayed: false
     property int currentWidth: Config.columnWidth > 0 ? Config.columnWidth : normalColumnWidth
     property var currentDocument: null
@@ -72,8 +72,20 @@ StatetfulApp.StatefulWindow {
             }
         }
     }
-    onWidthChanged: pageStack.defaultColumnWidth = Math.max(Math.min(root.width * maximalColumWidthPercentage, pageStack.defaultColumnWidth), minimalColumnWidth)
-    onCurrentWidthChanged: pageStack.defaultColumnWidth = root.currentWidth
+    /// The note list's width as it fits the window (View › Focus Mode hides it).
+    readonly property int listWidth: Math.round(Math.max(minimalColumnWidth, Math.min(root.width * maximalColumWidthPercentage, currentWidth)) * listShare)
+    property real listShare: Config.fillWindow ? 0 : 1
+    Behavior on listShare {
+        NumberAnimation {
+            duration: Kirigami.Units.shortDuration * 2
+            easing.type: Easing.InOutQuart
+        }
+    }
+    Binding {
+        target: root.pageStack
+        property: "defaultColumnWidth"
+        value: root.listWidth
+    }
 
     function safePush(moduleUri: string, typeName: string, properties = {}): void {
         let component = Qt.createComponent(moduleUri, typeName);
@@ -128,6 +140,7 @@ StatetfulApp.StatefulWindow {
         x: drawer.width - width / 2
         width: Kirigami.Units.smallSpacing * 2
         z: root.z + 1
+        preventStealing: true
         cursorShape: Qt.SplitHCursor
         property real startX: 0
         property real startWidth: 0
@@ -156,27 +169,42 @@ StatetfulApp.StatefulWindow {
         anchors.bottom: parent.bottom
         parent: root.overlay
         visible: pageStack.columnView.columnResizeMode !== Kirigami.ColumnView.SingleColumn
-        x: pageStack.defaultColumnWidth - width / 2 + root.x + root.globalDrawer.width // Changed here
+        x: pageStack.defaultColumnWidth - width / 2 + root.x + root.globalDrawer.width
         width: Kirigami.Units.smallSpacing * 2
         z: root.z + 1
         cursorShape: Qt.SplitHCursor
-        property int _lastX
+        hoverEnabled: true
+        preventStealing: true // from the note's own drag (selecting blocks), beside it
+        property real startX: 0
+        property real startWidth: 0
 
+        // Measured in the window: this area moves along while it is dragged.
         onPressed: mouse => {
-            _lastX = mouse.x;
+            startX = mapToItem(null, mouse.x, 0).x;
+            startWidth = root.listWidth;
         }
         onPositionChanged: mouse => {
-            if (_lastX == -1) {
-                return;
-            } else {
-                const tmpWidth = Math.round(root.currentWidth - (_lastX - mouse.x));
-                if (tmpWidth > minimalColumnWidth && tmpWidth < root.width * maximalColumWidthPercentage) // Changed here
-                    root.currentWidth = tmpWidth;
+            if (pressed) {
+                const wanted = startWidth + mapToItem(null, mouse.x, 0).x - startX;
+                root.currentWidth = Math.round(Math.max(root.minimalColumnWidth, Math.min(root.width * root.maximalColumWidthPercentage, wanted)));
             }
         }
         onReleased: {
             Config.columnWidth = root.currentWidth;
             Config.save();
+        }
+        onDoubleClicked: {
+            root.currentWidth = root.normalColumnWidth; // back to the default width
+            Config.columnWidth = 0;
+            Config.save();
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 2
+            height: parent.height
+            color: Kirigami.Theme.highlightColor
+            visible: collumnResizeArea.containsMouse || collumnResizeArea.pressed
         }
     }
 
