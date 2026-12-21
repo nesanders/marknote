@@ -40,6 +40,7 @@ struct Para {
     QString list; ///< bullet, number, check (lists)
     QString prefix; ///< Markdown that starts a new paragraph after this one
     bool code = false;
+    bool suggested = false; ///< suggested insertions as a whole: the break before it belongs to the first of them
 };
 
 struct Anchor {

@@ -7,7 +7,9 @@
 #include "../gdocs/gdocssync.h"
 #include "../reviewblock.h"
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QtTest/QtTest>
 
@@ -506,6 +508,77 @@ private Q_SLOTS:
         QCOMPARE(r.text, s.text);
     }
 
+    // The cases of web/test/gdocs-cases.js (which records them): the same edits and syncs give the same notes and Docs.
+    void sharedCases()
+    {
+        QFile f(QStringLiteral(GDOCS_FIXTURES));
+        QVERIFY(f.open(QFile::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(cases.size() >= 50);
+        static const QRegularExpression idRe(u"\\{#([\\w-]+)\\}"_s);
+        const auto idsIn = [](const QString &body) {
+            QStringList ids;
+            for (auto it = idRe.globalMatch(body); it.hasNext();) {
+                const QString id = it.next().captured(1);
+                if (!ids.contains(id)) {
+                    ids << id;
+                }
+            }
+            return ids;
+        };
+        for (int c = 0; c < cases.size(); ++c) {
+            Setup s = setup(cases.at(c).toObject().value(u"note"_s).toString());
+            QString t = s.text;
+            int mine = 0;
+            int syncs = 0;
+            for (const QJsonValue &v : cases.at(c).toObject().value(u"steps"_s).toArray()) {
+                const QJsonObject step = v.toObject();
+                const Review::Split sp = Review::split(t);
+                QStringList lines = sp.body.split(u'\n');
+                const int line = step.value(u"line"_s).toInt();
+                if (step.contains(u"doc"_s)) {
+                    const QJsonArray d = step.value(u"doc"_s).toArray();
+                    const QJsonObject wc = step.value(u"suggest"_s).toBool() ? QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}} : QJsonObject();
+                    QVERIFY(s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(d.at(0).toInt(), d.at(1).toString())}, wc));
+                } else if (step.contains(u"append"_s)) {
+                    lines[line] += step.value(u"append"_s).toString();
+                    t = Review::join(lines.join(u'\n'), sp.data);
+                } else if (step.contains(u"suggest"_s)) {
+                    const QString id = u"mine%1"_s.arg(++mine);
+                    lines.insert(line + 1, QString());
+                    lines.insert(line + 2, u"{++"_s + step.value(u"suggest"_s).toString() + u"++}{#"_s + id + u'}');
+                    lines.insert(line + 3, QString());
+                    QJsonObject data = sp.data;
+                    QJsonObject all = data.value(u"suggestions"_s).toObject();
+                    all.insert(id, QJsonObject{{u"author"_s, u"Me"_s}, {u"time"_s, u"2026-11-30T12:00:00Z"_s}});
+                    data.insert(u"suggestions"_s, all);
+                    t = Review::join(lines.join(u'\n'), data);
+                } else if (step.contains(u"accept"_s) || step.contains(u"reject"_s)) {
+                    const QString type = step.contains(u"accept"_s) ? u"accept"_s : u"reject"_s;
+                    const QStringList ids = idsIn(sp.body);
+                    if (const int n = step.value(type).toInt(); n < ids.size()) {
+                        if (const auto r = Review::apply(t, QJsonObject{{u"type"_s, type}, {u"id"_s, ids.at(n)}})) {
+                            t = *r;
+                        }
+                    }
+                } else {
+                    const SyncResult r = syncNote(t, *s.api, opts());
+                    QVERIFY2(r.ok, qPrintable(r.error.message));
+                    t = r.text;
+                    QString body = bodyOf(t);
+                    const QStringList ids = idsIn(body);
+                    for (int i = 0; i < ids.size(); ++i) {
+                        body.replace(u"{#"_s + ids.at(i) + u'}', u"{#"_s + QString::number(i + 1) + u'}');
+                    }
+                    const QJsonArray want = step.value(u"sync"_s).toArray();
+                    const QByteArray where = QStringLiteral("case %1, sync %2").arg(c).arg(++syncs).toUtf8();
+                    QVERIFY2(body == want.at(0).toString(), qPrintable(QString::fromUtf8(where) + u"\nnote: "_s + body + u"\nwant: "_s + want.at(0).toString()));
+                    QVERIFY2(s.api->text(s.docId) == want.at(1).toString(), qPrintable(QString::fromUtf8(where) + u"\ndoc:  "_s + s.api->text(s.docId) + u"\nwant: "_s + want.at(1).toString()));
+                }
+            }
+        }
+    }
+
     void randomEditsConverge()
     {
         quint32 seed = 11;
@@ -621,7 +694,7 @@ private Q_SLOTS:
         const QJsonObject e = sugg.begin().value().toObject();
         QCOMPARE(e.value(u"google"_s).toArray().size(), 1);
         QVERIFY(!e.value(u"sig"_s).toString().isEmpty());
-        QCOMPARE(e.value(u"sig"_s).toString(), u"[[\" more words here\"],0]"_s);
+        QCOMPARE(e.value(u"sig"_s).toString(), u"[[\"more words here\"],0]"_s);
         // Accepting it in the Doc commits all of it.
         ty.s.api->batchUpdateAs(u"Ben"_s, ty.s.docId, QJsonArray{req(u"acceptSuggestion"_s, QJsonObject{{u"suggestionId"_s, e.value(u"google"_s).toArray().at(0)}})});
         const SyncResult r = syncNote(ty.t, *ty.s.api, opts());

@@ -11,9 +11,29 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
+#include <atomic>
 #include <md4qt/parser.h>
 
 using namespace Qt::Literals::StringLiterals;
+
+/// Answers as slowly as Google can, and notes how many syncs ask at once.
+class SlowApi : public GDocs::FakeApi
+{
+public:
+    std::atomic<int> gets = 0;
+    std::atomic<int> threads = 0;
+    std::atomic<bool> overlapped = false;
+    std::optional<QJsonObject> get(const QString &docId, GDocs::ApiError *error) override
+    {
+        if (++threads > 1) {
+            overlapped = true;
+        }
+        ++gets;
+        QThread::msleep(800);
+        --threads;
+        return FakeApi::get(docId, error);
+    }
+};
 
 /// The open note's Google Doc link (GoogleDocLink) and how a sync's result is
 /// applied to the editor's blocks, with long notes: a sync must change only
@@ -294,6 +314,42 @@ private Q_SLOTS:
 
     // The note is typed in while a sync runs: the result is rebased onto it (not dropped),
     // so the link's base moves on and the next syncs do not double the typed text.
+    // Closing a note while it syncs does not wait for Google; opening it again does not sync it twice at once.
+    void closingDoesNotWaitForTheSync()
+    {
+        SlowApi api;
+        GoogleDocLink::setApiOverride(&api);
+        const QString md = published(u"# Plan\n\nOne.\n"_s, api);
+        const QString docId = GDocs::linkOf(md).value(u"docId"_s).toString();
+        Note n(QString(md).replace(md.indexOf(u"One."_s), 4, u"One and more."_s));
+        api.gets = 0;
+        auto link = std::make_unique<GoogleDocLink>();
+        link->setCommandManager(&n.manager);
+        link->setModel(&n.model);
+        link->syncNow();
+        QVERIFY(link->busy());
+        QTRY_VERIFY(api.gets == 1);
+        QElapsedTimer timer;
+        timer.start();
+        link.reset();
+        QVERIFY2(timer.elapsed() < 200, qPrintable(u"closing took %1 ms"_s.arg(timer.elapsed())));
+        // Open again at once.
+        link = std::make_unique<GoogleDocLink>();
+        link->setCommandManager(&n.manager);
+        link->setModel(&n.model);
+        link->setNotePath(u"/tmp/plan.md"_s);
+        link->setActive(true);
+        link->syncNow();
+        QVERIFY(!link->busy());
+        QTRY_VERIFY_WITH_TIMEOUT(link->status() == u"synced"_s, 15000);
+        QVERIFY(!api.overlapped);
+        QCOMPARE(api.text(docId), u"Plan\nOne and more.\n"_s);
+        QVERIFY(Review::split(n.model.toMarkdown()).body.contains(u"One and more."_s));
+        link->setActive(false);
+        link.reset();
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
     void resultIsRebasedOntoTypedText()
     {
         GDocs::FakeApi api;

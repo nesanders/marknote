@@ -3,6 +3,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { replay } from './gdocs-cases.js';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { publish, syncNote, linkOf, unlink, rebaseResult } from '../src/gdocs/sync.js';
 import { readDoc } from '../src/gdocs/docmodel.js';
@@ -545,5 +547,13 @@ test('random paragraphs, blank lines and suggestions on both sides converge', as
         const seen = (x) => (x.match(/w\d+x\d+/g) ?? []).sort().join(' ');
         assert.equal(seen(project(bodyOf(t)).text), seen(api.text(docId)), `round ${round}`);
         assert.equal(committed(project(bodyOf(t))).text, api.committedText(docId).replace(/^\s*\n/gm, ''), `round ${round}`);
+    }
+});
+
+test('recorded cases, shared with the desktop app', async () => {
+    const cases = JSON.parse(readFileSync(new URL('../../src/autotests/data/gdocs.json', import.meta.url)));
+    for (const [i, c] of cases.entries()) {
+        let n = 0;
+        await replay(c, ({ sync }, note, doc) => assert.deepEqual([note, doc], sync, `case ${i}, sync ${++n}`));
     }
 });

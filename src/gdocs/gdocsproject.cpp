@@ -115,7 +115,7 @@ QList<Block> blocksOf(const QString &body)
             if (c.hasMatch() && c.capturedStart() >= m.capturedLength()) {
                 end = l.start + c.capturedStart();
             }
-            blocks << Block{u"heading"_s, int(m.captured(2).size()), {}, {}, {{l.start + int(m.capturedLength()), end, m.captured(0)}}};
+            blocks << Block{u"heading"_s, int(m.captured(2).size()), {}, u"\n"_s, {{l.start + int(m.capturedLength()), end, m.captured(0)}}};
             continue;
         }
         m = listRe.match(t);
@@ -374,6 +374,35 @@ struct Projector {
 };
 }
 
+namespace
+{
+/// Marks the paragraphs that are suggested insertions as a whole (Para::suggested), with the
+/// break before each. List items only in a list, as the Doc gives a new paragraph the kind
+/// of the one above.
+void markSuggestedParagraphs(Projection &out)
+{
+    int above = 0; // the last paragraph that is not suggested
+    for (int pi = 1; pi < out.paras.size(); ++pi) {
+        Para &para = out.paras[pi];
+        const int over = above;
+        above = pi;
+        if (para.kind != u"normal"_s && !(para.kind == u"list"_s && out.paras.at(over).kind == u"list"_s)) {
+            continue;
+        }
+        bool whole = para.end - para.start >= 2;
+        for (int i = para.start; i < para.end - 1 && whole; ++i) {
+            whole = out.sugg.at(i).type == u"insert"_s;
+        }
+        if (!whole) {
+            continue;
+        }
+        para.suggested = true;
+        above = over;
+        out.sugg[para.start - 1] = out.sugg.at(para.start);
+    }
+}
+}
+
 Projection project(const QString &body)
 {
     Projection out;
@@ -413,6 +442,7 @@ Projection project(const QString &body)
         pr.emit(u'\n', last.end, md1, {});
         out.paras << Para{start, int(out.text.size()), b.kind, b.level, b.list, b.newPrefix, b.kind == u"code"_s || b.kind == u"raw"_s};
     }
+    markSuggestedParagraphs(out);
     if (blocks.isEmpty()) {
         QString t = body;
         static const QRegularExpression trailing(u"\\s+$"_s);

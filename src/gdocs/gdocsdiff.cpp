@@ -156,6 +156,36 @@ bool clash(const Hunk &h, const Hunk &g)
     }
     return false;
 }
+
+/// The same edit on both sides; spaces and line breaks aside (a suggestion with a line
+/// break the note could not show, accepted on both sides, has a space there).
+bool same(const Hunk &h, const Hunk &g)
+{
+    return h.from == g.from && h.to == g.to && (h.text == g.text || (!h.text.simplified().isEmpty() && h.text.simplified() == g.text.simplified()));
+}
+}
+
+QStringList lines(const QString &text)
+{
+    QStringList out;
+    for (int a = 0; a < text.size();) {
+        const int nl = int(text.indexOf(u'\n', a));
+        const int b = nl < 0 ? int(text.size()) : nl + 1;
+        out << text.mid(a, b - a);
+        a = b;
+    }
+    return out;
+}
+
+QSet<int> unmatched(const QStringList &mine, const QStringList &other)
+{
+    QSet<int> out;
+    for (const TokHunk &h : myers(mine, other)) {
+        for (int i = h.from; i < h.to; ++i) {
+            out.insert(i);
+        }
+    }
+    return out;
 }
 
 QList<Hunk> diff(const QString &a, const QString &b, bool words)
@@ -189,7 +219,7 @@ QList<Hunk> theirsOnto(const QString &base, const QString &ours, const QString &
     for (const Hunk &h : yours) {
         bool skip = false;
         for (const Hunk &g : mine) {
-            if (g == h || clash(g, h)) {
+            if (same(g, h) || clash(g, h)) {
                 skip = true;
                 break;
             }

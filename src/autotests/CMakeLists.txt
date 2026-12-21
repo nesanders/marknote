@@ -142,6 +142,7 @@ ecm_add_test(gdocstest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
+target_compile_definitions(gdocstest PRIVATE GDOCS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/gdocs.json")
 
 ecm_add_test(gdocslinktest.cpp
     TEST_NAME gdocslinktest

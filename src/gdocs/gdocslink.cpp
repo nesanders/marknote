@@ -30,6 +30,8 @@ GDocs::Api *fakeFromEnvironment()
 }
 }
 
+QHash<QString, QFuture<GoogleDocLink::Outcome>> GoogleDocLink::s_leftRunning;
+
 GoogleDocLink::GoogleDocLink(QObject *parent)
     : QObject(parent)
 {
@@ -55,11 +57,19 @@ void GoogleDocLink::authChanged()
 
 GoogleDocLink::~GoogleDocLink()
 {
-    m_watcher.waitForFinished();
+    // The sync goes on by itself (waiting here for Google's answers froze the window).
+    if (m_busy && !m_syncingDoc.isEmpty()) {
+        s_leftRunning.insert(m_syncingDoc, m_watcher.future());
+    }
 }
 
 void GoogleDocLink::setApiOverride(GDocs::Api *api)
 {
+    // The last one may be going away: nothing must still use it.
+    for (QFuture<Outcome> &left : s_leftRunning) {
+        left.waitForFinished();
+    }
+    s_leftRunning.clear();
     s_override = api;
 }
 
@@ -266,6 +276,13 @@ void GoogleDocLink::syncNow()
         m_soon.start(2500);
         return;
     }
+    if (const auto left = s_leftRunning.constFind(m_docId); left != s_leftRunning.constEnd()) {
+        if (!left->isFinished()) {
+            m_soon.start(300);
+            return;
+        }
+        s_leftRunning.erase(left);
+    }
     if (!m_deferredResult.isEmpty()) {
         // The last result still has to go in (a sync from the note without it would read our own edits as the Doc's).
         applyDeferred();
@@ -307,6 +324,7 @@ void GoogleDocLink::start(bool publishing)
     m_busy = true;
     m_publishing = publishing;
     m_input = noteText();
+    m_syncingDoc = publishing ? QString() : m_docId;
     setState(u"syncing"_s, {});
     GDocs::Api *shared = s_override ? s_override : fakeFromEnvironment();
     GDocs::NetworkApi::TokenProvider tokens;

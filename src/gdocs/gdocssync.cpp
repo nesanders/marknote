@@ -94,6 +94,11 @@ QString escaped(const QString &s)
     return out;
 }
 
+QJsonObject insertText(int index, const QString &text)
+{
+    return QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, index}}}, {u"text"_s, text}}}};
+}
+
 int paraAt(const Projection &p, int i)
 {
     for (int k = 0; k < p.paras.size(); ++k) {
@@ -119,6 +124,30 @@ QString toMarkdown(const QString &text, const Para &para)
         }
     }
     return out;
+}
+
+/// The projection index of the break ending the text before committed break i: suggested paragraphs may stand between them.
+int ownBreak(const Projection &p, int i)
+{
+    int pi = paraAt(p, i);
+    while (pi > 0 && p.paras.at(pi).suggested) {
+        --pi;
+    }
+    return p.paras.at(pi).end - 1;
+}
+
+/// Whole paragraphs inserted before a paragraph (or after the last one) are inserted after
+/// the one above instead, as when typed with Enter: they then continue that one, not the
+/// heading or list below. Not after code or table rows, except at the end.
+Hunk afterParagraphAbove(const Hunk &h, const Projection &p, const Committed &pc)
+{
+    if (h.from != h.to || h.from == 0 || !h.text.endsWith(u'\n') || pc.text.at(h.from - 1) != u'\n') {
+        return h;
+    }
+    if (h.from < pc.at.size() && p.paras.at(paraAt(p, ownBreak(p, pc.at.at(h.from - 1)))).code) {
+        return h;
+    }
+    return Hunk{h.from - 1, h.from - 1, u'\n' + h.text.chopped(1)};
 }
 
 /// Applies hunks (committed coordinates of the projection) to the Markdown body.
@@ -169,13 +198,31 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
             edits << Edit{r.first, r.second, {}};
         }
     }
-    for (const Hunk &h : hunks) {
-        if (h.text.isEmpty()) {
+    struct Insert {
+        int i;
+        QString text;
+        int para;
+    };
+    QList<Insert> inserts;
+    for (const Hunk &hunk : hunks) {
+        if (hunk.text.isEmpty()) {
             continue;
         }
+        const Hunk h = afterParagraphAbove(hunk, p, pc);
         const int i = h.from < pc.at.size() ? pc.at.at(h.from) : int(p.text.size()) - 1;
-        const int pos = p.md0.at(i);
-        const QString md = toMarkdown(h.text, p.paras.at(paraAt(p, i)));
+        const int own = p.text.at(i) == u'\n' ? ownBreak(p, i) : i;
+        // Text goes on the line it was typed on, new paragraphs after the suggested ones.
+        const int cut = own == i ? int(h.text.size()) : int(QString(h.text + u'\n').indexOf(u'\n'));
+        if (cut) {
+            inserts << Insert{own, h.text.left(cut), paraAt(p, own)};
+        }
+        if (cut < h.text.size()) {
+            inserts << Insert{i, h.text.mid(cut), paraAt(p, own)};
+        }
+    }
+    for (const Insert &ins : std::as_const(inserts)) {
+        const int pos = p.md0.at(ins.i);
+        const QString md = toMarkdown(ins.text, p.paras.at(ins.para));
         bool merged = false;
         for (Edit &e : edits) {
             if (e.start == pos && e.text.isEmpty() && e.end > e.start) {
@@ -219,15 +266,94 @@ QList<QPair<int, int>> noteRuns(const Projection &p, const Committed &pc, int fr
     return runs;
 }
 
-std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &s, const QString &id)
+/// The note's id of a Doc suggestion.
+using NoteId = std::function<QString(const QString &)>;
+
+/// Adds one suggested insertion of the Doc: its paragraphs as paragraphs where the note can show them so, else with spaces.
+std::optional<QString> pullInsertion(const QString &body, const Projection &p, const Committed &pc, const DocInsertion &ins, const QString &id, const NoteId &noteId)
+{
+    const auto md = [](const QString &t) {
+        return escaped(t).replace(u"++}"_s, u"++\\}"_s);
+    };
+    const int k = ins.pos;
+    QString text = ins.text;
+    text.remove(QChar(0xFFFC)).replace(LineBreak, u' ');
+    if (text.trimmed().isEmpty()) {
+        return std::nullopt;
+    }
+    QStringList parts = text.split(u'\n');
+    int at = k < pc.at.size() ? pc.at.at(k) : int(p.text.size()) - 1;
+    QStringList paragraphs;
+    if (parts.size() > 1) {
+        // Before a paragraph ("New\n"), or at the end of one ("\nNew").
+        const bool before = k > 0 && parts.last().trimmed().isEmpty() && pc.text.at(k - 1) == u'\n';
+        const int end = before ? pc.at.at(k - 1) : p.text.at(at) == u'\n' ? at : -1;
+        if (end >= 0 && !p.paras.at(paraAt(p, ownBreak(p, end))).code) {
+            at = end;
+            if (before) {
+                parts.prepend(QString());
+            }
+            for (const QString &t : parts.mid(1)) {
+                if (!t.trimmed().isEmpty()) {
+                    paragraphs << u"{++"_s + md(t.trimmed()) + u"++}{#"_s + id + u'}';
+                }
+            }
+            parts = parts.mid(0, 1);
+        } else {
+            static const QRegularExpression spaces(u" {2,}"_s);
+            parts = {parts.join(u' ').replace(spaces, u" "_s)};
+        }
+    }
+    const int own = p.text.at(at) == u'\n' ? ownBreak(p, at) : at;
+    // Among the suggestions already there, in the Doc's order: after the last one it follows.
+    QStringList follows;
+    for (const QString &g : ins.after) {
+        follows << noteId(g);
+    }
+    int prior = -1;
+    int first = own;
+    while (first > 0 && p.sugg.at(first - 1).type == u"insert"_s) {
+        --first;
+    }
+    for (int i = first; i < at; ++i) {
+        if (p.sugg.at(i).type == u"insert"_s && follows.contains(p.sugg.at(i).id)) {
+            prior = i;
+        }
+    }
+    QString out = body;
+    if (!paragraphs.isEmpty()) {
+        const Para &above = p.paras.at(paraAt(p, prior >= own ? prior : own));
+        const QString gap = above.kind == u"list"_s ? u'\n' + above.prefix : u"\n\n"_s;
+        out.insert(p.md0.at(above.end - 1), gap + paragraphs.join(gap));
+    }
+    if (!parts.first().isEmpty()) {
+        int on = p.md0.at(own);
+        // Outside the markers there, never in one.
+        for (const Wrapper &w : p.wrappers) {
+            if ((prior >= 0 ? w.end == prior + 1 : first < own && w.start == first) && QStringView(body).mid(w.md.first().first).startsWith(u"{++")) {
+                on = prior >= 0 ? w.md.last().second : w.md.first().first;
+                break;
+            }
+        }
+        const auto r = Review::wrapSuggestion(out, on, on, md(parts.first()), id);
+        if (r) {
+            out = *r;
+        } else if (paragraphs.isEmpty()) {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &s, const QString &id, const NoteId &noteId)
 {
     struct Item {
         bool del;
         QPair<int, int> d;
-        QPair<int, QString> ins;
+        DocInsertion ins;
         int key() const
         {
-            return del ? d.first : ins.first;
+            return del ? d.first : ins.pos;
         }
     };
     QList<Item> items;
@@ -255,16 +381,7 @@ std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &
                 }
             }
         } else {
-            const int k = it.ins.first;
-            const int i = k < pc.at.size() ? pc.at.at(k) : int(p.text.size()) - 1;
-            QString text = it.ins.second;
-            text.replace(u'\n', u' ').replace(LineBreak, u' ').remove(QChar(0xFFFC));
-            if (text.isEmpty()) {
-                continue;
-            }
-            QString md = escaped(text);
-            md.replace(u"++}"_s, u"++\\}"_s);
-            if (const auto r = Review::wrapSuggestion(out, p.md0.at(i), p.md0.at(i), md, id)) {
+            if (const auto r = pullInsertion(out, p, pc, it.ins, id, noteId)) {
                 out = *r;
                 placed = true;
             }
@@ -343,8 +460,24 @@ QJsonArray textRequests(const Doc &doc, QList<Hunk> hunks)
         for (const auto &[a, b] : std::as_const(rs)) {
             reqs.append(QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, range(a, b)}}}});
         }
-        if (!h.text.isEmpty()) {
-            reqs.append(QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, docIndexOf(doc, h.from)}}}, {u"text"_s, h.text}}}});
+        if (h.text.isEmpty()) {
+            continue;
+        }
+        // At the end of a paragraph with suggested paragraphs after it: text goes on its line, new paragraphs after them.
+        int line = -1;
+        if (h.from < doc.committed.size() && doc.committed.at(h.from) == u'\n') {
+            for (int i = h.from ? doc.cAt.at(h.from - 1) + 1 : 0; i < doc.cAt.at(h.from) && line < 0; ++i) {
+                if (!doc.ins.at(i).isEmpty() && doc.text.at(i) == u'\n') {
+                    line = i;
+                }
+            }
+        }
+        const int cut = line < 0 ? 0 : int(QString(h.text + u'\n').indexOf(u'\n'));
+        if (cut < h.text.size()) {
+            reqs.append(insertText(docIndexOf(doc, h.from), h.text.mid(cut)));
+        }
+        if (cut) {
+            reqs.append(insertText(doc.idx.at(line), h.text.left(cut)));
         }
     }
     return reqs;
@@ -362,6 +495,9 @@ QSet<int> touchedParas(const Projection &p, const Committed &pc, const QList<Hun
             for (int pi = 0; pi < p.paras.size(); ++pi) {
                 if (i >= p.paras.at(pi).start && i < p.paras.at(pi).end) {
                     out.insert(pi);
+                    while (pi > 0 && p.paras.at(pi).suggested) {
+                        out.insert(--pi); // this break ends the text above
+                    }
                     break;
                 }
             }
@@ -411,6 +547,9 @@ QJsonArray styleRequests(const Doc &doc, const Projection &p, const Committed &p
         QList<int> ks;
     };
     const auto rangeOf = [&](const Para &para) -> std::optional<R> {
+        if (para.suggested) {
+            return std::nullopt;
+        }
         QList<int> ks;
         for (int i = para.start; i < para.end; ++i) {
             if (cOf.contains(i)) {
@@ -420,7 +559,19 @@ QJsonArray styleRequests(const Doc &doc, const Projection &p, const Committed &p
         if (ks.isEmpty()) {
             return std::nullopt;
         }
-        return R{docIndexOf(doc, ks.first()), docIndexOf(doc, ks.last()), ks};
+        int nl = docIndexOf(doc, ks.last());
+        if (!cOf.contains(para.end - 1)) {
+            // Its break is a suggestion's: the paragraph's end in the Doc.
+            int end = nl + 2;
+            for (const DocPara &dp : doc.paras) {
+                if (nl >= dp.startIndex && nl < dp.endIndex) {
+                    end = dp.endIndex;
+                    break;
+                }
+            }
+            nl = end - 1;
+        }
+        return R{docIndexOf(doc, ks.first()), nl, ks};
     };
     const auto spanRequests = [&](const Para &para) {
         for (const Span &s : p.spans) {
@@ -539,7 +690,48 @@ QJsonArray styleRequests(const Doc &doc, const Projection &p, const Committed &p
     return reqs;
 }
 
-QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString &id)
+/// An insertion placed among the Doc's suggestions at the same place: after the last of those the note has it after.
+QJsonObject amongSuggestions(const Doc &doc, int k, const QStringList &after, const QString &text)
+{
+    const auto isAfter = [&](int i) {
+        const QStringList &ins = doc.ins.at(i);
+        return std::any_of(ins.begin(), ins.end(), [&](const QString &g) {
+            return after.contains(g);
+        });
+    };
+    const int end = k < doc.cAt.size() ? doc.cAt.at(k) : int(doc.text.size());
+    int first = -1;
+    int prior = -1;
+    for (int i = k ? doc.cAt.at(k - 1) + 1 : 0; i < end; ++i) {
+        if (doc.ins.at(i).isEmpty()) {
+            continue;
+        }
+        if (first < 0) {
+            first = i;
+        }
+        if (isAfter(i)) {
+            prior = i;
+        }
+    }
+    // Suggested paragraphs can also stand below the break ("New\n" before the next paragraph).
+    if (text.startsWith(u'\n') && k < doc.committed.size() && doc.committed.at(k) == u'\n') {
+        int below = -1;
+        for (int i = end + 1; i < doc.text.size() && (!doc.ins.at(i).isEmpty() || doc.hidden.contains(i)); ++i) {
+            if (doc.text.at(i) == u'\n' && isAfter(i)) {
+                below = i;
+            }
+        }
+        if (below >= 0) {
+            return insertText(doc.idx.at(below) + 1, text.mid(1) + u'\n');
+        }
+    }
+    if (prior >= 0) {
+        return insertText(doc.idx.at(prior) + 1, text);
+    }
+    return insertText(first >= 0 ? doc.idx.at(first) : docIndexOf(doc, k), text);
+}
+
+QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString &id, const std::function<QStringList(const QString &)> &googleIds)
 {
     QList<int> before;
     int c = 0;
@@ -554,6 +746,7 @@ QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString
         bool del;
         QString text;
         int from, to;
+        QStringList after;
     };
     QList<Item> items;
     int i = 0;
@@ -568,9 +761,13 @@ QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString
             ++j;
         }
         if (s.type == u"insert"_s) {
-            items << Item{before.at(i), false, p.text.mid(i, j - i), 0, 0};
+            QStringList after;
+            for (int b = i - 1; b >= 0 && p.sugg.at(b).type == u"insert"_s; --b) {
+                after << googleIds(p.sugg.at(b).id);
+            }
+            items << Item{before.at(i), false, p.text.mid(i, j - i), 0, 0, after};
         } else {
-            items << Item{before.at(i), true, {}, before.at(i), before.at(j - 1) + 1};
+            items << Item{before.at(i), true, {}, before.at(i), before.at(j - 1) + 1, {}};
         }
         i = j;
     }
@@ -586,7 +783,7 @@ QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString
                 reqs.append(QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, range(a, b)}}}});
             }
         } else {
-            reqs.append(QJsonObject{{u"insertText"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, docIndexOf(doc, it.at)}}}, {u"text"_s, it.text}}}});
+            reqs.append(amongSuggestions(doc, it.at, it.after, it.text));
         }
     }
     return reqs;
@@ -646,21 +843,72 @@ QString jsString(const QString &s)
     return out + u'"';
 }
 
-/// A suggestion's content, comparable between the note and the Doc: its
-/// inserted texts (line breaks as spaces) and how many characters it deletes.
-/// The same string as sigOf in web/src/gdocs/sync.js (notes are shared).
-QString sigOf(const QStringList &inserts, int deleted)
+QString signature(const QStringList &texts, int deleted)
 {
     QStringList parts;
-    for (QString t : inserts) {
-        t.replace(u'\n', u' ').replace(QChar(0x000b), u' ').remove(QChar(0xFFFC));
+    for (const QString &t : texts) {
         parts << jsString(t);
     }
     return u"[["_s + parts.join(u',') + u"],"_s + QString::number(deleted) + u']';
 }
 
+QStringList strings(const QJsonValue &v)
+{
+    QStringList out;
+    for (const QJsonValue &x : v.toArray()) {
+        out << x.toString();
+    }
+    return out;
+}
+
+QString squash(QString t)
+{
+    return t.remove(QChar(0xFFFC)).simplified();
+}
+
+using SigOf = QString (*)(const QStringList &, int);
+
+/// A suggestion's content, comparable between the note and the Doc: its inserted texts
+/// (runs of spaces and line breaks as one space, none at the ends) and how many characters
+/// it deletes. The same string as sigOf in web/src/gdocs/sync.js (notes are shared).
+QString sigOf(const QStringList &inserts, int deleted)
+{
+    QStringList texts;
+    for (const QString &t : inserts) {
+        if (const QString x = squash(t); !x.isEmpty()) {
+            texts << x;
+        }
+    }
+    return signature(texts, deleted);
+}
+
+/// A stored sig (older ones kept the spaces) as sigOf writes it now.
+QString normalSig(const QString &sig)
+{
+    const QJsonArray a = QJsonDocument::fromJson(sig.toUtf8()).array();
+    return a.size() == 2 ? sigOf(strings(a.at(0)), a.at(1).toInt()) : sig;
+}
+
+/// Like sigOf, with the paragraph breaks: before each new paragraph, wherever the Doc has them (blank lines do not count).
+QString shapeOf(const QStringList &inserts, int deleted)
+{
+    QStringList texts;
+    for (const QString &t : inserts) {
+        QStringList parts = t.split(u'\n');
+        for (QString &x : parts) {
+            x = squash(x);
+        }
+        const bool own = parts.size() > 1 && (parts.first().isEmpty() || parts.last().isEmpty());
+        parts.removeAll(QString());
+        if (!parts.isEmpty()) {
+            texts << (own ? u"\n"_s : QString()) + parts.join(u'\n');
+        }
+    }
+    return signature(texts, deleted);
+}
+
 /// The note's side of sigOf for suggestion id (empty when the note has no markers for it).
-QString noteSig(const Projection &p, const QString &id)
+QString noteSig(const Projection &p, const QString &id, SigOf of = sigOf)
 {
     QStringList inserts;
     int deleted = 0;
@@ -684,13 +932,13 @@ QString noteSig(const Projection &p, const QString &id)
         }
         prev = s.type;
     }
-    return found ? sigOf(inserts, deleted) : QString();
+    return found ? of(inserts, deleted) : QString();
 }
 
 /// The Doc's side of sigOf for these suggestion ids.
-QString docSig(const QHash<QString, DocSuggestion> &inDoc, const QStringList &gids)
+QString docSig(const QHash<QString, DocSuggestion> &inDoc, const QStringList &gids, SigOf of = sigOf)
 {
-    QList<QPair<int, QString>> ins;
+    QList<DocInsertion> ins;
     int deleted = 0;
     for (const QString &g : gids) {
         const DocSuggestion s = inDoc.value(g);
@@ -700,13 +948,77 @@ QString docSig(const QHash<QString, DocSuggestion> &inDoc, const QStringList &gi
         }
     }
     std::stable_sort(ins.begin(), ins.end(), [](const auto &a, const auto &b) {
-        return a.first < b.first;
+        return a.pos < b.pos;
     });
     QStringList texts;
     for (const auto &x : std::as_const(ins)) {
-        texts << x.second;
+        texts << x.text;
     }
-    return sigOf(texts, deleted);
+    return of(texts, deleted);
+}
+
+/// Where a suggestion's insertions stand: the committed positions, for comparing (docPlaces).
+QList<int> notePlaces(const Projection &p, const QString &id)
+{
+    QList<int> out;
+    int c = 0;
+    for (int i = 0; i < p.text.size(); ++i) {
+        if (p.sugg.at(i).type != u"insert"_s) {
+            ++c;
+        } else if (p.sugg.at(i).id == id && !(i > 0 && p.sugg.at(i - 1).type == u"insert"_s && p.sugg.at(i - 1).id == id)) {
+            out << c;
+        }
+    }
+    return out;
+}
+
+/// The Doc's side of notePlaces: "New\n" before a paragraph is "\nNew" after the one above.
+QList<int> docPlaces(const Doc &doc, const QHash<QString, DocSuggestion> &inDoc, const QStringList &gids)
+{
+    static const QRegularExpression breakAtEnd(u"\\n\\s*$"_s);
+    QList<int> out;
+    for (const QString &g : gids) {
+        for (const DocInsertion &x : inDoc.value(g).inserts) {
+            if (x.text.trimmed().isEmpty()) {
+                continue;
+            }
+            const bool above = x.pos > 0 && breakAtEnd.match(x.text).hasMatch() && doc.committed.at(x.pos - 1) == u'\n';
+            out << (above ? x.pos - 1 : x.pos);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+/// Takes a suggestion out of the note (rejected), its suggested paragraphs with their breaks.
+void dropSuggestion(QString &body, QJsonObject &data, const QString &id)
+{
+    static const QRegularExpression start(u"^\\s*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)?(?:\\{==)?\\{\\+\\+"_s);
+    const Projection p = project(body);
+    for (int pi = p.paras.size() - 1; pi > 0; --pi) {
+        const Para &para = p.paras.at(pi);
+        bool its = para.suggested;
+        for (int i = para.start; i < para.end - 1 && its; ++i) {
+            its = p.sugg.at(i).id == id;
+        }
+        if (!its) {
+            continue;
+        }
+        const int from = p.md0.at(para.start - 1);
+        const int to = p.md0.at(para.end - 1);
+        if (start.match(body.mid(from, to - from)).hasMatch()) {
+            body.remove(from, to - from);
+        }
+    }
+    if (const auto t = Review::apply(Review::join(body, data), QJsonObject{{u"type"_s, u"reject"_s}, {u"id"_s, id}, {u"quiet"_s, true}})) {
+        const Review::Split s = Review::split(*t);
+        body = s.body;
+        data = s.data;
+        return;
+    }
+    QJsonObject all = data.value(u"suggestions"_s).toObject();
+    all.remove(id);
+    data.insert(u"suggestions"_s, all);
 }
 
 QHash<QString, DocSuggestion> suggestionMap(const Doc &doc)
@@ -744,14 +1056,6 @@ bool truthy(const QJsonValue &v)
     return v.isArray() || v.isObject();
 }
 
-QStringList strings(const QJsonValue &v)
-{
-    QStringList out;
-    for (const QJsonValue &x : v.toArray()) {
-        out << x.toString();
-    }
-    return out;
-}
 }
 
 QString docUrl(const QString &docId)
@@ -904,6 +1208,10 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     const QString docId = link.value(u"docId"_s).toString();
     bool docChanged = false;
     Doc doc;
+    std::function<Doc(const Doc &)> view = [](const Doc &d) {
+        return d; // from step 3 on: without the blank lines only the Doc has
+    };
+    bool restyle = false; // a suggestion was accepted: its paragraphs get their formatting
     const auto failed = [&](const ApiError &e) {
         SyncResult r;
         r.ok = false;
@@ -920,7 +1228,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             }
             return false;
         }
-        doc = readDoc(*j);
+        doc = view(readDoc(*j));
         return true;
     };
     const auto update = [&](const QJsonArray &reqs, const QJsonObject &wc = {}) -> std::optional<QJsonObject> {
@@ -950,6 +1258,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 }
                 if (update(QJsonArray{req})) {
                     docChanged = true;
+                    restyle = restyle || type == u"accept"_s;
                     continue;
                 }
                 // Deleting someone else's thread: any 403 (however Google words it)
@@ -990,8 +1299,12 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             const bool accepted = std::any_of(gids.begin(), gids.end(), [&](const QString &g) {
                 return doc.threads.value(g).status == u"ACCEPTED"_s;
             });
-            const auto t = Review::apply(Review::join(body, data), QJsonObject{{u"type"_s, accepted ? u"accept"_s : u"reject"_s}, {u"id"_s, it.key()}, {u"quiet"_s, true}});
-            if (t) {
+            if (!accepted) {
+                dropSuggestion(body, data, it.key());
+                continue;
+            }
+            restyle = true;
+            if (const auto t = Review::apply(Review::join(body, data), QJsonObject{{u"type"_s, u"accept"_s}, {u"id"_s, it.key()}, {u"quiet"_s, true}})) {
                 const Review::Split s2 = Review::split(*t);
                 body = s2.body;
                 data = s2.data;
@@ -1004,11 +1317,17 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     const QString base = g0.contains(u"base"_s) && !g0.value(u"base"_s).isNull() ? g0.value(u"base"_s).toString() : doc.committed;
     Projection p = project(body);
     Committed pc = committed(p);
+    const Doc whole = doc;
+    view = [&pc, base](const Doc &d) {
+        return withoutBlankLines(d, pc.text, base);
+    };
+    doc = view(whole);
     const QList<Hunk> theirs = theirsOnto(base, pc.text, doc.committed);
     if (!theirs.isEmpty()) {
         body = noteEdits(body, p, pc, theirs);
         p = project(body);
         pc = committed(p);
+        doc = view(whole);
     }
     // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
     const QList<Hunk> ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
@@ -1022,8 +1341,11 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             return failed(err);
         }
     }
-    if (!ours.isEmpty() || opts.publishing) {
-        const QSet<int> touched = opts.publishing ? QSet<int>() : touchedParas(p, pc, ours);
+    if (!ours.isEmpty() || restyle || opts.publishing) {
+        QSet<int> touched = opts.publishing ? QSet<int>() : touchedParas(p, pc, ours);
+        if (restyle) {
+            touched += touchedParas(p, pc, diff(base, pc.text));
+        }
         const QJsonArray reqs = styleRequests(doc, p, pc, opts.publishing ? nullptr : &touched);
         if (!reqs.isEmpty()) {
             if (!update(reqs)) {
@@ -1072,6 +1394,15 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         QHash<QString, DocSuggestion> inDoc = suggestionMap(doc);
         p = project(body);
         bool replaced = false;
+        const NoteId noteId = [&data](const QString &gid) {
+            const QJsonObject all = data.value(u"suggestions"_s).toObject();
+            for (auto it = all.begin(); it != all.end(); ++it) {
+                if (strings(it.value().toObject().value(u"google"_s)).contains(gid)) {
+                    return it.key();
+                }
+            }
+            return QString();
+        };
         const QStringList sids = data.value(u"suggestions"_s).toObject().keys();
         for (const QString &id : sids) {
             const QJsonObject entry = data.value(u"suggestions"_s).toObject().value(id).toObject();
@@ -1089,21 +1420,36 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 continue;
             }
             const QString theirs = docSig(inDoc, gids);
-            if (mine == theirs) {
+            const QString mineShape = noteSig(p, id, shapeOf);
+            const QString theirShape = docSig(inDoc, gids, shapeOf);
+            const bool theirBreaks = theirShape.contains(u"\\n"_s);
+            const QList<int> theirPlaces = docPlaces(doc, inDoc, gids);
+            const bool moved = mineShape == theirShape && notePlaces(p, id) != theirPlaces;
+            if (mine == theirs && (moved || (mineShape != theirShape && theirBreaks))) {
+                // The same words, but the note lacks the Doc's paragraph breaks, or has them on the
+                // other side of text typed beside them: take it in again, if that puts it right.
+                QString again = body;
+                QJsonObject unused = data;
+                dropSuggestion(again, unused, id);
+                for (const QString &g : gids) {
+                    again = pullSuggestion(again, inDoc.value(g), id, noteId).value_or(again);
+                }
+                const Projection ap = project(again);
+                if (noteSig(ap, id, shapeOf) == theirShape && notePlaces(ap, id) == theirPlaces) {
+                    body = again;
+                    p = ap;
+                }
+            }
+            if (mine == theirs && (mineShape == theirShape || theirBreaks)) {
                 if (entry.value(u"sig"_s).toString() != mine || !entry.contains(u"sig"_s)) {
                     data.insert(u"suggestions"_s, with(data.value(u"suggestions"_s).toObject(), id, with(entry, u"sig"_s, mine)));
                 }
                 continue;
             }
-            if (entry.contains(u"sig"_s) && theirs != entry.value(u"sig"_s).toString()) {
+            if (mine != theirs && entry.contains(u"sig"_s) && theirs != normalSig(entry.value(u"sig"_s).toString())) {
                 // Changed in the Doc: drop the note's copy; it comes back below, as the Doc has it.
-                const auto t = Review::apply(Review::join(body, data), QJsonObject{{u"type"_s, u"reject"_s}, {u"id"_s, id}, {u"quiet"_s, true}});
-                if (t) {
-                    const Review::Split s2 = Review::split(*t);
-                    body = s2.body;
-                    data = s2.data;
-                    p = project(body);
-                }
+                dropSuggestion(body, data, id);
+                p = project(body);
                 continue;
             }
             // Changed in the note: withdraw the Doc's copy; the note's is sent below.
@@ -1150,7 +1496,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 continue;
             }
             const QString id = idFor(s.id, u"s"_s, taken);
-            const auto nb = pullSuggestion(body, s, id);
+            const auto nb = pullSuggestion(body, s, id, noteId);
             if (!nb) {
                 continue;
             }
@@ -1177,7 +1523,9 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             if (!entry.value(u"google"_s).toArray().isEmpty()) {
                 continue;
             }
-            const QJsonArray reqs = suggestionRequests(doc, p, id);
+            const QJsonArray reqs = suggestionRequests(doc, p, id, [&all](const QString &other) {
+                return strings(all.value(other).toObject().value(u"google"_s));
+            });
             if (reqs.isEmpty()) {
                 continue;
             }
