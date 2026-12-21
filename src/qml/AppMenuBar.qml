@@ -314,6 +314,15 @@ Controls.MenuBar {
     Controls.Menu {
         title: KI18n.i18nc("@title:menu", "&Help")
 
+        // What the window was doing when it did not respond (docs/hangs.md).
+        Controls.MenuItem {
+            text: KI18n.i18nc("@action:inmenu", "Copy Hang Report")
+            icon.name: "edit-copy"
+            onTriggered: root.window.showPassiveNotification(HangRecorder.copyReport()
+                ? KI18n.i18nc("@info", "Hang report copied. It holds times and function names, nothing of your notes.")
+                : KI18n.i18nc("@info", "No hangs recorded."))
+        }
+
         AppActionItem { actionName: "open_about_page"; iconName: "help-about" }
         AppActionItem { actionName: "open_about_kde_page"; iconName: "kde" }
     }

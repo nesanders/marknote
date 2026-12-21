@@ -2,6 +2,9 @@
 # SPDX-FileCopyrightText: 2021 Mathis Brüchert <mbb-mail@gmx.de>
 
 add_library(marknote_static STATIC)
+# The app's function names stay in the installed program (with ENABLE_EXPORTS
+# below), so that a hang report can name them (docs/hangs.md).
+set_target_properties(marknote_static PROPERTIES CXX_VISIBILITY_PRESET default)
 
 qt_policy(SET QTP0004 NEW)
 
@@ -165,6 +168,7 @@ ecm_add_qml_module(marknote_static
         commands/edittodo.h commands/edittodo.cpp
         commands/replaceblocks.h commands/replaceblocks.cpp
         typeahead.h typeahead.cpp
+        hangrecorder.h hangrecorder.cpp
         todoblock.h todoblock.cpp
         actionblock.h actionblock.cpp
         actionnotes.h actionnotes.cpp
@@ -359,5 +363,6 @@ if (BUILD_TESTING)
     add_subdirectory(autotests)
 endif()
 
+set_target_properties(marknote PROPERTIES ENABLE_EXPORTS ON)
 install(TARGETS marknote ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES marknotesettings.kcfg DESTINATION ${KDE_INSTALL_KCFGDIR})
