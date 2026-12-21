@@ -175,4 +175,8 @@ refuses a token with any other scope:
 - `MARKNOTE_TEST_GOOGLE_CLIENT_SECRET`
 - `MARKNOTE_TEST_GOOGLE_REFRESH_TOKEN`
 
-They never belong in this repository. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.
+The desktop's own code runs against Google in `gdocslivetest`
+(`src/autotests`), with the same variables; without them it skips itself. It also
+measures how long a sync holds up the main thread.
+
+The values never belong in this repository. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.

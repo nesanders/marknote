@@ -144,6 +144,14 @@ ecm_add_test(gdocstest.cpp
 )
 target_compile_definitions(gdocstest PRIVATE GDOCS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/gdocs.json")
 
+# Skips itself without the credentials of a test account (docs/gdocs.md).
+ecm_add_test(gdocslivetest.cpp
+    TEST_NAME gdocslivetest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+target_compile_definitions(gdocslivetest PRIVATE GDOCS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/gdocs.json")
+
 ecm_add_test(gdocslinktest.cpp
     TEST_NAME gdocslinktest
     LINK_LIBRARIES marknote_static Qt::Test
