@@ -125,7 +125,10 @@ function clash(h, g) {
     return false;
 }
 
-const same = (h, g) => h.from === g.from && h.to === g.to && h.text === g.text;
+// The same edit on both sides; spaces and line breaks aside (a suggestion with a
+// line break the note could not show, accepted on both sides, has a space there).
+const squash = (t) => t.replace(/\s+/g, ' ').trim();
+const same = (h, g) => h.from === g.from && h.to === g.to && (h.text === g.text || (Boolean(squash(h.text)) && squash(h.text) === squash(g.text)));
 
 /**
  * Three-way merge: the hunks of theirs (base → theirs) to apply to ours,

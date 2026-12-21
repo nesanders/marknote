@@ -5,11 +5,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { publish, syncNote, linkOf, unlink, rebaseResult } from '../src/gdocs/sync.js';
+import { readDoc } from '../src/gdocs/docmodel.js';
 import { project, committed } from '../src/gdocs/project.js';
 import * as Review from '../src/review.js';
 
 const NOTE = '# Launch plan\n\nThe launch is on **Friday** and the budget is 40k.\n\n- Book the room\n- Order lunch\n  - vegan option\n\nSee [the brief](https://example.com/brief).\n';
 let clock = 0;
+const ROUNDS = Number(process.env.GDOCS_ROUNDS ?? 60);
 const opts = { now: () => `2026-11-30T12:${String(clock++ % 60).padStart(2, '0')}:00Z` };
 
 async function setup(note = NOTE) {
@@ -211,7 +213,7 @@ test('random edits on both sides converge', async () => {
     const words = ['alpha', 'beta', 'gamma', 'delta', '**bold**', '*it*', 'x', 'yes', 'no'];
     const { api, docId, text } = await setup();
     let t = text;
-    for (let round = 0; round < 60; ++round) {
+    for (let round = 0; round < ROUNDS; ++round) {
         // Marknote: replace or insert a word in a random text line.
         if (rnd(2)) {
             const { body, data } = Review.split(t);
@@ -394,4 +396,154 @@ test('a sync that finds the Doc changed meanwhile keeps the base at what it sent
     for (let i = 0; i < 3; ++i) t = (await syncNote(t, api, opts)).text;
     assert.equal(bodyOf(t), '# Plan\n\nFirst paragraph here. Mine and Ben\n\nSecond paragraph here.\n');
     assert.equal(api.text(docId), 'Plan\nFirst paragraph here. Mine and Ben\nSecond paragraph here.\n');
+});
+
+// Line breaks and paragraphs (docs/gdocs.md, "Paragraphs and blank lines").
+
+const insertAfter = (api, docId, where, text, wc) => api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: api.indexOf(docId, where) + where.length }, text } }], wc));
+const SUGGEST = { writeMode: 'SUGGEST' };
+async function settle(text, api, times = 3) {
+    let r;
+    for (let i = 0; i < times; ++i) {
+        r = await syncNote(text, api, opts);
+        text = r.text;
+    }
+    assert.deepEqual([r.status, r.noteChanged, r.docChanged], ['synced', false, false], 'settled');
+    return text;
+}
+
+test('paragraphs typed in the Doc are paragraphs in the note, wherever they are typed', async () => {
+    const note = '# Title\n\nOne.\n\n- a\n- b\n\nLast.\n';
+    for (const [where, want] of [
+        ['Title', '# Title\n\nNew\n\nOne.\n\n- a\n- b\n\nLast.\n'],
+        ['One.', '# Title\n\nOne.\n\nNew\n\n- a\n- b\n\nLast.\n'],
+        ['a', '# Title\n\nOne.\n\n- a\n- New\n- b\n\nLast.\n'],
+        ['Last.', '# Title\n\nOne.\n\n- a\n- b\n\nLast.\n\nNew\n'],
+    ]) {
+        const { api, docId, text } = await setup(note);
+        await insertAfter(api, docId, where, '\nNew');
+        const doc = api.text(docId);
+        assert.equal(bodyOf(await settle(text, api)), want);
+        assert.equal(api.text(docId), doc, 'the Doc keeps what was typed');
+    }
+});
+
+test('blank lines typed in the Doc stay there and do not reach the note', async () => {
+    const { api, docId, text } = await setup('One.\n\nTwo.\n');
+    await insertAfter(api, docId, 'One.', '\n');
+    await insertAfter(api, docId, 'Two.', '\n\n');
+    let t = await settle(text, api);
+    assert.equal(bodyOf(t), 'One.\n\nTwo.\n');
+    assert.equal(api.text(docId), 'One.\n\nTwo.\n\n\n');
+    // Then text on the last of them, and an edit in the note.
+    await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: api.text(docId).length }, text: 'Three.' } }]));
+    t = await settle(t.replace('One.', 'One more.'), api);
+    assert.equal(bodyOf(t), 'One more.\n\nTwo.\n\nThree.\n');
+    assert.equal(api.text(docId), 'One more.\n\nTwo.\n\nThree.\n');
+});
+
+test('suggested paragraphs of the Doc are paragraphs in the note; accepted or rejected on either side', async () => {
+    for (const how of ['accept in the note', 'reject in the note', 'accept in the Doc', 'reject in the Doc']) {
+        const { api, docId, text } = await setup('One.\n\nTwo.\n');
+        await insertAfter(api, docId, 'One.', ' more\n\nNew one.\nNew two.', SUGGEST);
+        let t = await settle(text, api);
+        const [id, entry] = Object.entries(Review.readData(t).data.suggestions)[0];
+        assert.equal(bodyOf(t), `One.{++ more++}{#${id}}\n\n{++New one.++}{#${id}}\n\n{++New two.++}{#${id}}\n\nTwo.\n`);
+        const type = how.split(' ')[0];
+        if (how.endsWith('note')) t = Review.apply(t, { type, id });
+        else await api.batchUpdate(docId, [{ [`${type}Suggestion`]: { suggestionId: entry.google[0] } }]);
+        t = await settle(t, api);
+        const want = type === 'accept' ? ['One. more', 'New one.', 'New two.', 'Two.'] : ['One.', 'Two.'];
+        assert.deepEqual(bodyOf(t).split('\n').filter(Boolean), want, how);
+        assert.deepEqual(api.text(docId).split('\n').filter(Boolean), want, how);
+    }
+});
+
+test('a suggested paragraph of the note is a suggested paragraph in the Doc', async () => {
+    const { api, docId, text } = await setup('One.\n\nTwo.\n');
+    const { body, data } = Review.split(text);
+    const t = await settle(Review.join(body.replace('One.\n', 'One.\n\n{++Mine++}{#s1}\n'), { ...data, suggestions: { s1: { author: 'Me', time: opts.now() } } }), api);
+    assert.equal(api.text(docId), 'One.\nMine\nTwo.\n');
+    assert.equal(api.committedText(docId), 'One.\nTwo.\n', 'no blank line is left behind');
+    // Text typed at the end of the line above, on either side, stays on that line.
+    await insertAfter(api, docId, 'One.', ' Doc');
+    let t2 = await settle(t, api);
+    assert.equal(bodyOf(t2), 'One. Doc\n\n{++Mine++}{#s1}\n\nTwo.\n');
+    t2 = await settle(t2.replace('One. Doc', 'One. Doc note'), api);
+    assert.equal(api.text(docId), 'One. Doc note\nMine\nTwo.\n');
+    // Accepted, it gets the formatting it has in the note.
+    await settle(Review.apply(t2, { type: 'accept', id: 's1' }), api);
+    assert.equal(api.text(docId), 'One. Doc note\nMine\nTwo.\n');
+});
+
+test('suggesting in Marknote, then suggesting and editing in the Doc, line by line', async () => {
+    const { api, docId, text } = await setup('Start.\n');
+    const { body, data } = Review.split(text);
+    let t = await settle(Review.join(`${body}\n{++suggest mode on marknote++}{#s1}\n`, { ...data, suggestions: { s1: { author: 'Me', time: opts.now() } } }), api);
+    await insertAfter(api, docId, 'marknote', '\n\nNow suggesting in google doc', SUGGEST);
+    t = await settle(t, api);
+    await insertAfter(api, docId, 'in google doc', '\n\nNow editing in google doc');
+    t = await settle(t, api);
+    assert.deepEqual(Review.split(t).body.replace(/\{#\w+\}/g, '').split('\n').filter(Boolean),
+        ['Start.', '{++suggest mode on marknote++}', '{++Now suggesting in google doc++}', 'Now editing in google doc']);
+});
+
+test('a suggestion the note already had with a space gets its paragraph break', async () => {
+    const { api, docId, text } = await setup('One.\n');
+    await insertAfter(api, docId, 'One.', '\nNew.', SUGGEST);
+    const t = await settle(text, api);
+    const id = Object.keys(Review.readData(t).data.suggestions)[0];
+    const { data } = Review.split(t);
+    const old = Review.join(`One.{++ New.++}{#${id}}\n`, { ...data, suggestions: { [id]: { ...data.suggestions[id], sig: '[[" New."],0]' } } });
+    assert.equal(bodyOf(await settle(old, api)), `One.\n\n{++New.++}{#${id}}\n`);
+});
+
+test('random paragraphs, blank lines and suggestions on both sides converge', async () => {
+    for (let round = 0; round < ROUNDS; ++round) {
+        let seed = round + 1; // mulberry32
+        const rnd = (n) => {
+            let x = (seed = (seed + 0x6d2b79f5) | 0);
+            x = Math.imul(x ^ (x >>> 15), x | 1);
+            x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+            return ((x ^ (x >>> 14)) >>> 0) % n;
+        };
+        const { api, docId, text } = await setup('# Top\n\nAlpha beta.\n\n- item\n- other\n\nOmega.\n');
+        let t = text;
+        for (let i = 0; i < 6; ++i) {
+            const word = `w${round}x${i}`;
+            if (rnd(3)) {
+                const bit = ['\n', `\n${word}`, `\n\n${word}`, `${word}\n`, ` ${word}`, `\n${word}\n${word}b`][rnd(6)];
+                // Not inside or against a word (words are merged whole) or a suggestion, and no break in front of one on its line; a space not at the start of a paragraph (Markdown drops it).
+                const doc = readDoc(await api.get(docId));
+                // Plain text not right beside a suggestion either: which side of it the text is on cannot be told.
+                const suggest = Boolean(rnd(2));
+                const spots = [...doc.text].map((_, k) => k).filter((k) => ![(doc.text[k - 1] ?? '') + doc.text[k], (doc.text[k - 1] ?? '') + bit[0], bit.at(-1) + doc.text[k]].some((x) => /^\w\w$/.test(x)) && !(doc.ins[k] && doc.ins[k - 1]) && !(doc.ins[k] && doc.text[k] !== '\n' && doc.text[k - 1] !== '\n' && bit.includes('\n')) && (suggest || !(doc.ins[k] || doc.ins[k - 1]))
+                    && !(bit[0] === ' ' && (!k || doc.text[k - 1] === '\n' || doc.ins[k - 1])));
+                await api.batchUpdate(docId, [{ insertText: { location: { index: doc.idx[spots[rnd(spots.length)] ?? doc.idx.length - 1] }, text: bit } }], suggest ? SUGGEST : {});
+            } else {
+                const { body, data } = Review.split(t);
+                const lines = body.split('\n');
+                const at = lines.reduce((a, l, k) => (l && !l.includes('{') ? [...a, k] : a), []);
+                const k = at[rnd(at.length)];
+                if (k === undefined) continue;
+                if (rnd(2)) {
+                    lines.splice(k + 1, 0, '', `{++${word}++}{#s${word}}`, '');
+                    data.suggestions = { ...data.suggestions, [`s${word}`]: { author: 'Me', time: opts.now() } };
+                } else {
+                    lines[k] += ` ${word}`;
+                }
+                t = Review.join(lines.join('\n'), data);
+            }
+            if (rnd(2)) t = (await syncNote(t, api, opts)).text;
+        }
+        try {
+            t = await settle(t, api, 5);
+        } catch (e) {
+            throw new Error(`round ${round}: ${e.message}\n${JSON.stringify(bodyOf(t))}\n${JSON.stringify(api.text(docId))}`);
+        }
+        // Nothing lost or doubled, suggestions included, and the same paragraphs without them.
+        const seen = (x) => (x.match(/w\d+x\d+/g) ?? []).sort().join(' ');
+        assert.equal(seen(project(bodyOf(t)).text), seen(api.text(docId)), `round ${round}`);
+        assert.equal(committed(project(bodyOf(t))).text, api.committedText(docId).replace(/^\s*\n/gm, ''), `round ${round}`);
+    }
 });

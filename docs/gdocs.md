@@ -65,6 +65,30 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 Comment anchors become the comment's range. Suggestion markers become the
 suggestion's text, suggested in the Doc.
 
+## Paragraphs and blank lines
+
+- **Blank lines only the Doc has** stay in the Doc, and the sync works as if
+  they were not there: a note has no blank paragraphs. A blank paragraph the
+  note does have, such as an empty list item, is a paragraph like any other.
+- **A paragraph typed in the Doc** goes in the note after the paragraph above
+  it and continues that one's kind (a list item after a list item).
+- **Suggested paragraphs.** A paragraph of the note that consists of suggested
+  insertions as a whole (after the first paragraph; list items only in a list)
+  includes the break before it in the suggestion, on both sides. In the note:
+
+  ```markdown
+  A line.
+
+  {++A suggested paragraph.++}{#s1}
+  ```
+
+  In the Doc it is the suggested text `⏎A suggested paragraph.` after "A line.".
+  Rejecting it leaves nothing behind. Once accepted, it gets the formatting it
+  has in the note.
+- Several suggestions at the same place keep their order on both sides. Where
+  text typed beside a suggestion leaves the sides in a different order, the
+  note follows the Doc.
+
 ## A sync
 
 A sync runs when a linked note is opened, every few seconds while it stays open,
@@ -77,8 +101,7 @@ and shortly after it changes. Each sync:
 3. **Merges the text.** The merge is three-way, on committed text: the base,
    the Doc and the note.
    - The Doc's changes that do not overlap the note's are made in the note.
-     Inserted text is escaped as Markdown, and a new paragraph continues the
-     list or quote it was made in.
+     Inserted text is escaped as Markdown.
    - Then the Doc is made to match the note with small edits. They never
      delete the Doc's last newline, which Google does not allow.
    - Where both sides changed the same text, the note wins.
@@ -90,8 +113,8 @@ and shortly after it changes. Each sync:
    - The note's new suggestions are made in the Doc as suggestions.
    - A linked suggestion changed on one side since the last sync (typing on in
      a suggested insertion, say) is replaced on the other. Each linked entry
-     keeps `sig`, its inserted texts and deleted length as both sides last
-     agreed. If the note differs from `sig`, the Doc's copy is rejected and the
+     keeps `sig`, its inserted texts (line breaks as spaces) and deleted length
+     as both sides last agreed. If the note differs from `sig`, the Doc's copy is rejected and the
      note's is sent again. If the Doc differs, the note's copy is dropped and
      the Doc's is taken in again.
 5. **Syncs comments.**
@@ -107,8 +130,8 @@ them.
 
 ## Limits
 
-- A suggestion made in the Doc that inserts a paragraph break is shown in the
-  note with a space in its place.
+- A break suggested in the middle of a paragraph in the Doc is shown in the note
+  as a space. Whole suggested paragraphs are shown as they are.
 - A comment on text the note shows differently, such as across a table row or
   inside code, is kept as a thread whose text is "removed" (docs/review.md).
 - Images, tables and drawings added in the Doc are not brought into the note.

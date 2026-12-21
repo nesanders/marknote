@@ -6,6 +6,8 @@
 // needs: the body's text with each character's index and suggestion ids,
 // paragraphs, comment threads with their ranges, and suggestion threads.
 
+import { myers } from './diff.js';
+
 const OBJECT = '￼';
 
 /** The Docs API's parameters for documents.get. */
@@ -76,9 +78,37 @@ export function readDoc(json) {
 }
 
 /**
+ * The Doc without the blank lines only it has: a note has no blank paragraphs,
+ * so they are left out of `committed` (and of what the sync compares) and stay
+ * in the Doc. noteText is the note's committed text, base the last agreed one
+ * (a blank paragraph that was in it, an empty list item say, is not left out:
+ * the note removed it). A left out break after suggested text counts as part
+ * of that suggestion (suggestionsOf).
+ */
+export function withoutBlankLines(doc, noteText, base) {
+    // Line by line, so that a blank line is told from the break ending the text above it.
+    const lines = (t) => t.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    const mine = lines(doc.committed);
+    const unmatched = (other) => new Set(myers(mine, lines(other)).flatMap((h) => Array.from({ length: h.to - h.from }, (_, i) => h.from + i)));
+    const extra = unmatched(noteText);
+    if (!extra.size) return doc;
+    const isNew = unmatched(base);
+    const hidden = new Set();
+    let k = 0;
+    mine.forEach((l, i) => {
+        if (!l.trim() && extra.has(i) && isNew.has(i)) for (let c = 0; c < l.length; ++c) hidden.add(doc.cAt[k + c]);
+        k += l.length;
+    });
+    if (!hidden.size) return doc;
+    const cAt = doc.cAt.filter((i) => !hidden.has(i));
+    return { ...doc, cAt, committed: cAt.map((i) => doc.text[i]).join(''), hidden };
+}
+
+/**
  * The suggestions in a read document, by id: {id: {inserts: [{pos, text}],
  * deletes: [[from, to]]}} in committed coordinates (an insertion goes before
- * committed character pos).
+ * committed character pos). An insertion's `after` lists the suggestions with
+ * text before it at that place (or just above a break).
  */
 export function suggestionsOf(doc) {
     const out = new Map();
@@ -88,13 +118,19 @@ export function suggestionsOf(doc) {
     };
     let c = 0; // committed characters so far
     let open = null; // the insertion being read: {id, entry}
+    let here = []; // suggestions with text since the last committed character (a break aside)
     for (let i = 0; i < doc.text.length; ++i) {
+        if (doc.hidden?.has(i)) {
+            if (open) get(open).inserts.at(-1).text += doc.text[i];
+            continue;
+        }
         if (doc.ins[i]) {
             const id = doc.ins[i][0];
             const s = get(id);
             const last = s.inserts[s.inserts.length - 1];
             if (open === id && last && last.pos === c) last.text += doc.text[i];
-            else s.inserts.push({ pos: c, text: doc.text[i] });
+            else s.inserts.push({ pos: c, text: doc.text[i], after: here });
+            if (!here.includes(id)) here = [...here, id];
             open = id;
             for (const other of doc.ins[i].slice(1)) get(other); // nested: known, not placed
             continue;
@@ -107,6 +143,7 @@ export function suggestionsOf(doc) {
             else s.deletes.push([c, c + 1]);
         }
         ++c;
+        if (doc.text[i] !== '\n') here = []; // paragraphs suggested on both sides of a break follow each other
     }
     return out;
 }
