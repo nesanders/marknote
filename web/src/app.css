@@ -810,6 +810,7 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
     .note-panel.compact .review-panel { width: auto; height: 45%; border-left: none; border-top: 1px solid var(--border); }
 }
 .note-panel.compact .mode-label { display: none; }
+.note-panel.compact > .toolbar { flex-wrap: wrap; } /* rather than out of the note, beside two wide lists */
 .rv-gdoc { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding: 0.3rem 0.4rem 0.3rem 0.6rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
 .rv-gdoc .spacer { flex: 1; }
 .rv-gdoc .text-button, .rv-gdoc-menu .text-button { display: inline-flex; align-items: center; gap: 0.3rem; background: none; border: none; color: var(--text); font-size: 0.85rem; padding: 0.25rem 0.5rem; min-height: 1.9rem; border-radius: var(--radius); cursor: pointer; text-decoration: none; }

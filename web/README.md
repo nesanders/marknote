@@ -159,6 +159,7 @@ been opened for a few weeks. Your notes are safe in Drive; just open it online o
 cd web
 npm ci
 npm test                      # unit tests (front matter, notebooks, conflicts, merging, history, offline)
+node test/random-sync.mjs     # saving, with random work of several devices and tabs (options: see the file)
 node build.mjs --serve        # http://localhost:8080/  (and /?demo)
 node test/e2e.cjs [shots/]    # browser test; needs Playwright with Chromium
 ```

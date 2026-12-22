@@ -2033,6 +2033,84 @@ async function demoEncrypted(browser, errors) {
     await ctx.close();
 }
 
+/** Nothing typed is lost (docs/sync.md), with the browser's own storage and locks: tabs closed at any moment, two tabs offline. */
+async function realTabs(browser, errors) {
+    const google = fakeGoogle();
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    let wait = 0; // ms, for each request
+    let asked = 0; // when Google was last asked for something
+    await ctx.route('https://www.googleapis.com/**', async (route) => {
+        await new Promise((r) => setTimeout(r, wait));
+        await google.handle(route).catch(() => {}); // (the tab can be gone by then)
+        asked = Date.now();
+    });
+    await ctx.route('https://accounts.google.com/**', (route) => {
+        const url = new URL(route.request().url());
+        const back = new URL(url.searchParams.get('redirect_uri'));
+        back.hash = new URLSearchParams({ access_token: 'test-token', token_type: 'Bearer', expires_in: '3599', scope: 'https://www.googleapis.com/auth/drive.file', state: url.searchParams.get('state') }).toString();
+        return route.fulfill({ status: 302, headers: { location: back.toString() } });
+    });
+    const signIn = await ctx.newPage();
+    await signIn.goto(BASE + '#setup=' + CLIENT);
+    await signIn.click('button:has-text("Sign in with Google")');
+    await signIn.click('.notebook:has-text("Work")');
+    await signIn.click('.row:has-text("Plan")');
+    await signIn.waitForSelector('.note-panel');
+    await signIn.close();
+    const plan = google.byName('Plan.md');
+    const open = async () => {
+        const page = await ctx.newPage();
+        watch(page, errors);
+        await page.goto(BASE); // (the note that was open last)
+        await page.waitForSelector('.note-title:has-text("Plan")');
+        await setMode(page, 'Editing');
+        await page.waitForSelector('.cm-content');
+        return page;
+    };
+    const typeAt = async (page, text, find) => {
+        await page.locator(`.cm-line:has-text("${find}")`).first().click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(text);
+    };
+    const until = async (what, check) => {
+        for (let i = 0; i < 100 && !check(); ++i) await new Promise((r) => setTimeout(r, 100));
+        assert.ok(check(), `${what}: ${plan.content}`);
+    };
+
+    // Closed 50 ms after the last key, and while the save is on its way.
+    for (const [ms, words] of [[50, 'at once'], [600, 'in between'], [1400, 'while saving']]) {
+        const page = await open();
+        wait = 500;
+        await typeAt(page, ` closed ${words}`, 'Ship the web app');
+        await page.waitForTimeout(ms);
+        await page.close({ runBeforeUnload: false });
+        wait = 0;
+        const next = await open();
+        await until(`closed ${words}`, () => plan.content.includes(`closed ${words}`));
+        assert.ok((await next.textContent('.cm-content')).includes(`closed ${words}`), 'and it shows');
+        await next.close();
+    }
+
+    // Two tabs offline, each with an edit: both arrive.
+    const [one, two] = [await open(), await open()];
+    await ctx.setOffline(true);
+    await typeAt(one, ' and more', '# Plan');
+    await typeAt(two, ' too', 'Ship the web app');
+    for (const page of [one, two]) await page.waitForSelector('.save-status:has-text("Saved on this device")');
+    await ctx.setOffline(false);
+    await until('both tabs', () => plan.content.includes('# Plan and more') && /Ship the web app.* too/.test(plan.content));
+    assert.equal([...google.nodes.values()].filter((n) => n.name.includes('(conflict')).length, 0);
+
+    // Deleted elsewhere while it is edited here: it comes back.
+    // (Once the refresh of coming back online is over: one that sees the deletion before anything is typed closes the note.)
+    while (Date.now() - asked < 1000) await one.waitForTimeout(100);
+    plan.trashed = true;
+    await typeAt(one, ' again', '# Plan');
+    await until('deleted elsewhere', () => google.byName('Plan.md')?.content.includes('# Plan and more again'));
+    await one.waitForSelector('.toast:has-text("deleted on another device")');
+    await ctx.close();
+}
+
 async function realMode(browser, errors) {
     const google = fakeGoogle();
     const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
@@ -2156,7 +2234,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
