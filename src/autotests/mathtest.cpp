@@ -98,6 +98,21 @@ private Q_SLOTS:
         QVERIFY2(shown.contains(u"<div align=\"center\">&nbsp;<img src=\"image://math/"_s), qPrintable(shown));
     }
 
+    void inBoldTextAndNextToFootnotes()
+    {
+        const auto count = [](const QString &html, QLatin1StringView what) {
+            return html.count(what);
+        };
+        for (const QString &markdown : {u"**$x$ and** more"_s, u"**so $x$** more"_s, u"**$x$** more"_s}) {
+            const QString html = htmlOf(markdown);
+            QVERIFY(MathHelper::hasMath(html));
+            QVERIFY2(count(html, "<strong>"_L1) == 1 && count(html, "</strong>"_L1) == 1, qPrintable(html));
+            QVERIFY2(html.indexOf(u"<strong>"_s) < html.indexOf(u"</strong>"_s), qPrintable(html));
+        }
+        const QString html = htmlOf(u"One $a$[^1] and $b$.\n\n[^1]: A note with $c$.\n"_s);
+        QVERIFY2(count(html, "$a$"_L1) == 1 && count(html, "$b$"_L1) == 1, qPrintable(html));
+    }
+
     void editedAsWritten_data()
     {
         QTest::addColumn<QString>("markdown");
