@@ -11,7 +11,8 @@
 // merged; when they overlap, this device's text stays in the note and the
 // other device's is saved next to it as "Name (conflict yyyy-MM-dd HHmm).md".
 // Earlier texts are kept on this device as snapshots (Version History).
-// Offline, saves and new notes wait in an outbox on this device.
+// Offline, saves and new notes wait in an outbox on this device. What is typed
+// and not saved yet is kept there too, as a draft, in case the page goes away.
 //
 // Encrypted notebooks (docs/encryption.md): Drive, this device's cache and the
 // outbox only ever hold the encrypted files. Notes are decrypted in memory
@@ -144,7 +145,30 @@ export function isNetworkError(e) {
 
 /** Errors after which cached data is still shown and edits wait in the outbox. */
 export function isRetryable(e) {
-    return e instanceof OfflineError || e instanceof AuthError;
+    return e instanceof OfflineError || e instanceof AuthError || e?.temporary === true;
+}
+
+// Drafts and uploaded offline notes, among the listings on this device.
+const DRAFT_KEY = 'draft:'; // + session + ':' + note id
+const RENAMED_KEY = 'renamed:'; // + the id a note had before it was on Drive -> {id, md5, at}
+const PAGE_LOCK = 'marknote-page-'; // + session: held while that page is open
+const LINEAGE_KEPT = 300;
+const TRIES_KEPT = 5;
+
+const newStamp = () => Math.random().toString(36).slice(2);
+
+/** A short fingerprint of a text, to recognize it again (53 bits and its length). */
+export function fingerprint(text) {
+    let a = 0xdeadbeef;
+    let b = 0x41c6ce57;
+    for (let i = 0; i < text.length; ++i) {
+        const c = text.charCodeAt(i);
+        a = Math.imul(a ^ c, 2654435761);
+        b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return `${text.length}:${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
 }
 
 /** [Desktop Entry] values of a .directory file. */
@@ -258,10 +282,11 @@ export function uniqueName(title, siblings, suffix = NOTE_SUFFIX) {
 }
 
 export class Library extends EventTarget {
-    constructor({ drive, store, rootPath = 'Marknote', extraNotebooks = [] }) {
+    constructor({ drive, store, rootPath = 'Marknote', extraNotebooks = [], locks = globalThis.navigator?.locks }) {
         super();
         this.drive = drive;
         this.store = store;
+        this.locks = locks; // shared by the tabs of this browser (Web Locks)
         this.rootPath = rootPath;
         this.extraNotebooks = extraNotebooks;
         this.notebooks = [];
@@ -277,14 +302,21 @@ export class Library extends EventTarget {
         this.saveChains = new Map(); // id -> promise of the running upload
         this.saveSeq = new Map(); // id -> number of the newest save
         this.saving = new Map(); // id -> saves started and not finished
+        this.unsaved = new Map(); // id -> the newest text of them
         this.typing = new Set(); // ids of notes with typing not handed to saveNote yet
         this.merged = new Map(); // id -> {from, to}: a merge made of a save, for saves already waiting behind it
         this.edits = 0; // counts changes made here to the tree…
         this.touched = new Map(); // …id -> the count when it was made, renamed or moved here
         this.trashed = new Map(); // …and when it was trashed here
+        this.created = new Map(); // id -> when it was created here (a listing can lack it for a moment)
         this.historyLocks = new Map(); // id -> promise of the running history edit
-        // Which uploads were this page's own (other tabs share this device's history).
-        this.session = Math.random().toString(36).slice(2);
+        // Which uploads, queued edits and drafts are this page's own (all tabs share this device's store).
+        this.session = newStamp();
+        this.renamedIds = new Map(); // id of a note not on Drive yet -> its id there
+        this.waiting = new Map(); // id -> {key, stamp}: the queued edit that the text here is, or was made from
+        this.lineage = new Map(); // id -> fingerprints of the texts (as stored) that the text here was made from and that may be on Drive without this page knowing
+        this.drafts = new Map(); // id -> number of its newest draft
+        this.fileIds = []; // ids from Drive for notes still to be made
         this.online = true;
         this.busy = 0;
         this.pending = 0;
@@ -314,9 +346,9 @@ export class Library extends EventTarget {
     }
 
     /** Plain text of a stored file, or undefined while locked (or undecryptable). */
-    async decode(raw) {
+    async decode(raw, notebookId = this.notebook?.id) {
         if (!Vault.isEncryptedNote(raw)) return raw;
-        const key = this.key();
+        const key = notebookId === this.notebook?.id ? this.key() : this.keys.get(notebookId);
         if (!key) return undefined;
         try {
             return await Vault.decryptNote(raw, key);
@@ -356,6 +388,7 @@ export class Library extends EventTarget {
         for (const item of this.items.values()) if (!item.isFolder) this.applyMeta(item);
         this.emit('tree');
         this.emit('vault');
+        if (this.pending) this.flushOutbox().catch(() => {}); // edits that needed the key
         return true;
     }
 
@@ -510,9 +543,17 @@ export class Library extends EventTarget {
         this.texts = new Map();
         this.raws = new Map();
         this.vault = null;
+        await this.holdPage();
+        await this.recoverDrafts();
         const cached = await this.store.get('listings', nb.id);
         if (cached) {
-            await this.applyListing(cached, false);
+            // (Kept from before a note became another file?)
+            for (const f of cached) {
+                const file = await this.store.get('listings', RENAMED_KEY + f.id);
+                if (file && !cached.some((o) => o.id === file.id)) Object.assign(f, { id: file.id, md5Checksum: (await this.store.get('content', file.id))?.md5 ?? '' });
+                else if (file) f.gone = true;
+            }
+            await this.applyListing(cached.filter((f) => !f.gone), false);
         }
         try {
             await this.refresh();
@@ -566,6 +607,7 @@ export class Library extends EventTarget {
             if (!f.isFolder && !f.name.endsWith(NOTE_SUFFIX)) continue;
             const fresh = {
                 id: f.id,
+                notebookId: nb.id,
                 name: f.name,
                 title: f.isFolder ? f.name : noteName(f.name),
                 path: f.path,
@@ -594,13 +636,59 @@ export class Library extends EventTarget {
             }
             if (!f.isFolder) listed.set(f.id, { md5: fresh.md5, modified: fresh.modified, isNew: items.get(f.id) === fresh });
         }
-        // Keep notes created offline that are not uploaded yet.
+        // Edits waiting on this device (from any tab): this page's own first, else the newest.
+        const queued = new Map(); // note id -> op
+        for (const { key, value } of await this.store.all('outbox')) {
+            const op = { ...value, key };
+            if (this.trashed.has(op.id)) continue;
+            const other = queued.get(op.id);
+            const mine = (o) => (o.session === this.session ? 1 : 0);
+            if (!other || mine(op) - mine(other) > 0 || (mine(op) === mine(other) && op.at >= other.at)) queued.set(op.id, op);
+        }
+        if (this.notebook !== nb) return;
         for (const { value: op } of await this.store.all('outbox')) {
-            if (op.type === 'create' && op.notebookId === nb.id) items.set(op.id, this.itemFromCreateOp(op));
+            // Made on Drive already, only the answer did not come back: it stays the note it is here until that is sorted out (flushCreate()).
+            if (op.type === 'create' && op.fileId) {
+                items.delete(op.fileId);
+                listed.delete(op.fileId);
+            }
+        }
+        // Notes that another tab put on Drive (or made anew) under another id. An edit here goes along.
+        const moved = [];
+        for (const from of new Set([...old.keys(), ...queued.keys()])) {
+            if (items.has(from) || this.renamedIds.has(from) || this.trashed.has(from)) continue;
+            const file = await this.store.get('listings', RENAMED_KEY + from);
+            if (!file || !items.has(file.id)) continue;
+            const to = file.id;
+            if (this.isSaving(from) && old.has(from)) {
+                // Not while it is being written: at the next listing.
+                items.delete(to);
+                listed.delete(to);
+                items.set(from, old.get(from));
+                continue;
+            }
+            if (old.has(from) && this.items.has(from)) moved.push({ from, to });
+            this.renamedIds.set(from, to);
+            const op = queued.get(from);
+            if (!op) continue;
+            queued.delete(from);
+            if (queued.has(to)) continue;
+            queued.set(to, { ...op, baseMd5: '' });
+            if (old.has(to) || !this.waiting.has(from)) continue;
+            for (const m of [this.texts, this.raws, this.lineage, this.waiting]) if (m.has(from)) m.set(to, m.get(from));
+        }
+        if (this.notebook !== nb) return;
+        for (const op of queued.values()) {
+            // Notes created offline and not uploaded yet, and edited ones that Drive does not list (any more).
+            if (op.notebookId === nb.id && !items.has(op.id) && !this.renamedIds.has(op.id)) items.set(op.id, old.get(op.id) ?? this.itemFromOp(op));
         }
 
-        // Keep what was made here after this listing was asked for.
-        for (const [id, prev] of old) if (!items.has(id) && this.touched.get(id) > since && this.items.has(id)) items.set(id, prev);
+        // Keep what was made here after this listing was asked for, or is still being written.
+        for (const [id, prev] of old) {
+            if (items.has(id) || !this.items.has(id) || this.renamedIds.has(id)) continue;
+            const recent = Date.now() - (this.created.get(id) ?? 0) < 60000; // (a listing can lag behind)
+            if (this.touched.get(id) > since || recent || this.isSaving(id)) items.set(id, prev);
+        }
 
         const notes = [...items.values()].filter((i) => !i.isFolder);
         const toFetch = [];
@@ -610,12 +698,30 @@ export class Library extends EventTarget {
             const l = listed.get(id) ?? { md5: item.md5, modified: item.modified, isNew: !old.has(id) };
             const before = this.texts.get(id);
             const cached = await this.store.get('content', id);
-            if (this.isSaving(id) || cached?.dirty) {
+            let op = queued.get(id);
+            if (cached?.dirty && !op && !this.isSaving(id)) {
+                // Written here offline by an earlier version, which then lost it from its outbox.
+                op = { type: 'save', id, notebookId: nb.id, folderId: item.driveParentId, name: item.name, baseMd5: cached.md5, text: cached.text, stamp: newStamp(), at: Date.now(), key: `save:${id}` };
+                const { key, ...value } = op;
+                await this.store.set('outbox', key, value);
+                await this.store.del('content', id);
+                await this.countPending();
+            }
+            if (this.isSaving(id) || op) {
                 // A save is on its way or waiting: this device's text and the
                 // version it is based on stay (the upload merges if Drive changed).
-                if (cached?.dirty) item.pending = true;
-                if (l.isNew) item.md5 = cached?.md5 ?? l.md5;
-                if (!this.texts.has(id) && cached) await this.replaceText(item, cached.text, item.md5, before);
+                if (op) item.pending = true;
+                if (l.isNew) item.md5 = op?.baseMd5 ?? cached?.md5 ?? l.md5;
+                const raw = op?.text ?? cached?.text;
+                if (!this.texts.has(id) && this.unsaved.has(id)) {
+                    // Its notebook was left and opened again meanwhile.
+                    this.texts.set(id, this.unsaved.get(id));
+                    if (raw !== undefined) this.raws.set(id, raw);
+                    this.applyMeta(item);
+                } else if (!this.texts.has(id) && this.raws.get(id) !== raw && raw !== undefined && (await this.replaceText(item, raw, item.md5, before)) && op) {
+                    this.waiting.set(id, { key: op.key, stamp: op.stamp });
+                    this.lineage.set(id, [...(op.lineage ?? []), fingerprint(op.text)]);
+                }
                 continue;
             }
             item.pending = false;
@@ -654,6 +760,7 @@ export class Library extends EventTarget {
         this.items = items;
         this.files = files;
         for (const item of notes) this.applyMeta(item);
+        for (const m of moved) this.emit('replaced', m);
         this.emit('tree');
 
         if (toFetch.length || dirsToFetch.length) {
@@ -675,8 +782,13 @@ export class Library extends EventTarget {
                     if (this.notebook === nb) this.applyDirectory(target, file.id, text);
                 }),
             ];
+            // (One file that cannot be read does not keep the others from loading.)
+            const run = (job) => job().catch((e) => {
+                if (isRetryable(e)) throw e;
+                this.lastError = e.message;
+            });
             for (let i = 0; i < jobs.length; i += 6) {
-                await Promise.all(jobs.slice(i, i + 6).map((j) => j()));
+                await Promise.all(jobs.slice(i, i + 6).map(run));
                 this.emit('tree');
             }
         }
@@ -690,6 +802,8 @@ export class Library extends EventTarget {
             item.md5 = v.md5;
             if (v.modified) item.modified = v.modified;
         }
+        this.waiting.delete(item.id);
+        this.lineage.delete(item.id);
     }
 
     /**
@@ -822,10 +936,12 @@ export class Library extends EventTarget {
         if (meta.created) item.created = meta.created;
     }
 
-    itemFromCreateOp(op) {
+    /** A note that only this device has (yet), from its queued edit. */
+    itemFromOp(op) {
+        const folderId = op.type === 'create' ? op.parentId ?? op.notebookId : op.folderId ?? op.notebookId;
         return {
-            id: op.id, name: op.name, title: noteName(op.name), path: op.name, parentId: op.parentId,
-            driveParentId: op.parentId ?? this.notebook.id, isFolder: false, md5: '', modified: new Date(op.at),
+            id: op.id, notebookId: op.notebookId, name: op.name, title: noteName(op.name), path: op.name, parentId: folderId === op.notebookId ? null : folderId,
+            driveParentId: folderId, isFolder: false, md5: op.baseMd5 ?? '', modified: new Date(op.at),
             created: new Date(op.at), icon: '', tags: [], pending: true,
         };
     }
@@ -1033,23 +1149,48 @@ export class Library extends EventTarget {
     // ---- Writing -----------------------------------------------------------
 
     /**
-     * Save a note's full text. Returns { conflictCopy } when Drive had a newer
-     * version: the edit then goes to a conflict copy and the note shows Drive's.
+     * Save a note's full text. `from`: the text it was made from, when that may
+     * not be the note's text any more (an editor's; a merge can have changed
+     * the note meanwhile): what changed since is merged in. Returns {} when it
+     * is on Drive, or
+     * - {merged: true}: another edit was merged in (the note's text is the merge),
+     * - {conflictCopy}: the edits overlapped: this text is the note, the other one the copy,
+     * - {recreated: true}: the note was deleted elsewhere and is a new file now,
+     * - {queued: true}: kept on this device until Drive can be reached; with
+     *   `error` when Drive refused it.
+     * Fails only when the text could not be kept on this device either.
      */
-    saveNote(id, text) {
-        id = this.renamedIds?.get(id) ?? id;
+    saveNote(id, text, { from } = {}) {
+        id = this.currentId(id);
         const item = this.items.get(id);
         if (!item) return Promise.reject(new Error('Note not found'));
-        if (this.texts.get(id) === text) return Promise.resolve({});
+        const now = this.texts.get(id);
+        const clashes = []; // other texts of the note that could not be merged in
+        let joined = false;
+        if (from !== undefined && now !== undefined && from !== now && text !== now) {
+            const both = mergeNote(from, text, now);
+            if (both === null) clashes.push(now);
+            else [joined, text] = [both !== text, both];
+        }
+        if (now === text) {
+            // Nothing new; the draft of it goes once the save on its way is done.
+            const draft = this.drafts.get(id);
+            const saved = this.saving.has(id) ? this.saveChains.get(id) : Promise.resolve({});
+            saved.then(() => this.dropDraft(id, draft), () => {});
+            return joined ? saved.then((r) => ({ ...r, merged: true })) : saved;
+        }
         if (this.vault && !this.key()) return Promise.reject(new LockedError());
         // Encrypt with the key as it is now, so locking right after still saves.
         const encoded = this.encode(text, id);
         encoded.catch(() => {});
+        const at = Date.now();
+        const draft = this.writeDraft(item, encoded);
         // The text before this edit, now and then, for Version History.
         const before = this.raws.get(id);
         if (before !== undefined) this.snapshot(id, before, { reason: 'edit', every: EDIT_SNAPSHOT_EVERY }).catch(() => {});
         // From here until the upload is done, a refresh leaves this note's text alone.
         this.saving.set(id, (this.saving.get(id) ?? 0) + 1);
+        this.unsaved.set(id, text);
         this.texts.set(id, text);
         this.applyMeta(item);
         this.emit('tree');
@@ -1057,55 +1198,92 @@ export class Library extends EventTarget {
         // one produced; a save superseded while waiting is skipped.
         const seq = (this.saveSeq.get(id) ?? 0) + 1;
         this.saveSeq.set(id, seq);
-        const run = (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        return this.inTurn(id, async () => {
+            const copies = [];
             try {
-                if (this.saveSeq.get(id) !== seq) return { superseded: true };
-                const current = this.items.get(id) ?? item;
+                let current = this.items.get(this.currentId(id)) ?? item;
+                const renamed = this.renamedIds.has(id);
+                if (renamed && !this.items.has(this.currentId(id))) {
+                    current = { ...item, id: this.currentId(id), md5: '' }; // (and its notebook was left)
+                } else if (renamed) {
+                    // It got its id on Drive while this waited, and its newest text went along (becomes()).
+                    for (const other of clashes) await this.keepCopy(current, other, await encoded);
+                    return await this.saveNote(id, this.texts.get(current.id) ?? text);
+                }
+                if (this.saveSeq.get(id) !== seq) {
+                    for (const other of clashes) await this.keepCopy(current, other, await encoded);
+                    return { superseded: true };
+                }
+                const open = this.isOpenItem(current);
                 let raw = await encoded;
-                let clash = null;
-                const m = this.merged.get(id); // the save before this one was merged with another device's edit
+                const m = this.merged.get(id); // the note got another device's edit while this waited
                 this.merged.delete(id);
                 if (m) {
                     const both = mergeNote(m.from, text, m.to);
-                    if (both === null) clash = m.to;
-                    else raw = await this.encode(both, id);
-                    this.texts.set(id, both ?? text);
-                    this.applyMeta(current);
+                    if (both === null) clashes.push(m.to);
+                    else raw = await this.sealLike(raw, both, item.notebookId);
+                    if (this.saveSeq.get(id) === seq) {
+                        this.unsaved.set(id, both ?? text);
+                        if (open) {
+                            this.texts.set(id, both ?? text);
+                            this.applyMeta(current);
+                        }
+                    }
+                    joined = joined || both !== null;
                 }
-                this.raws.set(id, raw);
+                if (open) this.raws.set(id, raw);
                 try {
-                    const r = await this.upload(current, raw, current.md5);
-                    if (clash !== null) {
-                        const theirs = await this.encode(clash);
-                        const copy = await this.guard(() => this.drive.createFile(current.driveParentId, conflictName(current.name, this.siblingsNames(current.parentId)), theirs));
-                        return { conflictCopy: this.addItem(copy, current.parentId, theirs, clash) };
-                    }
-                    return m ? { merged: true, ...r } : r;
+                    for (const other of clashes) copies.push(await this.keepCopy(current, other, raw));
+                    const r = await this.upload(current, raw, current.md5, { session: this.session, notebookId: item.notebookId, at, ...(renamed ? { lineage: this.lineageOf(id) } : {}) });
+                    return { ...r, ...(joined ? { merged: true } : {}), ...(copies.length ? { conflictCopy: copies[0] } : {}) };
                 } catch (e) {
-                    if (!isRetryable(e)) {
-                        await this.queueSave(current, raw); // kept on this device; the next flush tries again
-                        throw e;
-                    }
-                    await this.queueSave(current, raw);
-                    // Back online already (the connection returned while this was
-                    // being queued): upload now rather than at the next refresh.
-                    if (typeof navigator !== 'undefined' && navigator.onLine && !(e instanceof AuthError)) {
-                        setTimeout(() => this.flushOutbox().catch(() => {}), 1000);
-                    }
-                    return { queued: true };
+                    await this.queueSave(current, raw); // kept on this device; a flush uploads it
+                    const later = isRetryable(e) || e instanceof LockedError;
+                    if (later) this.flushLater();
+                    return { queued: true, ...(later ? {} : { error: e.message }), ...(joined ? { merged: true } : {}), ...(copies.length ? { conflictCopy: copies[0] } : {}) };
                 }
             } finally {
                 const n = (this.saving.get(id) ?? 1) - 1;
                 if (n > 0) this.saving.set(id, n);
                 else {
                     this.saving.delete(id);
+                    this.unsaved.delete(id);
                     this.merged.delete(id);
                 }
                 this.emit('tree');
             }
+        }).then((r) => {
+            if (!r.superseded) this.dropDraft(id, draft); // on Drive, or in the outbox
+            return r;
         });
+    }
+
+    /** The id a note has now (one made offline gets another once it is on Drive). */
+    currentId(id) {
+        return this.renamedIds.get(id) ?? id;
+    }
+
+    /** Runs a note's saves, uploads and queue changes one after another. */
+    inTurn(id, fn) {
+        const run = (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {}).then(fn);
         this.saveChains.set(id, run);
+        run.catch(() => {});
         return run;
+    }
+
+    /** One tab at a time (per name). */
+    exclusive(name, fn) {
+        return this.locks ? this.locks.request(`marknote-${name}`, fn) : fn();
+    }
+
+    /** The texts that the note's text here was made from and that may be on Drive (see upload()). */
+    lineageOf(id) {
+        return this.lineage.get(id) ?? [];
+    }
+
+    addLineage(id, raw) {
+        const print = fingerprint(raw);
+        this.lineage.set(id, [...this.lineageOf(id).filter((x) => x !== print), print].slice(-LINEAGE_KEPT));
     }
 
     /** Whether a save of this note has started and not finished. */
@@ -1113,83 +1291,140 @@ export class Library extends EventTarget {
         return this.saving.has(id) || this.typing.has(id);
     }
 
-    async queueSave(item, text) {
-        // Drive's version this edit is based on, for merging once it goes up.
-        const prev = await this.store.get('content', item.id);
-        if (prev && !prev.dirty && prev.md5 === item.md5) await this.rememberBase(item.id, prev.md5, prev.text);
-        if (item.id.startsWith('local-')) {
-            const op = await this.store.get('outbox', item.id);
-            if (op) {
-                op.text = text;
-                await this.store.set('outbox', item.id, op);
-            }
-        } else {
-            await this.store.set('outbox', `save:${item.id}`, { type: 'save', id: item.id, baseMd5: item.md5, text, at: Date.now() });
+    // Uploading. An edit is {session, notebookId, lineage}: the page that made
+    // it, and fingerprints of earlier texts (as stored) that it was made from and
+    // that may have reached Drive without an answer coming back; `at`: when it
+    // was made. `base`, for a
+    // note that is another file by now: {id, md5} of the version it was made from, or its text: {raw}.
+
+    /**
+     * Upload a note's stored form (raw: encrypted in an encrypted notebook),
+     * made from Drive's version baseMd5. Returns {} when it went up as it is,
+     * {merged: true} when another device's edit was merged in (the note's text
+     * is then the merge), {conflictCopy} when the edits overlapped: this
+     * device's text is the note, the other device's is the copy, or
+     * {recreated: true} when the note is not on Drive any more: edits win.
+     * `still`: asked when it is this tab's turn; false when there is nothing left to do.
+     */
+    async upload(item, raw, baseMd5, edit, still = null) {
+        if (item.id.startsWith('local-')) throw new OfflineError('not uploaded yet');
+        raw = await this.sealIfNeeded(raw, edit.notebookId);
+        edit = { ...edit, raw };
+        return this.exclusive(`note-${item.id}`, async () => {
+            if (still && !(await still())) return {};
+            return this.guard(async () => {
+                const remote = await this.meta(item.id);
+                if (!remote) {
+                    const file = await this.store.get('listings', RENAMED_KEY + item.id); // by another tab
+                    if (file && (await this.meta(file.id))) {
+                        const r = await this.upload({ ...item, id: file.id }, raw, '', { base: { id: item.id, md5: baseMd5 }, ...edit });
+                        if (this.isMine(item.id, edit)) await this.clearQueued(item.id);
+                        return r;
+                    }
+                    return this.recreate(item, raw, edit);
+                }
+                item.name ||= remote.name;
+                item.driveParentId ??= remote.parents?.[0];
+                // A page's later text is there: this one is part of it.
+                if ((await this.history(item.id)).uploads.some((u) => u.by === edit.session && u.made > edit.at)) return {};
+                const remoteMd5 = remote.md5Checksum ?? '';
+                // Drive has another version than this edit is based on. If this
+                // page uploaded that version itself, no one else was involved.
+                if (remoteMd5 !== baseMd5 && !(await this.isOwnUpload(item.id, remoteMd5, { session: edit.session }))) {
+                    return this.reconcile(item, raw, baseMd5, remoteMd5, edit);
+                }
+                await this.put(item, raw, edit);
+                return {};
+            });
+        });
+    }
+
+    /** A file's or folder's entry on Drive; null when it is not there or in the trash. */
+    async meta(id) {
+        try {
+            const meta = await this.drive.getMeta(id);
+            return meta.trashed ? null : meta;
+        } catch (e) {
+            if (e.status === 404) return null;
+            throw e;
         }
-        await this.store.set('content', item.id, { md5: item.md5, text, dirty: true });
-        item.pending = true;
-        await this.countPending();
     }
 
     /**
      * A plain note written before this device knew its notebook was encrypted
      * (e.g. queued offline): encrypt it now, or keep it back while locked.
      */
-    async sealIfNeeded(item, text, notebookId = null) {
-        const inThisNotebook = notebookId ? notebookId === this.notebook?.id : this.items.get(item.id) === item;
-        if (!this.vault || !inThisNotebook || Vault.isEncryptedNote(text)) return text;
-        const key = this.key();
-        if (!key) throw new LockedError();
-        return Vault.encryptNote(text, key, '');
+    async sealIfNeeded(raw, notebookId) {
+        if (Vault.isEncryptedNote(raw) || !notebookId) return raw;
+        const encrypted = notebookId === this.notebook?.id ? !!this.vault : await this.hasVault(notebookId);
+        return encrypted ? this.seal(raw, notebookId) : raw;
     }
 
-    /**
-     * Upload a note's stored form (raw: encrypted in an encrypted notebook),
-     * made from Drive's version baseMd5. Returns {} when it went up as it is,
-     * {merged: true} when another device's edit was merged in (the note's text
-     * is then the merge), or {conflictCopy} when the edits overlapped: this
-     * device's text is the note, the other device's is the copy.
-     */
-    async upload(item, text, baseMd5) {
-        text = await this.sealIfNeeded(item, text);
+    async seal(text, notebookId, title = '') {
+        const key = this.keys.get(notebookId);
+        if (!key) throw new LockedError();
+        return Vault.encryptNote(text, key, title);
+    }
+
+    /** A text to store in place of (or next to) `sample`: encrypted if that is. */
+    async sealLike(sample, text, notebookId) {
+        return Vault.isEncryptedNote(sample) ? this.seal(text, notebookId, Vault.envelopeTitle(sample)) : text;
+    }
+
+    /** Whether a notebook that is not open is encrypted, as Drive has it now. */
+    async hasVault(notebookId) {
         return this.guard(async () => {
-            if (item.id.startsWith('local-')) throw new OfflineError('not uploaded yet');
-            const remote = await this.drive.getMeta(item.id);
-            const remoteMd5 = remote.md5Checksum ?? '';
-            // Drive has another version than this edit is based on. If this
-            // page uploaded that version itself, no one else was involved.
-            if (remoteMd5 !== baseMd5 && !(await this.isOwnUpload(item.id, remoteMd5, { thisPage: true }))) {
-                return this.reconcile(item, text, baseMd5, remoteMd5);
-            }
-            await this.put(item, text);
-            return {};
+            const dot = (await this.drive.listChildren(notebookId)).find((f) => f.name === '.marknote' && f.mimeType.endsWith('.folder'));
+            return Boolean(dot && (await this.drive.listChildren(dot.id)).some((f) => f.name === 'vault.json'));
         });
     }
 
-    /** Writes a note's stored form to Drive and remembers that this device did. */
-    async put(item, raw) {
-        const saved = await this.drive.updateFile(item.id, raw);
-        await this.uploaded(item, saved, raw);
-        return saved;
-    }
-
-    async uploaded(item, file, raw) {
+    /** Writes a note's stored form to Drive and remembers that this device did. merge: more than the edit's own text. */
+    async put(item, raw, edit, merge = false) {
+        if (edit.stamp === undefined && !merge) {
+            // Known to be there only once the answer is back; and what is typed meanwhile is made from it.
+            this.addLineage(item.id, raw);
+            const key = `${DRAFT_KEY}${this.session}:${item.id}`;
+            await this.store.edit('listings', key, (draft) => (draft ? { ...draft, lineage: [...draft.lineage, fingerprint(raw)] } : undefined));
+        }
+        const file = await this.drive.updateFile(item.id, raw);
         const md5 = file.md5Checksum ?? '';
         const prev = await this.store.get('content', item.id);
         if (prev && !prev.dirty && prev.md5 && prev.md5 !== md5) await this.rememberBase(item.id, prev.md5, prev.text);
-        for (const it of new Set([item, this.items.get(item.id)])) {
-            if (!it) continue;
-            it.md5 = md5;
-            it.modified = file.modifiedTime ? new Date(file.modifiedTime) : new Date();
-            it.pending = false;
-        }
         await this.store.set('content', item.id, { md5, text: raw });
-        await this.recordUpload(item.id, md5, file.modifiedTime ?? null);
-        // An edit of it still queued from offline is older than this one: drop it.
-        if (await this.store.get('outbox', `save:${item.id}`)) {
-            await this.store.del('outbox', `save:${item.id}`);
-            await this.countPending();
+        await this.recordUpload(item.id, md5, file.modifiedTime ?? null, merge ? null : edit.session, edit.at);
+        await this.settle(item, { md5, modified: file.modifiedTime ? new Date(file.modifiedTime) : new Date() }, raw, edit);
+    }
+
+    /**
+     * Drive's version of a note is now `version`, with this stored form, made
+     * of `edit`. The note on this page follows, unless it holds another edit
+     * that waits for its own upload. A queued edit that is part of it is done.
+     */
+    async settle(item, version, raw, edit) {
+        const id = item.id;
+        const nb = edit.notebookId;
+        const open = this.items.get(id);
+        const mine = this.isMine(id, edit);
+        if (!mine && (this.waiting.has(id) || (!open && this.saving.has(id)))) return;
+        for (const it of new Set([item, open])) if (it) Object.assign(it, version, { pending: false });
+        const before = mine ? edit.raw : open ? this.raws.get(id) : undefined;
+        if (open && before === raw) this.raws.set(id, raw);
+        if (before !== raw && (open || before !== undefined)) {
+            const was = await this.decode(before, nb);
+            const plain = await this.decode(raw, nb);
+            // What was typed meanwhile takes this in when it is saved.
+            if (this.saving.has(id) && was !== undefined && plain !== undefined) this.merged.set(id, { from: was, to: plain });
+            if (open && this.isOpenItem(open)) {
+                this.raws.set(id, raw);
+                if (plain === undefined) this.texts.delete(id);
+                else this.texts.set(id, plain);
+                this.applyMeta(open);
+            }
         }
+        if (!mine) return;
+        this.lineage.set(id, [fingerprint(raw)]);
+        await this.clearQueued(id);
     }
 
     /** Whether this note is in the open notebook (not a queued save from another one). */
@@ -1198,59 +1433,127 @@ export class Library extends EventTarget {
     }
 
     /** Another device changed the note since `baseMd5`: merge, or keep both. */
-    async reconcile(item, ours, baseMd5, remoteMd5) {
+    async reconcile(item, ours, baseMd5, remoteMd5, edit) {
+        const nb = edit.notebookId;
         const theirs = await this.drive.getText(item.id);
-        const open = this.isOpenItem(item);
-        const oursPlain = await this.decode(ours);
-        const theirsPlain = theirs === ours ? oursPlain : await this.decode(theirs);
+        const oursPlain = await this.decode(ours, nb);
+        const theirsPlain = theirs === ours ? oursPlain : await this.decode(theirs, nb);
         const adoptTheirs = async () => {
-            for (const it of new Set([item, this.items.get(item.id)])) {
-                if (!it) continue;
-                it.md5 = remoteMd5;
-                it.pending = false;
-            }
             await this.store.set('content', item.id, { md5: remoteMd5, text: theirs });
-            if (open) {
-                await this.setRaw(item.id, theirs);
-                this.applyMeta(item);
-            }
+            await this.settle(item, { md5: remoteMd5 }, theirs, edit);
         };
         if (theirs === ours || (theirsPlain !== undefined && theirsPlain === oursPlain)) {
             await adoptTheirs();
             return {};
         }
+        // An earlier text of this same page, whose upload got no answer (or already in a copy): this one continues it.
+        if ((edit.lineage ?? this.lineageOf(item.id)).includes(fingerprint(theirs))) {
+            await this.put(item, ours, edit);
+            return {};
+        }
+        // Without the key there is no telling what changed: wait until the notebook is unlocked.
+        if ((oursPlain === undefined || theirsPlain === undefined) && !this.keys.has(nb)) throw new LockedError();
         await this.snapshot(item.id, theirs, { md5: remoteMd5, reason: 'other-device' });
         // A three-way merge with the version both edits started from.
-        const baseRaw = await this.baseText(item.id, baseMd5);
-        const basePlain = baseRaw === undefined ? undefined : await this.decode(baseRaw);
+        const baseRaw = edit.base?.raw ?? (await this.baseText(edit.base?.id ?? item.id, edit.base?.md5 ?? baseMd5));
+        const basePlain = baseRaw === undefined ? undefined : await this.decode(baseRaw, nb);
         const merged = [basePlain, oursPlain, theirsPlain].includes(undefined) ? null : mergeNote(basePlain, oursPlain, theirsPlain);
         if (merged !== null) {
             if (merged === theirsPlain) {
                 await adoptTheirs();
                 return { merged: true };
             }
-            let raw = merged;
-            const sealed = Vault.isEncryptedNote(ours) ? ours : Vault.isEncryptedNote(theirs) ? theirs : null;
-            const key = sealed ? this.key() : null;
-            if (!sealed || key) {
-                if (sealed) raw = await Vault.encryptNote(merged, key, Vault.envelopeTitle(sealed));
-                await this.snapshot(item.id, ours, { reason: 'before-merge' });
-                await this.put(item, raw);
-                if (open) {
-                    this.merged.set(item.id, { from: oursPlain, to: merged });
-                    await this.setRaw(item.id, raw);
-                    this.applyMeta(item);
-                }
-                return { merged: true };
-            }
+            const raw = await this.sealLike(Vault.isEncryptedNote(ours) ? ours : theirs, merged, nb);
+            await this.snapshot(item.id, ours, { reason: 'before-merge' });
+            await this.put(item, raw, edit, true);
+            return { merged: true };
         }
         // The edits overlap: this device's text stays in the note (what is on
         // screen), the other device's version is saved next to it.
-        const name = conflictName(item.name, this.siblingsNames(item.parentId));
+        const open = this.isOpenItem(item);
+        const name = conflictName(item.name, open ? this.siblingsNames(item.parentId) : new Set());
         const copy = await this.drive.createFile(item.driveParentId, name, theirs);
-        await this.put(item, ours);
         const copyItem = open ? this.addItem(copy, item.parentId, theirs, theirsPlain) : { ...copy, title: noteName(copy.name) };
+        // (If the next step fails, trying again makes no second copy.)
+        if (edit.session === this.session) this.addLineage(item.id, theirs);
+        if (edit.key) await this.store.edit('outbox', edit.key, (op) => (op ? { ...op, lineage: [...(op.lineage ?? []), fingerprint(theirs)] } : undefined));
+        await this.put(item, ours, edit);
         return { conflictCopy: copyItem };
+    }
+
+    /** The note was deleted elsewhere while it was edited here: edits win, as on the desktop. It is a new file. */
+    async recreate(item, raw, edit) {
+        const folder = item.driveParentId && item.driveParentId !== edit.notebookId ? await this.meta(item.driveParentId) : null;
+        const folderId = folder?.id ?? edit.notebookId;
+        if (!folderId) throw new Error('This note is not on Google Drive any more.');
+        const parentId = folderId === edit.notebookId ? null : folderId;
+        const names = edit.notebookId === this.notebook?.id ? this.siblingsNames(parentId) : new Set();
+        if (this.items.get(item.id)?.parentId === parentId) names.delete(item.name);
+        const file = await this.drive.createFile(folderId, uniqueName(noteName(item.name || 'Untitled'), names), raw);
+        await this.becomes(item.id, file, raw, { ...edit, parentId });
+        return { recreated: true };
+    }
+
+    /** Whether the text here (of note id) is that edit, or was made from it; else an edit that waits is another one. */
+    isMine(id, edit) {
+        return edit.stamp === undefined ? edit.session === this.session : edit.stamp === this.waiting.get(id)?.stamp;
+    }
+
+    /**
+     * A note that Drive did not have (made offline, or deleted elsewhere) is a
+     * file now, made of `edit`. Other edits still under the old id, from any
+     * tab, follow it (flushSave()). `rest`: {key, stamp} of the queued edit that
+     * has what the file does not have yet of this one.
+     */
+    async becomes(from, file, raw, { parentId, rest = null, ...edit }) {
+        const md5 = file.md5Checksum ?? '';
+        await this.store.set('content', file.id, { md5, text: raw });
+        await this.store.set('listings', RENAMED_KEY + from, { id: file.id, at: Date.now() });
+        await this.recordUpload(file.id, md5, file.modifiedTime ?? null, edit.session, edit.at);
+        await this.store.del('content', from);
+        await this.relist(edit.notebookId, parentId ?? edit.notebookId, file, from);
+        const mine = this.isMine(from, edit);
+        if (mine) this.addLineage(from, raw);
+        const waiting = mine ? rest : this.waiting.get(from); // this page shows an edit that has not gone up
+        if (mine) await this.clearQueued(from);
+        const sent = await this.decode(raw);
+        const was = await this.decode(this.raws.get(from));
+        this.renamedIds.set(from, file.id);
+        if (this.notebook?.id !== edit.notebookId || !this.items.has(from)) return;
+        const now = this.texts.get(from);
+        const [ownRaw, lineage] = [this.raws.get(from), this.lineageOf(from)];
+        const listed = this.items.has(file.id); // (made by an earlier try: a listing had it already)
+        for (const m of [this.items, this.texts, this.raws, this.lineage, this.waiting]) m.delete(from);
+        if (this.typing.delete(from)) this.typing.add(file.id);
+        const item = listed ? this.items.get(file.id) : this.addItem(file, parentId, raw, sent);
+        if (waiting && !listed) {
+            item.pending = true;
+            if (!mine) item.md5 = '';
+            this.waiting.set(file.id, waiting);
+            this.lineage.set(file.id, lineage);
+            this.raws.set(file.id, ownRaw);
+            if (was !== undefined) this.texts.set(file.id, was);
+        }
+        this.emit('replaced', { from, to: file.id });
+        // Written meanwhile.
+        if (now !== undefined && now !== was) this.saveNote(file.id, now, { from: was }).catch(() => {});
+    }
+
+    /** A new file (in place of note `from`, if any) in this device's copy of the listing, to be there offline. */
+    async relist(notebookId, folderId, file, from = null) {
+        await this.store.edit('listings', notebookId, (listing) => {
+            if (!listing) return undefined;
+            const folder = listing.find((f) => f.id === folderId);
+            const path = folder ? `${folder.path}/${file.name}` : file.name;
+            return [...listing.filter((f) => f.id !== from && f.id !== file.id), { ...file, path, parentId: folderId, isFolder: false }];
+        });
+    }
+
+    /** Another version of a note that could not be merged into it, saved next to it. */
+    async keepCopy(item, text, sample) {
+        const names = this.isOpenItem(item) ? this.siblingsNames(item.parentId) : new Set();
+        const raw = await this.sealLike(sample, text, item.notebookId);
+        return this.addNote({ notebookId: item.notebookId, folderId: item.driveParentId, name: conflictName(item.name, names), raw, text });
     }
 
     // ---- This device's history of a note (docs/sync.md) -------------------
@@ -1277,19 +1580,18 @@ export class Library extends EventTarget {
         return run;
     }
 
-    recordUpload(id, md5, at = null) {
+    /** by: the page whose edit it is (null: a merge, which has more in it than what that page wrote); made: when, by this device's clock. */
+    recordUpload(id, md5, at = null, by = this.session, made = Date.now()) {
         if (!md5) return Promise.resolve();
         return this.editHistory(id, (h) => {
-            h.uploads = [...h.uploads.filter((u) => u.md5 !== md5), { md5, by: this.session, at }].slice(-UPLOADS_KEPT);
+            h.uploads = [...h.uploads.filter((u) => u.md5 !== md5), { md5, by, at, made }].slice(-UPLOADS_KEPT);
         });
     }
 
-    /** Whether this device (thisPage: this very page) uploaded version md5 of a note. */
-    async isOwnUpload(id, md5, { thisPage = false } = {}) {
-        const { uploads } = await this.history(id);
-        // This page: only its newest upload (an older one can be back because another device put that text back).
-        if (thisPage) return Boolean(md5) && uploads.at(-1)?.md5 === md5 && uploads.at(-1).by === this.session;
-        return Boolean(md5) && uploads.some((u) => u.md5 === md5);
+    /** Whether version md5 of a note is an edit of this page (or tab), and this device's newest upload of it. */
+    async isOwnUpload(id, md5, { session = this.session } = {}) {
+        const last = (await this.history(id)).uploads.at(-1); // (an older one can be back because another device put that text back)
+        return Boolean(md5 && session) && last?.md5 === md5 && last.by === session;
     }
 
     /**
@@ -1383,15 +1685,13 @@ export class Library extends EventTarget {
         const { raw: fm, body, present } = FM.split(text);
         const plain = present && FM.value(fm, 'id') ? FM.join(FM.setValue(fm, 'id', FM.newId()), body) : text;
         const raw = await this.encode(plain);
-        const file = await this.guard(() => this.drive.createFile(item.driveParentId, name, raw));
-        await this.recordUpload(file.id, file.md5Checksum ?? '');
-        return this.addItem(file, item.parentId, raw, plain);
+        return this.addNote({ notebookId: item.notebookId, folderId: item.driveParentId, name, raw, text: plain });
     }
 
     /** text: the stored form; plain: its decrypted text (defaults to text). */
     addItem(file, parentId, text, plain = text) {
         const item = {
-            id: file.id, name: file.name, title: file.mimeType?.endsWith('.folder') ? file.name : noteName(file.name),
+            id: file.id, notebookId: this.notebook.id, name: file.name, title: file.mimeType?.endsWith('.folder') ? file.name : noteName(file.name),
             path: file.name, parentId, driveParentId: parentId ?? this.notebook.id,
             isFolder: file.mimeType?.endsWith('.folder') ?? false, md5: file.md5Checksum ?? '',
             modified: file.modifiedTime ? new Date(file.modifiedTime) : new Date(),
@@ -1399,6 +1699,7 @@ export class Library extends EventTarget {
         };
         this.items.set(item.id, item);
         this.touched.set(item.id, ++this.edits);
+        this.created.set(item.id, Date.now());
         if (text !== undefined) {
             this.raws.set(item.id, text);
             if (plain !== undefined) this.texts.set(item.id, plain);
@@ -1415,23 +1716,46 @@ export class Library extends EventTarget {
         });
         const name = uniqueName(title, this.siblingsNames(parentId));
         const text = initialText ?? FM.join(FM.initialRaw(new Date()), `# ${noteName(name)}\n`);
-        const raw = await this.encode(text);
+        return this.addNote({ notebookId: this.notebook.id, folderId: parentId ?? this.notebook.id, name, raw: await this.encode(text), text });
+    }
+
+    /** Makes a note's file on Drive, or queues it. Returns its item. */
+    async addNote({ notebookId, folderId, name, raw, text }) {
+        const parentId = folderId === notebookId ? null : folderId;
+        const op = { type: 'create', id: `local-${FM.newId()}`, notebookId, parentId, name, text: raw, session: this.session, stamp: newStamp(), at: Date.now() };
         try {
-            const file = await this.guard(() => this.drive.createFile(parentId ?? this.notebook.id, name, raw));
+            const file = await this.guard(async () => {
+                op.fileId = await this.newFileId();
+                op.sent = [raw]; // (made or not, if no answer comes back: the next try finds out)
+                return this.drive.createFile(folderId, name, raw, undefined, op.fileId);
+            });
+            await this.recordUpload(file.id, file.md5Checksum ?? '', file.modifiedTime ?? null);
+            await this.store.set('content', file.id, { md5: file.md5Checksum ?? '', text: raw });
+            await this.relist(notebookId, folderId, file);
+            if (this.notebook?.id !== notebookId) return { ...file, title: noteName(file.name) };
             return this.addItem(file, parentId, raw, text);
         } catch (e) {
             if (!isRetryable(e)) throw e;
-            const op = { type: 'create', id: `local-${FM.newId()}`, notebookId: this.notebook.id, parentId, name, text: raw, at: Date.now() };
             await this.store.set('outbox', op.id, op);
-            const item = this.itemFromCreateOp(op);
-            this.items.set(item.id, item);
-            this.raws.set(item.id, raw);
-            this.texts.set(item.id, text);
-            this.applyMeta(item);
+            const item = this.itemFromOp(op);
+            if (this.notebook?.id === notebookId) {
+                this.items.set(item.id, item);
+                this.raws.set(item.id, raw);
+                this.texts.set(item.id, text);
+                this.applyMeta(item);
+            }
+            this.addLineage(item.id, raw);
             await this.countPending();
+            this.flushLater();
             this.emit('tree');
             return item;
         }
+    }
+
+    /** An id for a file to be made, so that a try that got no answer can be repeated. */
+    async newFileId() {
+        if (!this.fileIds.length && this.drive.generateIds) this.fileIds = [...(await this.drive.generateIds(10))];
+        return this.fileIds.shift();
     }
 
     async createFolder(parentId, title) {
@@ -1552,17 +1876,23 @@ export class Library extends EventTarget {
     }
 
     async trash(id) {
+        this.emit('flush'); // what is typed goes with it
+        await (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {});
+        id = this.currentId(id);
+        const forget = async (which) => {
+            // Edits of it, from any tab, are not to bring it back.
+            for (const { key, value } of await this.store.all('outbox')) if (which(value.id)) await this.store.del('outbox', key);
+        };
         const item = this.items.get(id);
         const sub = this.subpagesFolder(id);
         if (sub && !sub.id.startsWith('local-')) {
             // Its sub-pages go too (the confirmation said so).
             await this.trash(sub.id);
         }
-        if (id.startsWith('local-')) {
-            await this.store.del('outbox', id);
-        } else {
-            await this.guard(() => this.drive.trash(id));
-        }
+        await this.inTurn(id, async () => {
+            if (!id.startsWith('local-')) await this.guard(() => this.drive.trash(id));
+            await forget((i) => i === id);
+        });
         const remove = (i) => {
             for (const child of this.children(i)) remove(child.id);
             this.trashed.set(i, ++this.edits);
@@ -1571,6 +1901,7 @@ export class Library extends EventTarget {
             this.raws.delete(i);
         };
         remove(item.id);
+        await forget((i) => this.trashed.has(i)); // (what was in a folder)
         await this.countPending();
         this.emit('tree');
     }
@@ -1650,45 +1981,99 @@ export class Library extends EventTarget {
         this.emit('tree');
     }
 
-    // ---- Offline outbox ---------------------------------------------------
+    // ---- Offline outbox (docs/sync.md) ------------------------------------
+    //
+    // {type: 'create', id: 'local-…', name, parentId, text}: a note Drive does not have yet, under its id.
+    // {type: 'save', id, baseMd5, text, lineage}: a page's newest text of a note, under save:<id>:<session>:
+    // each tab has its own, so no tab writes over another's; they are merged when they are uploaded.
+    // Both have the notebook, the page (session) and a stamp that changes with the text.
 
     async countPending() {
-        this.pending = (await this.store.all('outbox')).length;
+        this.pending = new Set((await this.store.all('outbox')).map((o) => o.value.id)).size; // notes, not texts
         this.emit('status');
     }
 
-    /** Upload queued edits, one flush at a time (over all tabs). Returns the conflict copies it had to make. */
+    /** Keeps a save on this device until it can be uploaded. */
+    async queueSave(item, raw) {
+        const id = item.id;
+        const had = this.waiting.get(id);
+        const stamp = newStamp();
+        let key = `save:${id}:${this.session}`;
+        // A note not on Drive yet: its text there, if this one was made from it.
+        const taken = id.startsWith('local-') && (await this.store.edit('outbox', id, (op) => (op && (op.session === this.session || op.stamp === had?.stamp) ? { ...op, text: raw, session: this.session, stamp, made: Date.now() } : undefined)));
+        if (taken) {
+            key = id;
+        } else {
+            await this.store.set('outbox', key, {
+                type: 'save', id, notebookId: item.notebookId, folderId: item.driveParentId, name: item.name, baseMd5: item.md5,
+                text: raw, lineage: this.lineageOf(id), session: this.session, stamp, at: Date.now(),
+            });
+            if (had && had.key !== key) await this.dropQueued(had.key, had.stamp); // this text was made from it
+        }
+        this.waiting.set(id, { key, stamp });
+        this.addLineage(id, raw);
+        item.pending = true;
+        await this.countPending();
+    }
+
+    /** Removes a queued edit, unless it changed since. */
+    dropQueued(key, stamp) {
+        return this.store.edit('outbox', key, (op) => (op && op.stamp === stamp ? null : undefined));
+    }
+
+    /** This page's text of a note is on Drive: what it had queued is done. */
+    async clearQueued(id) {
+        const waiting = this.waiting.get(id);
+        this.waiting.delete(id);
+        if (waiting) await this.dropQueued(waiting.key, waiting.stamp);
+        await this.countPending();
+    }
+
+    /** Upload queued edits, one flush at a time. Returns the conflict copies it had to make. */
     flushOutbox() {
-        this.flushing ??= (typeof navigator !== 'undefined' && navigator.locks
-            ? navigator.locks.request('marknote-outbox', () => this.flushOnce()) : this.flushOnce()).finally(() => (this.flushing = null));
+        this.flushing ??= this.flushOnce().finally(() => (this.flushing = null));
         return this.flushing;
     }
 
+    /** Tries again by itself while edits wait: soon, then less and less often. */
+    flushLater() {
+        if (this.flushTimer) return;
+        this.flushDelay = Math.min((this.flushDelay ?? 500) * 2, 300000);
+        this.flushTimer = setTimeout(async () => {
+            this.flushTimer = null;
+            const offline = globalThis.navigator?.onLine === false; // (the browser says when that is over)
+            if (!offline) await this.flushOutbox().catch(() => {});
+            if (this.pending && !offline) this.flushLater();
+            else this.flushDelay = undefined;
+        }, this.flushDelay);
+        this.flushTimer.unref?.();
+    }
+
     async flushOnce() {
-        const ops = (await this.store.all('outbox')).map((o) => o.value).sort((a, b) => a.at - b.at);
+        await this.recoverDrafts();
+        const ops = (await this.store.all('outbox')).map(({ key, value }) => ({ ...value, key })).sort((a, b) => a.at - b.at);
         const conflicts = [];
+        this.flushError = '';
         if (ops.length && this.notebook) {
+            // Learn whether the notebook was encrypted meanwhile, before anything readable goes up.
             try {
                 await this.refreshVault();
             } catch (e) {
                 if (!isRetryable(e)) throw e;
             }
         }
-        for (const { type, id } of ops) {
-            const key = type === 'create' ? id : `save:${id}`;
+        for (const { id, key } of ops) {
             // In turn with this note's other saves, with what is queued then (a newer save drops or replaces it).
-            const run = (this.saveChains.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
+            const run = this.inTurn(id, async () => {
                 const op = await this.store.get('outbox', key);
-                if (!op) return;
-                if (type === 'create') await this.flushCreate(op);
-                else await this.flushSave(op, conflicts);
+                if (op) await (op.type === 'create' ? this.flushCreate(op) : this.flushSave({ ...op, key }, conflicts));
             });
-            this.saveChains.set(id, run);
             try {
                 await run;
             } catch (e) {
-                if (isNetworkError(e) || e instanceof AuthError) break;
-                if (!(e instanceof LockedError)) this.lastError = e.message; // kept: tried again at the next flush
+                if (isRetryable(e)) break;
+                if (e instanceof LockedError) continue; // waits for the notebook to be unlocked
+                this.flushError = this.lastError = e.message; // kept: tried again at the next flush
             }
         }
         await this.countPending();
@@ -1696,42 +2081,153 @@ export class Library extends EventTarget {
         return conflicts;
     }
 
-    async flushCreate(op) {
-        this.emit('flush'); // the open note's typing goes into the queued text
-        op = (await this.store.get('outbox', op.id)) ?? op;
-        op.text = await this.sealIfNeeded(op, op.text, op.notebookId);
-        const file = await this.guard(() => this.drive.createFile(op.parentId ?? op.notebookId, op.name, op.text));
-        const md5 = file.md5Checksum ?? '';
-        const now = await this.store.get('outbox', op.id); // edited while it went up?
-        await this.store.set('content', file.id, { md5, text: op.text });
-        await this.store.del('outbox', op.id);
-        await this.store.del('content', op.id);
-        if (this.notebook?.id === op.notebookId && this.items.has(op.id)) {
-            const plain = this.texts.get(op.id);
-            const sent = await this.decode(op.text);
-            this.items.delete(op.id);
-            this.texts.delete(op.id);
-            this.raws.delete(op.id);
-            this.renamedIds ??= new Map();
-            this.renamedIds.set(op.id, file.id); // saves still under the old id go to the file
-            this.addItem(file, op.parentId, op.text, sent);
-            this.emit('replaced', { from: op.id, to: file.id });
-            if (plain !== undefined && plain !== sent) this.saveNote(file.id, plain).catch(() => {});
-        } else if (now && now.text !== op.text) {
-            await this.store.set('outbox', `save:${file.id}`, { type: 'save', id: file.id, baseMd5: md5, text: now.text, at: Date.now() });
-        }
+    async flushCreate({ id }) {
+        this.emit('flush'); // the open note's typing follows it (becomes())
+        await this.exclusive(`note-${id}`, async () => {
+            let op = await this.store.get('outbox', id);
+            if (!op) return; // another tab did it
+            const raw = await this.sealIfNeeded(op.text, op.notebookId);
+            const made = await this.guard(async () => {
+                const make = async (fileId) => {
+                    // (If no answer comes back, the next try finds the file made, with one of these texts.)
+                    await this.store.edit('outbox', id, (o) => (o ? { ...o, fileId, sent: [...(o.sent ?? []).slice(0, TRIES_KEPT), raw] } : undefined));
+                    try {
+                        return { file: await this.drive.createFile(op.parentId ?? op.notebookId, op.name, raw, undefined, fileId), text: raw };
+                    } catch (e) {
+                        if (e.status !== 409) throw e;
+                        const file = await this.meta(fileId);
+                        return file && { file, text: await this.drive.getText(fileId) };
+                    }
+                };
+                return (op.fileId && (await make(op.fileId))) || make(await this.newFileId()); // (made earlier and deleted elsewhere since: edits win)
+            });
+            // Someone else changed it since, from one of the texts sent: merge with that.
+            const changed = made.text !== raw && !op.sent?.includes(made.text);
+            if (changed) made.file = { ...made.file, md5Checksum: '' };
+            const save = async (o, lineage, base) => {
+                const rest = { key: `save:${made.file.id}:${o.session}`, stamp: newStamp() };
+                await this.store.set('outbox', rest.key, {
+                    type: 'save', id: made.file.id, notebookId: o.notebookId, folderId: o.parentId ?? o.notebookId, name: o.name,
+                    baseMd5: made.file.md5Checksum ?? '', base, text: o.text, lineage, session: o.session, stamp: rest.stamp, at: o.made ?? o.at,
+                });
+                return rest;
+            };
+            const rest = made.text === raw ? null : await save(op, [], changed && op.sent ? { raw: op.sent[0] } : undefined);
+            await this.becomes(id, made.file, made.text, { ...op, at: op.made ?? op.at, rest });
+            let late = null; // written by another tab while it went up
+            await this.store.edit('outbox', id, (o) => {
+                late = o && o.stamp !== op.stamp ? o : null;
+                return o ? null : undefined;
+            });
+            if (late) await save(late, [fingerprint(raw)]);
+        });
     }
 
     async flushSave(op, conflicts) {
-        const item = this.items.get(op.id) ?? { id: op.id, name: '', parentId: null, driveParentId: null, md5: op.baseMd5 };
-        if (!item.driveParentId) {
-            const meta = await this.guard(() => this.drive.getMeta(op.id));
-            item.name = meta.name;
-            item.driveParentId = meta.parents?.[0];
+        let { id, baseMd5 } = op;
+        let { base } = op;
+        if (id.startsWith('local-')) {
+            const file = await this.store.get('listings', RENAMED_KEY + id);
+            if (file) {
+                [id, baseMd5] = [file.id, ''];
+            } else if (await this.store.get('outbox', id)) {
+                return; // after the note itself
+            } else {
+                // Deleted in another tab, or lost: edits win.
+                await this.store.edit('outbox', op.key, (o) => (o?.stamp === op.stamp ? null : undefined));
+                await this.store.set('outbox', id, { type: 'create', id, notebookId: op.notebookId, parentId: op.folderId === op.notebookId ? null : op.folderId, name: op.name, text: op.text, session: op.session, stamp: op.stamp, at: op.at });
+                return this.flushCreate({ id });
+            }
+        } else {
+            const file = await this.store.get('listings', RENAMED_KEY + id); // made anew by another tab
+            if (file) [base, id, baseMd5] = [{ id, md5: baseMd5 }, file.id, ''];
         }
-        const r = await this.upload(item, op.text, op.baseMd5);
+        const item = this.items.get(id) ?? { id, notebookId: op.notebookId, name: op.name ?? '', parentId: null, driveParentId: op.folderId ?? null, md5: baseMd5 };
+        const still = async () => (await this.store.get('outbox', op.key))?.stamp === op.stamp;
+        const r = await this.upload(item, op.text, baseMd5, { session: op.session, notebookId: op.notebookId, lineage: op.lineage, stamp: op.stamp, at: op.made ?? op.at, key: op.key, base }, still);
         if (r.conflictCopy) conflicts.push(r.conflictCopy);
-        await this.store.del('outbox', `save:${op.id}`);
+        await this.dropQueued(op.key, op.stamp);
+    }
+
+    // ---- Drafts: typing that is not saved yet ------------------------------
+    //
+    // A save starts a moment after the last key and takes a while. Until it is
+    // on Drive or in the outbox, the text is also kept on this device, under
+    // the page that is writing it. If that page goes away before that (closed,
+    // crashed, reloaded), the next one to look puts the draft in the outbox.
+
+    /** Keeps what is being typed in a note. `from`: as for saveNote(). */
+    keepDraft(id, text, { from } = {}) {
+        const item = this.items.get(this.currentId(id));
+        if (!item || (this.vault && !this.keys.has(item.notebookId))) return;
+        const now = this.texts.get(item.id);
+        const both = from === undefined || now === undefined || from === now ? text : mergeNote(from, text, now);
+        // (If it does not merge, nothing says what it was made from: the other text is kept too.)
+        this.writeDraft(both === null ? { ...item, md5: '' } : item, this.encode(both ?? text, item.id));
+    }
+
+    /** Returns the draft's number, for dropDraft(). */
+    writeDraft(item, encoded) {
+        const id = item.id;
+        const n = (this.drafts.get(id) ?? 0) + 1;
+        this.drafts.set(id, n);
+        const draft = { id, session: this.session, notebookId: item.notebookId, folderId: item.driveParentId, name: item.name, baseMd5: item.md5, lineage: this.lineageOf(id), at: Date.now() };
+        this.draftTurn = (this.draftTurn ?? Promise.resolve()).then(async () => {
+            const text = await encoded;
+            if (this.drafts.get(id) !== n) return;
+            await this.store.set('listings', `${DRAFT_KEY}${this.session}:${id}`, { ...draft, text });
+            for (const [from, to] of this.renamedIds) if (to === id && this.drafts.delete(from)) await this.store.del('listings', `${DRAFT_KEY}${this.session}:${from}`);
+        }).catch(() => {});
+        return n;
+    }
+
+    /** The draft is saved, if it is still the newest one. */
+    dropDraft(id, n) {
+        if (n === undefined || this.drafts.get(id) !== n) return;
+        this.draftTurn = (this.draftTurn ?? Promise.resolve()).then(async () => {
+            if (this.drafts.get(id) === n) await this.store.del('listings', `${DRAFT_KEY}${this.session}:${id}`);
+        }).catch(() => {});
+    }
+
+    /** From now on, other tabs know that this page is there (until it is gone). */
+    async holdPage() {
+        if (!this.locks || this.held) return;
+        this.held = true;
+        await new Promise((resolve) => {
+            this.locks.request(PAGE_LOCK + this.session, () => {
+                resolve();
+                return new Promise((done) => (this.leave = done));
+            }).catch(resolve);
+        });
+    }
+
+    /** Puts drafts of pages that are gone in the outbox. */
+    async recoverDrafts() {
+        const keys = (await this.store.keys('listings')).filter((k) => typeof k === 'string' && k.startsWith(DRAFT_KEY) && !k.startsWith(`${DRAFT_KEY}${this.session}:`));
+        if (!keys.length) return;
+        await this.exclusive('drafts', () => this.takeDrafts(keys));
+        await this.countPending();
+    }
+
+    async takeDrafts(keys) {
+        const pages = this.locks ? new Set((await this.locks.query()).held.map((l) => l.name)) : null;
+        const found = [];
+        for (const key of keys) {
+            const draft = await this.store.get('listings', key);
+            // (Without locks: a page that is there saves within seconds.)
+            if (draft && (pages ? !pages.has(PAGE_LOCK + draft.session) : Date.now() - draft.at > 60000)) found.push({ key, draft });
+        }
+        for (const { key, draft: { text, lineage, session, id, baseMd5, at, ...of } } of found.sort((a, b) => a.draft.at - b.draft.at)) {
+            const stamp = newStamp();
+            // Later than anything that page had queued.
+            const taken = id.startsWith('local-') && (await this.store.edit('outbox', id, (op) => (op && (op.session === session || lineage.includes(fingerprint(op.text))) ? { ...op, text, session, stamp, made: at } : undefined)));
+            if (!taken) await this.store.set('outbox', `save:${id}:${session}`, { type: 'save', id, baseMd5, text, lineage, session, stamp, at, ...of });
+            // What it was made from is in it.
+            for (const { key: older, value } of await this.store.all('outbox')) {
+                if (value.id === id && value.stamp !== stamp && value.type === 'save' && lineage.includes(fingerprint(value.text))) await this.dropQueued(older, value.stamp);
+            }
+            await this.store.del('listings', key);
+        }
     }
 
     // ---- Filtering ---------------------------------------------------------

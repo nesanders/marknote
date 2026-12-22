@@ -193,6 +193,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
     const [extra, setExtra] = useState(settings.extraNotebooks.join('\n'));
     const [editClient, setEditClient] = useState(false);
     const [copied, setCopied] = useState(false);
+    const mayLeave = () => !library.pending || confirm(`${library.pending} change(s) have not been uploaded yet and will be lost. Sign out anyway?`);
     const setupLink = `${Auth.redirectUri()}#setup=${encodeURIComponent(Auth.clientId())}`;
     const saveFolders = () => {
         const extraNotebooks = extra.split('\n').map((l) => l.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
@@ -254,10 +255,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                 <h3>Google account</h3>
                 <p>{account ? <>Signed in as <strong>{account}</strong>.</> : 'Signed in.'}</p>
                 <div class="row wrap">
-                    <button onClick={() => {
-                        if (library.pending && !confirm(`${library.pending} change(s) have not been uploaded yet and will be lost. Sign out anyway?`)) return;
-                        onSignOut();
-                    }}>Sign Out</button>
+                    <button onClick={() => mayLeave() && onSignOut()}>Sign Out</button>
                     <button disabled={library.pending > 0} title={library.pending ? 'Upload waiting changes first' : ''} onClick={async () => {
                         await library.store.clear();
                         location.reload();
@@ -281,6 +279,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                     <div class="row wrap">
                         <button onClick={() => setEditClient(true)}>Change Client ID…</button>
                         <button class="danger" onClick={() => {
+                            if (!mayLeave()) return;
                             onSignOut();
                             Auth.setClientId('');
                             location.reload();
@@ -810,7 +809,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
 
     // ---- layout ----
     const status = !library.online ? { icon: 'offline', text: 'Offline — showing the copy on this device' }
-        : library.pending ? { icon: 'cloud', text: `${library.pending} change(s) waiting to upload` } : null;
+        : library.pending ? { icon: 'cloud', text: `${library.pending} change(s) waiting to upload${library.flushError ? ` (${library.flushError})` : ''}` } : null;
 
     const sidebar = (
         <nav class="sidebar" aria-label="Notebooks">

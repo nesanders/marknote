@@ -136,15 +136,18 @@ const begins = (g, h) => g.from === h.from && g.to === h.to && Boolean(squash(h.
  * Three-way merge: the hunks of theirs (base → theirs) to apply to ours,
  * in ours' coordinates, ascending. Their hunks that clash with one of ours
  * are dropped (ours wins), and those ours already has are skipped. Insertions
- * at the same point keep theirs first.
+ * at the same point keep theirs first. onClash is called for each one dropped.
  */
-export function theirsOnto(base, ours, theirs) {
+export function theirsOnto(base, ours, theirs, onClash = () => {}) {
     const mine = diff(base, ours, { words: true });
     const yours = diff(base, theirs, { words: true });
     const out = [];
     for (const h of yours) {
         if (mine.some((g) => same(g, h) || begins(g, h))) continue;
-        if (mine.some((g) => clash(g, h))) continue;
+        if (mine.some((g) => clash(g, h))) {
+            onClash(h);
+            continue;
+        }
         // Shift by our hunks before it (an insertion of ours at the same point goes after theirs).
         let shift = 0;
         for (const g of mine) {

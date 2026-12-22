@@ -27,6 +27,7 @@ import { publish, syncNote, unlink, linkOf, docUrl, rebaseResult } from '../gdoc
 import { theirsOnto } from '../gdocs/diff.js';
 
 const SAVE_DELAY = 1200;
+const DRAFT_DELAY = 400;
 
 const TABS = { format: 'Format', lists: 'Lists', insert: 'Insert', review: 'Review' };
 
@@ -63,7 +64,9 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
     const pending = useRef(null); // body waiting to be saved
+    const base = useRef(null); // the library's text that the text on screen was made from (its body)
     const timer = useRef(null);
+    const draftTimer = useRef(null);
     const viewRef = useRef(null);
     const pendingFind = useRef(false); // Search pressed while reading: open it once the editor is there
     const [styleOpen, setStyleOpen] = useState(false);
@@ -188,6 +191,11 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         }
     };
 
+    const show = (full) => {
+        setText(full);
+        base.current = FM.split(full).body;
+    };
+
     // Load (or reload when the note changes underneath, e.g. after a refresh).
     // Not while there is typing not saved yet. (A refresh never changes the
     // text of a note with a save on its way: library.applyListing.)
@@ -196,12 +204,12 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         const current = library.text(item.id);
         setError('');
         if (current !== undefined) {
-            if (!pending.current) setText(current);
+            if (!pending.current) show(current);
         } else if (library.isLockedNote(item.id)) {
             setText(undefined);
             setEditing(false);
         } else {
-            library.readNote(item.id).then((t) => alive && setText(t))
+            library.readNote(item.id).then((t) => alive && !pending.current && show(t))
                 .catch((e) => alive && (e instanceof LockedError ? (setText(undefined), setEditing(false)) : setError(e.message)));
         }
         return () => {
@@ -217,27 +225,21 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (body === null || body === undefined) return;
         pending.current = null;
         const release = () => pending.current === null && library.typing.delete(item.id);
-        // Front matter may have changed meanwhile (tags, icon): join with the latest.
-        const latest = FM.split(library.text(item.id) ?? '');
-        const full = FM.join(latest.raw, body);
+        const edit = asEdit(body);
+        base.current = body;
         setStatus('Saving…');
         try {
-            const saving = library.saveNote(item.id, full);
+            const saving = library.saveNote(item.id, edit.full, edit);
             release(); // (from here on the save itself keeps a refresh away)
             const r = await saving;
-            if (r.merged) {
-                takeMerge(body);
-                setStatus('Saved');
-                toast('This note was also changed on another device: both changes are in it now.');
-            } else if (r.conflictCopy) {
-                setStatus('Saved');
-                toast(conflictMessage(r.conflictCopy), 'warning');
-            } else if (r.queued) {
-                setStatus('Saved on this device; will upload when online');
-            } else {
-                setStatus('Saved');
-            }
+            if (r.superseded) return; // a later one says how it went
+            if (r.merged) takeMerge();
+            report(r);
+            setStatus(r.queued ? `Saved on this device; will upload ${r.error ? 'later' : 'when online'}` : 'Saved');
         } catch (e) {
+            // (Not even on this device: it stays here, to be saved with the next change.)
+            const now = library.text(item.id);
+            if (now !== undefined) base.current = FM.split(now).body;
             pending.current ??= body;
             library.typing.add(item.id);
             setStatus('');
@@ -246,18 +248,40 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     };
 
     /**
+     * A body as {full, from} for the library: its front matter may have changed
+     * meanwhile (tags, icon), so that is the latest; and so may the text (a
+     * merge), so `from` says what this one was made from.
+     */
+    const asEdit = (body) => {
+        const latest = FM.split(library.text(item.id) ?? '');
+        return { full: FM.join(latest.raw, body), from: base.current === null || base.current === latest.body ? undefined : FM.join(latest.raw, base.current) };
+    };
+
+    /** What the user should know about a save. */
+    const report = (r) => {
+        if (r.merged) toast('This note was also changed on another device: both changes are in it now.');
+        if (r.conflictCopy) toast(conflictMessage(r.conflictCopy), 'warning');
+        if (r.recreated) toast('This note was deleted on another device. What you wrote is kept: the note is back on Google Drive.', 'warning');
+        if (r.error) toast(`Not on Google Drive yet: ${r.error} The change is kept on this device.`, 'error');
+    };
+
+    /**
      * A save came back merged with another device's edit: their changes go
      * into the editor as edits (the caret and anything typed since stay).
      */
-    const takeMerge = (savedBody) => {
+    const takeMerge = () => {
         const merged = library.text(item.id);
+        if (merged === undefined) return;
+        const { body } = FM.split(merged);
         const view = viewRef.current;
-        if (view) {
+        let whole = true; // everything of theirs is on screen
+        if (view && base.current !== null) {
             const doc = view.state.doc.toString();
-            const changes = theirsOnto(savedBody, doc, FM.split(merged ?? '').body).map((h) => ({ from: h.from, to: h.to, insert: h.text }));
+            const changes = theirsOnto(base.current, doc, body, () => (whole = false)).map((h) => ({ from: h.from, to: h.to, insert: h.text }));
             if (changes.length) view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
         }
-        if (!pending.current && merged !== undefined) setText(merged);
+        if (whole) base.current = body; // (else the next save sorts it out: nothing of theirs counts as deleted here)
+        if (!pending.current) setText(merged);
     };
 
     // Save when leaving the note, the editor, or the page (or before a version is restored).
@@ -272,6 +296,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             library.removeEventListener('before-lock', away);
             library.removeEventListener('flush', away);
             document.removeEventListener('visibilitychange', away);
+            clearTimeout(draftTimer.current);
+            draftTimer.current = null;
             flush();
         };
     }, [item.id]);
@@ -290,6 +316,13 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         setStatus('Editing…');
         clearTimeout(timer.current);
         timer.current = setTimeout(flush, SAVE_DELAY);
+        // Until then (and with someone typing on and on), kept on this device in case the page goes away.
+        draftTimer.current ??= setTimeout(() => {
+            draftTimer.current = null;
+            if (pending.current === null) return;
+            const edit = asEdit(pending.current);
+            library.keepDraft(item.id, edit.full, edit);
+        }, DRAFT_DELAY);
     };
 
     const html = useMemo(() => (editing || text === undefined ? '' : renderMarkdown(split.body)), [split.body, editing, text]);
@@ -303,17 +336,13 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     }, [html, editing, revision]);
 
     // Saves a body changed in the rendered view (ticks, to-do edits).
-    const saveBody = (body) => saveFull(FM.join(split.raw, body)).catch(() => {}); // (already toasted)
-    const saveFull = async (full) => {
-        setText(full);
+    const saveBody = (body) => saveFull(FM.join(split.raw, body), text).catch(() => {}); // (already toasted)
+    const saveFull = async (full, from = undefined) => {
+        show(full);
         try {
-            const r = await library.saveNote(item.id, full);
-            if (r.merged) {
-                setText(library.text(item.id));
-                toast('This note was also changed on another device: both changes are in it now.');
-            } else if (r.conflictCopy) {
-                toast(conflictMessage(r.conflictCopy), 'warning');
-            }
+            const r = await library.saveNote(item.id, full, { from });
+            if (r.merged) show(library.text(item.id) ?? full);
+            report(r);
             return r;
         } catch (err) {
             toast(`Could not save: ${err.message}`, 'error');

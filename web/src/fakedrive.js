@@ -4,7 +4,7 @@
 // In-memory stand-in for DriveApi: demo mode (?demo) and tests. Same methods,
 // same file shapes, no network.
 
-import { FOLDER } from './drive.js';
+import { DriveError, FOLDER } from './drive.js';
 import { localToday, addDays } from './todo.js';
 
 function hash(text) {
@@ -50,8 +50,7 @@ export class FakeDrive {
         return { ...rest };
     }
 
-    add(parentId, name, mimeType, content, created) {
-        const id = 'f' + this.next++;
+    add(parentId, name, mimeType, content, created, id = 'f' + this.next++) {
         const now = new Date().toISOString();
         const node = { id, name, mimeType, parents: [parentId], trashed: false, createdTime: created ?? now, modifiedTime: now };
         if (mimeType !== FOLDER) {
@@ -65,7 +64,7 @@ export class FakeDrive {
 
     live(id) {
         const node = this.nodes.get(id);
-        if (!node || node.trashed) throw new Error('Google Drive: File not found');
+        if (!node || node.trashed) throw new DriveError('File not found', 404);
         return node;
     }
 
@@ -133,13 +132,20 @@ export class FakeDrive {
 
     async getMeta(fileId) {
         await this.tick();
-        return this.view(this.live(fileId));
+        const node = this.nodes.get(fileId); // (Drive also tells about files in its trash)
+        return { ...this.view(node ?? this.live(fileId)), trashed: node.trashed };
     }
 
-    async createFile(parentId, name, text, mimeType = 'text/markdown') {
+    async generateIds(count) {
+        await this.tick();
+        return Array.from({ length: count }, () => 'f' + this.next++);
+    }
+
+    async createFile(parentId, name, text, mimeType = 'text/markdown', id = undefined) {
         await this.tick();
         this.live(parentId);
-        return this.view(this.add(parentId, name, mimeType, text));
+        if (id && this.nodes.has(id)) throw new DriveError('A file already exists with the provided ID.', 409);
+        return this.view(this.add(parentId, name, mimeType, text, undefined, id));
     }
 
     async updateFile(fileId, text) {
