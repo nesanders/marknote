@@ -20,11 +20,13 @@ class CardWidget extends WidgetType {
     }
     toDOM(view) {
         const el = document.createElement('div');
-        el.className = 'cm-action';
+        el.className = 'cm-action-host'; // room around the card (no margins: heights.js)
+        const box = el.appendChild(document.createElement('div'));
+        box.className = 'cm-action';
         const env = this.get();
         const card = parseCardLine(this.line);
         if (!env || !card) return el;
-        el._card = mountCard(el, {
+        el._card = mountCard(box, {
             library: env.library,
             ctx: env.ctx,
             card,
