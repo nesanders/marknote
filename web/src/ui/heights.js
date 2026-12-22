@@ -10,8 +10,9 @@
 // high as the window by default, which hid the changes in a short note: the
 // theme in Editor.jsx turns that off.)
 //
-// Blocks in the editor must not have vertical margins either (padding is
-// fine): margins are in no block's height.
+// Margins are in no block's height either: app.css (".cm-content > *") takes
+// them off every block in the editor and keeps the ones inside it there. For
+// room around a block, use padding.
 
 import { ViewPlugin } from '@codemirror/view';
 

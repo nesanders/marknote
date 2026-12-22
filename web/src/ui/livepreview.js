@@ -95,19 +95,22 @@ class RenderedWidget extends WidgetType {
         } else if (this.kind === 'hr') {
             el.appendChild(document.createElement('hr'));
         } else if (this.kind === 'attachment-empty') {
-            fillEmptyCard(el);
+            // The card in a box with the room around it (no margins: heights.js).
+            const card = el.appendChild(document.createElement('div'));
+            fillEmptyCard(card);
             el.addEventListener('dragover', (e) => {
-                if (e.dataTransfer?.types?.includes('Files')) el.classList.add('drop-target');
+                if (e.dataTransfer?.types?.includes('Files')) card.classList.add('drop-target');
             });
-            el.addEventListener('dragleave', () => el.classList.remove('drop-target'));
-            el.addEventListener('drop', () => el.classList.remove('drop-target'));
+            el.addEventListener('dragleave', () => card.classList.remove('drop-target'));
+            el.addEventListener('drop', () => card.classList.remove('drop-target'));
         } else if (this.kind === 'attachment') {
             el.title = '';
-            fillAttachmentCard(el, this.extra.name, {});
+            const card = el.appendChild(document.createElement('div'));
+            fillAttachmentCard(card, this.extra.name, {});
             const resolve = this.extra.resolve;
             Promise.resolve(resolve ? resolve(this.source) : { missing: this.source })
                 .then((info) => {
-                    fillAttachmentCard(el, this.extra.name, info);
+                    fillAttachmentCard(card, this.extra.name, info);
                     after();
                 }).catch(() => {});
         } else if (this.kind === 'image') {
