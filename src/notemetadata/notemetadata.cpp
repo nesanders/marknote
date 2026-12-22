@@ -38,7 +38,7 @@ NoteMetadata::NoteMetadata(QObject *parent)
 {
     // Unlocking or locking a notebook changes what its notes reveal.
     connect(Vaults::instance(), &Vaults::changed, this, [this]() {
-        m_cache.clear();
+        forget({});
         m_bodyCache.clear();
         ++m_revision;
         Q_EMIT revisionChanged();
@@ -69,18 +69,45 @@ FrontMatter::Meta NoteMetadata::metaForFile(const QString &filePath) const
     if (!info.isFile()) {
         return {};
     }
-    auto it = m_cache.constFind(filePath);
-    if (it != m_cache.constEnd() && it->modified == info.lastModified() && it->size == info.size()) {
-        return it->meta;
+    return metaForFile(filePath, FrontMatter::fileModified(info), info.size());
+}
+
+FrontMatter::Meta NoteMetadata::metaForFile(const QString &filePath, qint64 modified, qint64 size) const
+{
+    int forgotten;
+    {
+        QMutexLocker lock(&m_mutex);
+        forgotten = m_forgotten;
+        const auto it = m_cache.constFind(filePath);
+        if (it != m_cache.constEnd() && it->modified == modified && it->size == size) {
+            return it->meta;
+        }
     }
     CacheEntry entry;
-    entry.modified = info.lastModified();
-    entry.size = info.size();
-    // Encrypted notes: their real metadata once unlocked, nothing while locked.
-    const QString text = NoteIO::readText(filePath);
-    entry.meta = FrontMatter::parse(FrontMatter::split(text).raw);
-    m_cache.insert(filePath, entry);
+    entry.modified = modified;
+    entry.size = size;
+    // The head of the file is enough, whatever the note's length.
+    entry.meta = FrontMatter::parse(FrontMatter::readRawFromFile(filePath));
+    if (entry.meta.encrypted) {
+        // Encrypted notes: their real metadata once unlocked, nothing while locked.
+        entry.meta = FrontMatter::parse(FrontMatter::split(NoteIO::readText(filePath)).raw);
+    }
+    QMutexLocker lock(&m_mutex);
+    if (forgotten == m_forgotten) { // (else its notebook may have been unlocked while it was read as locked)
+        m_cache.insert(filePath, entry);
+    }
     return entry.meta;
+}
+
+void NoteMetadata::forget(const QString &path)
+{
+    QMutexLocker lock(&m_mutex);
+    ++m_forgotten;
+    if (path.isEmpty()) {
+        m_cache.clear();
+    } else {
+        m_cache.remove(path);
+    }
 }
 
 QDateTime NoteMetadata::createdForFile(const QString &filePath) const
@@ -128,7 +155,7 @@ bool NoteMetadata::editFrontMatter(const QString &filePath, const std::function<
 
 void NoteMetadata::bump(const QString &path)
 {
-    m_cache.remove(path);
+    forget(path);
     ++m_revision;
     Q_EMIT metadataChanged(path);
     Q_EMIT revisionChanged();
@@ -205,7 +232,7 @@ void NoteMetadata::endRewrite(const QStringList &changedNotes)
     QList<QUrl> urls;
     for (const QString &path : changedNotes) {
         urls << QUrl::fromLocalFile(path);
-        m_cache.remove(path);
+        forget(path);
         m_bodyCache.remove(path);
     }
     ++m_revision;
@@ -216,7 +243,7 @@ void NoteMetadata::endRewrite(const QStringList &changedNotes)
 void NoteMetadata::filesChanged(const QStringList &paths)
 {
     for (const QString &path : paths) {
-        m_cache.remove(path);
+        forget(path);
         m_bodyCache.remove(path);
         if (path.endsWith(u"/.directory"_s)) {
             const QString folder = QFileInfo(path).absolutePath();
@@ -304,31 +331,48 @@ QString displayName(const QString &fileName)
 }
 } // namespace
 
-QStringList NoteMetadata::folderOrder(const QString &folderPath) const
+const NoteMetadata::Order &NoteMetadata::orderOf(const QString &folder) const
 {
-    const QString folder = QDir::cleanPath(folderPath);
     auto it = m_orderCache.constFind(folder);
     if (it != m_orderCache.constEnd()) {
         return *it;
     }
-    QStringList order;
+    QStringList names;
     const QString dotDirectory = folder + u"/.directory"_s;
     if (QFile::exists(dotDirectory)) {
         const KConfig config(dotDirectory, KConfig::SimpleConfig);
-        order = config.group(QString::fromLatin1(desktopGroup)).readEntry(orderKey, QStringList());
+        names = config.group(QString::fromLatin1(desktopGroup)).readEntry(orderKey, QStringList());
     }
-    m_orderCache.insert(folder, order);
-    return order;
+    return rememberOrder(folder, names);
+}
+
+const NoteMetadata::Order &NoteMetadata::rememberOrder(const QString &folder, const QStringList &names) const
+{
+    Order order;
+    order.names = names;
+    order.places.reserve(names.size());
+    for (int i = int(names.size()) - 1; i >= 0; --i) {
+        order.places.insert(names.at(i), i); // (backwards: the first of a name listed twice counts)
+    }
+    return *m_orderCache.insert(folder, order);
+}
+
+QStringList NoteMetadata::folderOrder(const QString &folderPath) const
+{
+    return orderOf(QDir::cleanPath(folderPath)).names;
 }
 
 QString NoteMetadata::manualSortKey(const QString &filePath) const
 {
-    const QFileInfo info(filePath);
-    const qsizetype index = folderOrder(info.absolutePath()).indexOf(info.fileName());
-    if (index >= 0) {
-        return QString::number(index).rightJustified(6, u'0');
+    // Asked for every comparison while a list is sorted: string work only.
+    const qsizetype slash = filePath.lastIndexOf(u'/');
+    const QString name = filePath.mid(slash + 1);
+    const Order &order = orderOf(QDir::cleanPath(filePath.left(slash)));
+    const auto place = order.places.constFind(name);
+    if (place != order.places.constEnd()) {
+        return QString::number(*place).rightJustified(6, u'0');
     }
-    return u"~"_s + displayName(info.fileName()).toLower();
+    return u"~"_s + displayName(name).toLower();
 }
 
 bool NoteMetadata::writeOrder(const QString &folder, const QStringList &order)
@@ -337,7 +381,7 @@ bool NoteMetadata::writeOrder(const QString &folder, const QStringList &order)
     KConfigGroup group = config.group(QString::fromLatin1(desktopGroup));
     group.writeEntry(orderKey, order);
     const bool ok = config.sync();
-    m_orderCache.insert(folder, order);
+    rememberOrder(folder, order);
     ++m_revision;
     Q_EMIT orderChanged(folder);
     Q_EMIT revisionChanged();
@@ -437,12 +481,12 @@ bool NoteMetadata::noteContains(const QString &filePath, const QString &text) co
         return false;
     }
     auto it = m_bodyCache.constFind(path);
-    if (it == m_bodyCache.constEnd() || it->modified != info.lastModified() || it->size != info.size()) {
+    if (it == m_bodyCache.constEnd() || it->modified != FrontMatter::fileModified(info) || it->size != info.size()) {
         if (info.size() > 4 * 1024 * 1024) {
             return false; // a stray huge file must not stall filtering
         }
         BodyEntry entry;
-        entry.modified = info.lastModified();
+        entry.modified = FrontMatter::fileModified(info);
         entry.size = info.size();
         // Locked encrypted notes have no searchable text.
         entry.lowerBody = FrontMatter::split(NoteIO::readText(path)).body.toLower();
@@ -460,8 +504,9 @@ QVariantList NoteMetadata::tagsInNotebook(const QString &notebookPath) const
     QMap<QString, int> counts;
     QDirIterator it(root, {u"*.md"_s}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
-        const QString file = it.next();
-        for (const QString &tag : metaForFile(file).tags) {
+        const QFileInfo file = it.nextFileInfo();
+        const QStringList tags = metaForFile(file.filePath(), FrontMatter::fileModified(file), file.size()).tags;
+        for (const QString &tag : tags) {
             counts[tag] += 1;
         }
     }

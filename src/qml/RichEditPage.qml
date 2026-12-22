@@ -56,9 +56,7 @@ EditPage {
     function takeGoogleShare(): void {
         const want = EditorActions.pendingGoogleShare;
         if (!want) return;
-        let mine = root.noteFullPath.toString();
-        if (mine.startsWith("file://")) mine = mine.substring(7);
-        if (mine !== want) return;
+        if (root.noteFullPath.toString() !== notesSearchModel.urlOf(want).toString()) return;
         EditorActions.pendingGoogleShare = "";
         if (!Config.showReview) {
             Config.showReview = true;
@@ -119,25 +117,10 @@ EditPage {
         }
     }
 
-    Timer {
-        id: saveTimer
-        repeat: false
-        interval: 1000
-        onTriggered: {
-            if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-                root.activeTextArea.flushTimer();
-            }
-            // The page can outlive the note it edits. Save to the file the model was loaded from.
-            if (root.document.fileUrl.toString().length > 0) {
-                root.document.saveAs(root.document.fileUrl);
-                root.saved = true;
-            }
-        }
-    }
-
     // Comments and suggested edits (docs/review.md): the review panel lives
     // in the block view; its actions start here.
-    Component.onCompleted: EditorActions.reviewPage = root
+    onVisibleChanged: if (visible) EditorActions.reviewPage = root
+    Component.onCompleted: if (visible) EditorActions.reviewPage = root
     readonly property var reviewPanel: root.mainContentItem ? root.mainContentItem.reviewPanel : null
 
     function suggestingHint(): void {
@@ -175,13 +158,11 @@ EditPage {
     Connections {
         target: CommandManager
         function onCanUndoChanged() {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
         }
         // Every edit, not only the first one, schedules a save.
         function onContentChanged() {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
         }
         function onInternalLinkActivated(noteName) {
             root.openNoteByName(noteName);
@@ -194,23 +175,20 @@ EditPage {
         if (EditorActions.reviewPage === root) {
             EditorActions.reviewPage = null;
         }
-        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-            root.activeTextArea.flushTimer();
-        }
-        if (!root.saved && root.document.fileUrl.toString().length > 0) {
-            root.document.saveAs(root.document.fileUrl);
-            root.saved = true;
+        if (!root.saved) {
+            root.leaveNote();
         }
     }
 
+    // For opening a note by its name, and for new sub-pages: read when that
+    // happens (their paths are set then), not kept up with the disk all the time.
     NoteBooksModel {
         id: allNotebooksModel
-        storagePath: Config.storage
     }
 
     NotesModel {
         id: notesSearchModel
-        path: NavigationController.notebookPath
+        path: ""
     }
 
     function normalizeNoteName(name: string): string {
@@ -228,6 +206,7 @@ EditPage {
         if (NavigationController.notebookPath.length > 0) {
             return NavigationController.notebookPath;
         }
+        allNotebooksModel.storagePath = Config.storage;
         if (allNotebooksModel.rowCount() === 0) {
             return "";
         }
@@ -240,6 +219,7 @@ EditPage {
         if (!normalized) {
             return "";
         }
+        allNotebooksModel.storagePath = Config.storage;
         const total = allNotebooksModel.rowCount();
         for (let i = 0; i < total; i++) {
             const idx = allNotebooksModel.index(i, 0);
@@ -247,8 +227,7 @@ EditPage {
             if (!notebookPath) {
                 continue;
             }
-            notesSearchModel.path = notebookPath;
-            if (notesSearchModel.noteExists(normalized)) {
+            if (notesSearchModel.existsIn(notesSearchModel.urlOf(notebookPath), normalized, false)) {
                 return notebookPath;
             }
         }
@@ -277,8 +256,8 @@ EditPage {
         if (NavigationController.notebookPath !== targetNotebookPath) {
             NavigationController.notebookPath = targetNotebookPath;
         }
-        notesSearchModel.path = targetNotebookPath;
-        if (!notesSearchModel.noteExists(normalized)) {
+        if (!notesSearchModel.existsIn(notesSearchModel.urlOf(targetNotebookPath), normalized, false)) {
+            notesSearchModel.path = targetNotebookPath;
             notesSearchModel.addNote(normalized);
         }
         NavigationController.notePath = normalized + ".md";
@@ -431,13 +410,7 @@ EditPage {
 
     function createSubPageAndLink(title: string): void {
         // This note is saved first, so it and its new sub-pages folder agree.
-        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-            root.activeTextArea.flushTimer();
-        }
-        if (root.document.fileUrl.toString().length > 0) {
-            root.document.saveAs(root.document.fileUrl);
-            root.saved = true;
-        }
+        root.saveNow();
         if (notesSearchModel.path !== NavigationController.notebookPath) {
             notesSearchModel.path = NavigationController.notebookPath;
         }
@@ -612,7 +585,7 @@ EditPage {
         onSaved: imagePath => {
             if (imagePath.toString().length > 0) {
                 // Saved next to the note: link it relatively.
-                const link = NoteMetadata.imageLink(root.noteFullPath, "file://" + imagePath, NavigationController.notebookPath);
+                const link = NoteMetadata.imageLink(root.noteFullPath, notesSearchModel.urlOf(imagePath), NavigationController.notebookPath);
                 if (link.length > 0) {
                     restoreInsertTargetAndInsert(`![](${link})`);
                 }
@@ -1130,8 +1103,7 @@ EditPage {
             }
         }
         function onTextChanged(): void {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
             if (root.activeTextArea) {
                 // (The caret moved before the text changed: both are current here.)
                 root.completeEmoji(root.activeTextArea, root.activeTextArea.length);
@@ -1813,8 +1785,8 @@ EditPage {
         }
 
         anchors {
-            bottom: parent.bottom
-            right: parent.right
+            bottom: parent?.bottom
+            right: parent?.right
 
             rightMargin: defaultSpacing
             bottomMargin: defaultSpacing

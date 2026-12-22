@@ -15,11 +15,15 @@
 // deletes the Docs it made.
 
 import { readFileSync, writeFileSync } from 'node:fs';
+import { DriveApi } from '../src/drive.js';
+import { FakeDrive } from '../src/fakedrive.js';
 import { DocsApi } from '../src/gdocs/docsapi.js';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
+import { PictureFiles, TEMPORARY } from '../src/gdocs/picturefiles.js';
 import { publish, syncNote, linkOf } from '../src/gdocs/sync.js';
 import * as Review from '../src/review.js';
 import { replay } from './gdocs-cases.js';
+import { png } from './png.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const fake = process.argv.includes('--fake');
@@ -41,6 +45,8 @@ async function signIn() {
 
 const token = fake ? null : await signIn();
 const real = fake ? new FakeDocs() : new DocsApi(() => token);
+const drive = fake ? new FakeDrive() : new DriveApi(() => token);
+if (fake) drive.docs = real;
 const log = [];
 const timed = (name) => async (...args) => {
     const t = performance.now();
@@ -83,8 +89,8 @@ async function endOf(docId) {
     const { content } = (await api.get(docId)).tabs[0].documentTab.body;
     return content[content.length - 1].endIndex - 1;
 }
-async function start(note) {
-    const r = await publish(note, 'Marknote live test (safe to delete)', api);
+async function start(note, pictures = undefined) {
+    const r = await publish(note, 'Marknote live test (safe to delete)', api, { pictures });
     made.push(linkOf(r.text).docId);
     return { text: r.text, docId: linkOf(r.text).docId };
 }
@@ -199,6 +205,78 @@ try {
         const t = await settle(text);
         same([bodyOf(t), await paragraphs(docId)], ['One.\n\nTwo.\n', before], '[note, Doc]');
     });
+    // Pictures: each file has its own shape, by which it is known in the Doc.
+    const SHAPES = { 'wide.png': [1600, 400], 'tall.png': [100, 200], 'square.png': [64, 64], 'other.png': [90, 60] };
+    const files = new PictureFiles(drive, api);
+    const album = (sums = {}) => files.for((src) => (SHAPES[src] ? { md5: sums[src] ?? src, blob: async () => png(...SHAPES[src]) } : null), async (b) => `data:image/png;base64,${b.toString('base64')}`);
+    const inDoc = async (docId) => {
+        const tab = (await api.get(docId)).tabs[0].documentTab;
+        const name = (id) => {
+            const { width, height } = tab.inlineObjects[id].inlineObjectProperties.embeddedObject.size;
+            return Object.entries(SHAPES).find(([, [w, h]]) => Math.abs((width.magnitude / height.magnitude) / (w / h) - 1) < 0.03)?.[0] ?? '?';
+        };
+        return tab.body.content.filter((c) => c.paragraph).map((c) => c.paragraph.elements.map((e) => (e.inlineObjectElement ? `<${name(e.inlineObjectElement.inlineObjectId)}>` : e.textRun?.content ?? '')).join('')).join('');
+    };
+    const settled = async (text, pictures, what = '') => {
+        let r;
+        for (let i = 0; i < 3; ++i) text = (r = await syncNote(text, api, { pictures })).text;
+        same([r.status, r.noteChanged, r.docChanged], ['synced', false, false], `the third sync${what}: [status, note changed, Doc changed]`);
+        return text;
+    };
+    const onFake = (text) => (fake ? text.replace(/<[a-z?]+(\.png)?>/g, '<>') : text); // (the fake does not measure pictures)
+    const shows = async (docId, want, what) => same(onFake(await inDoc(docId)), onFake(want), what);
+    step('pictures: publishing, adding, moving and deleting them in the note', async () => {
+        const pictures = album();
+        const note = '# Trip\n\nThe beach:\n\n![](wide.png)\n\n- one ![x](square.png) two\n\nLast words.\n';
+        let { text, docId } = await start(note, pictures);
+        await shows(docId, 'Trip\nThe beach:\n<wide.png>\none <square.png> two\nLast words.\n', 'the Doc');
+        text = await settled(text, pictures);
+        same(bodyOf(text), note, 'the note');
+        text = await settled(text.replace('![](wide.png)\n\n', '').replace('Last words.', 'Last ![](tall.png) words.\n\n![](wide.png)'), pictures, ' after editing');
+        await shows(docId, 'Trip\nThe beach:\none <square.png> two\nLast <tall.png> words.\n<wide.png>\n', 'the Doc after editing');
+        text = await settled(text.replace(' ![x](square.png)', ''), pictures, ' after deleting');
+        await shows(docId, 'Trip\nThe beach:\none two\nLast <tall.png> words.\n<wide.png>\n', 'the Doc after deleting');
+        text = await settled(text, album({ 'wide.png': 'changed' }), ' after changing the file');
+        await shows(docId, 'Trip\nThe beach:\none two\nLast <tall.png> words.\n<wide.png>\n', 'the Doc after changing the file');
+    });
+    step('pictures: deleted in the Doc, cut and pasted there, and added by others', async () => {
+        const pictures = album();
+        let { text, docId } = await start('One.\n\n![](wide.png)\n\n![](tall.png)\n\nLast words.\n', pictures);
+        text = await settled(text, pictures);
+        const objects = async () => (await api.get(docId)).tabs[0].documentTab;
+        const first = async () => (await objects()).body.content.flatMap((c) => c.paragraph?.elements ?? []).find((e) => e.inlineObjectElement);
+        let e = await first();
+        const address = (await objects()).inlineObjects[e.inlineObjectElement.inlineObjectId].inlineObjectProperties.embeddedObject.imageProperties.contentUri;
+        await api.batchUpdate(docId, [{ deleteContentRange: { range: { startIndex: e.startIndex, endIndex: e.startIndex + 2 } } }]);
+        text = await settled(text, pictures, ' after cutting');
+        same(bodyOf(text), 'One.\n\n![](tall.png)\n\nLast words.\n', 'the note after cutting');
+        await api.batchUpdate(docId, [{ insertInlineImage: { location: { index: await endOf(docId) }, uri: address } }]);
+        text = await settled(text, pictures, ' after pasting');
+        same(bodyOf(text), 'One.\n\n![](tall.png)\n\nLast words.![](wide.png)\n', 'the note after pasting');
+        // Someone else's.
+        const others = album();
+        const uri = (await others.upload(['other.png'])).get('other.png');
+        await api.batchUpdate(docId, [{ insertInlineImage: { location: { index: 2 }, uri } }]);
+        await others.done();
+        const before = bodyOf(text);
+        text = await settled(text.replace('Last words', 'Very last words'), pictures, ' with a picture of someone else');
+        await shows(docId, 'O<other.png>ne.\n<tall.png>\nVery last words.<wide.png>\n', 'the Doc');
+        same(bodyOf(text), before.replace('Last words', 'Very last words'), 'the note');
+    });
+    for (const type of ['accept', 'reject']) {
+        step(`pictures: suggested in Marknote, ${type}ed in the Doc`, async () => {
+            const pictures = album();
+            const { text, docId } = await start('One.\n\nTwo.\n', pictures);
+            const { body, data } = Review.split(text);
+            let t = await settled(Review.join(body.replace('Two.', '{++See ![](square.png) here.++}{#s1}\n\nTwo.'), { ...data, suggestions: { s1: { author: 'Me', time: Review.now() } } }), pictures);
+            await shows(docId, 'One.\nSee <square.png> here.\nTwo.\n', 'the Doc');
+            for (const g of Object.values(Review.readData(t).data.suggestions)[0].google) await api.batchUpdate(docId, [{ [`${type}Suggestion`]: { suggestionId: g } }]);
+            t = await settled(t, pictures, ` after ${type}ing`);
+            const [note, doc] = type === 'accept' ? ['One.\n\nSee ![](square.png) here.\n\nTwo.\n', 'One.\nSee <square.png> here.\nTwo.\n'] : ['One.\n\nTwo.\n', 'One.\nTwo.\n'];
+            same(bodyOf(t), note, 'the note');
+            await shows(docId, doc, 'the Doc afterwards');
+        });
+    }
     const recorded = JSON.parse(readFileSync(new URL('../../src/autotests/data/gdocs.json', import.meta.url)));
     for (const n of cases) {
         // Google makes one suggestion of two touching ones by the same person: compare without the markers' edges.
@@ -217,6 +295,12 @@ try {
     }
     await Promise.all(steps.map(runStep));
 } finally {
+    const left = fake ? [] : await drive.oldFiles(TEMPORARY, 0); // (this account is only for this test)
+    if (left.length) {
+        ++failed;
+        console.log(`FAILED  ${left.length} temporary Docs with pictures were left behind`);
+        for (const id of left) await drive.deleteForever(id).catch(() => {});
+    }
     if (recordTo) writeFileSync(recordTo, JSON.stringify(log, null, 1));
     for (const id of fake ? [] : made) {
         const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });

@@ -66,3 +66,21 @@ test('ids and times', () => {
     assert.match(newId('c'), /^c[a-z0-9]{8}$/);
     assert.equal(now(new Date(Date.UTC(2026, 10, 30, 17, 2, 3, 456))), '2026-11-30T17:02:03Z');
 });
+
+test('editing around markers never cuts one, and what was there can be got back', async () => {
+    const { edits } = await import('./review-edits.js');
+    const wrong = [];
+    let n = 0;
+    for (const _ of edits((...a) => wrong.push(a))) ++n;
+    assert.ok(n > 5000);
+    assert.deepEqual(wrong.slice(0, 5), []);
+});
+
+test('editing around markers: the cases recorded for the desktop', () => {
+    const rec = JSON.parse(readFileSync(new URL('../../src/autotests/data/review-edits.json', import.meta.url), 'utf8'));
+    for (const [mode, i, from, to, insert, dir, text, cursor] of rec.cases) {
+        const input = rec.texts[i] + rec.data;
+        const r = mode === 'suggest' ? suggestEdit(input, from, to, insert, { author: 'Ann', time: 't', id: 'sN', dir }) : directEdit(input, from, to, insert, dir);
+        assert.deepEqual([r.text, r.cursor], [text, cursor], JSON.stringify([mode, rec.texts[i], from, to, insert, dir]));
+    }
+});

@@ -572,8 +572,13 @@ QString plain(const QString &s)
 Data readData(const QString &text)
 {
     const QList<Line> ls = lines(text);
+    int last = int(ls.size()) - 1;
+    while (last >= 0 && ls.at(last).text.trimmed().isEmpty()) {
+        --last;
+    }
     for (int i = ls.size() - 1; i >= 0; --i) {
-        if (ls.at(i).code) {
+        // The last line is the data line also below a code fence that is not closed.
+        if (ls.at(i).code && i != last) {
             continue;
         }
         const auto m = dataRe().match(ls.at(i).text);
@@ -1217,6 +1222,16 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
         } else if (m) {
             at = m->end;
         }
+        if (mode == Inside) {
+            // Replacing all of an insertion's text: the marker stays, for the new text.
+            for (SEdit &e : edits) {
+                if (e.text.isEmpty() && e.start == m->start && e.end == m->end) {
+                    e.start = m->from;
+                    e.end = m->to;
+                    at = m->from;
+                }
+            }
+        }
         if (inCode(at)) {
             mode = Direct;
         }
@@ -1277,12 +1292,9 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     } else {
         edits << *insertEdit;
     }
-    // Later first; at the same point, an insertion before the others.
+    // Later first: a deletion before what is inserted where it starts.
     std::stable_sort(edits.begin(), edits.end(), [](const SEdit &a, const SEdit &b) {
-        if (a.start != b.start) {
-            return a.start > b.start;
-        }
-        return a.end == a.start && b.end != b.start;
+        return a.start != b.start ? a.start > b.start : a.end > b.end;
     });
     QString out = body;
     for (const SEdit &e : std::as_const(edits)) {
@@ -1306,6 +1318,25 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
     }
     from = std::clamp(from, 0, int(body.size()));
     to = std::clamp(to, 0, int(body.size()));
+    const QList<Mark> marks = parseMarks(body);
+    const auto isSyntax = [&](int p) {
+        for (const Mark &m : marks) {
+            if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!insert.isEmpty() && from < to) {
+        // Only syntax selected: nothing people see is replaced.
+        bool seen = false;
+        for (int p = from; p < to && !seen; ++p) {
+            seen = !isSyntax(p);
+        }
+        if (!seen) {
+            from = to = forward ? to : from;
+        }
+    }
     if (insert.contains(u'\n')) {
         QString cleaned = insert;
         cleaned.remove(u'\r');
@@ -1325,20 +1356,11 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
         }
         return r;
     }
-    const QList<Mark> marks = parseMarks(body);
     // Innermost first (shortest).
     QList<Mark> bySize = marks;
     std::stable_sort(bySize.begin(), bySize.end(), [](const Mark &a, const Mark &b) {
         return (a.end - a.start) < (b.end - b.start);
     });
-    const auto isSyntax = [&](int p) {
-        for (const Mark &m : marks) {
-            if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
-                return true;
-            }
-        }
-        return false;
-    };
     if (from == to) {
         // Typing: out of any syntax (the innermost marker decides).
         int pos = from;

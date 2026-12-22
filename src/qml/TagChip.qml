@@ -53,11 +53,14 @@ Controls.AbstractButton {
                 font.pointSize: Kirigami.Theme.smallFont.pointSize * (root.small ? 0.92 : 1)
                 color: Kirigami.Theme.textColor
             }
-            Kirigami.Icon {
-                visible: root.removable
-                source: "edit-delete-remove"
+            Loader {
+                active: root.removable
+                visible: active
                 Layout.preferredWidth: Kirigami.Units.iconSizes.small * 0.75
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small * 0.75
+                sourceComponent: Kirigami.Icon {
+                    source: "edit-delete-remove"
+                }
             }
         }
     }

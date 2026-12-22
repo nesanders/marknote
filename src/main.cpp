@@ -170,6 +170,7 @@ int main(int argc, char *argv[])
     parser.process(app);
     about.processCommandLine(&parser);
 
+    CommandManager commandManager; // before the engine: the editor's last edits go through it while the engine is taken down
     QQmlApplicationEngine engine;
     KLocalization::setupLocalizedContext(&engine);
     JsEngineMermaidRenderer::instance();
@@ -180,7 +181,6 @@ int main(int argc, char *argv[])
 
     engine.rootContext()->setContextProperty(u"appFontList"_s, QFontDatabase::families());
 
-    CommandManager commandManager;
     qmlRegisterSingletonInstance<CommandManager>("org.kde.marknote", 1, 0, "CommandManager", &commandManager);
 
 #ifdef HAVE_KRUNNER

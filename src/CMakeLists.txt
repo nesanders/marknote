@@ -86,6 +86,8 @@ ecm_add_qml_module(marknote_static
         qml/components/SlashMenuPopup.qml
         qml/components/PageChipLayer.qml
         qml/components/InlineMarkdownView.qml
+        qml/components/NearbyRows.qml
+        qml/components/NearbyRow.qml
         qml/components/TaskCheckBox.qml
         # Native menu
         qml/NativeHelpMenu.qml
@@ -170,6 +172,7 @@ ecm_add_qml_module(marknote_static
         typeahead.h typeahead.cpp
         hangrecorder.h hangrecorder.cpp
         todoblock.h todoblock.cpp
+        todomodel.h todomodel.cpp
         actionblock.h actionblock.cpp
         actionnotes.h actionnotes.cpp
         actionflow.h actionflow.cpp
@@ -183,6 +186,8 @@ ecm_add_qml_module(marknote_static
         gdocs/gdocsdoc.h gdocs/gdocsdoc.cpp
         gdocs/gdocsapi.h gdocs/gdocsapi.cpp
         gdocs/gdocsfake.h gdocs/gdocsfake.cpp
+        gdocs/gdocspictures.h gdocs/gdocspictures.cpp
+        gdocs/gdocspicturefiles.h gdocs/gdocspicturefiles.cpp
         gdocs/gdocssync.h gdocs/gdocssync.cpp
         gdocs/gdocslink.h gdocs/gdocslink.cpp
         attachments.h attachments.cpp

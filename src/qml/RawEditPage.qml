@@ -123,8 +123,7 @@ EditPage {
             }
 
             onTextChanged: {
-                root.saved = false;
-                saveTimer.restart();
+                root.edited();
             }
 
             DropArea {
@@ -173,16 +172,6 @@ EditPage {
                 }
             }
 
-            Timer {
-                id: saveTimer
-
-                repeat: false
-                interval: 1000
-                onTriggered: if (root.noteFullPath.toString().length > 0) {
-                    root.document.saveAs(root.noteFullPath);
-                    root.saved = true;
-                }
-            }
         }
     }
 

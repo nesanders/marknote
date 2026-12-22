@@ -199,6 +199,22 @@ private Q_SLOTS:
         QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
     }
 
+    // The hidden review data (comments, the Google Doc link) is not deleted with the text.
+    void selectAllLeavesTheReviewDataOut()
+    {
+        const QString data = u"<!-- marknote-review {\"v\":1} -->"_s;
+        Doc d(u"# Title\n\nOne\n\nTwo\n\n"_s + data + u'\n');
+        d.model.selectAll();
+        for (TreeItem *b : d.model.selectedBlocks()) {
+            QVERIFY(b->type() != MDOptions::ElementType::Review);
+        }
+        QVERIFY(d.model.selectedBlocks().size() >= 2);
+        d.model.selectAll(true);
+        for (TreeItem *b : d.model.selectedBlocks()) {
+            QVERIFY(b->type() != MDOptions::ElementType::Review);
+        }
+    }
+
     // Select all leaves the note's title (its first level 1 heading) out; again, it takes the title too.
     void selectAllLeavesTheTitleOut()
     {

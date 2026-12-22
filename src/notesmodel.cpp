@@ -35,6 +35,7 @@
 #include <QTextDocumentWriter>
 #include <QTextFragment>
 #include <QTextImageFormat>
+#include <QTimeZone>
 #include <QUrl>
 
 #if __has_include(<md4c-html.h>)
@@ -53,6 +54,9 @@ NotesModel::NotesModel(QObject *parent)
     if (m_nameFilters.isEmpty()) {
         m_nameFilters << u"*.md"_s;
     }
+    for (const QString &filter : std::as_const(m_nameFilters)) {
+        m_noteNames << QRegularExpression::fromWildcard(filter, Qt::CaseInsensitive);
+    }
 
     m_syncTimer->setSingleShot(true);
     m_syncTimer->setInterval(60);
@@ -70,7 +74,10 @@ NotesModel::NotesModel(QObject *parent)
         const QModelIndex idx = indexForPath(path);
         if (idx.isValid()) {
             if (Node *node = nodeFor(idx)) {
-                node->modified = QFileInfo(node->path).lastModified();
+                const QFileInfo info(node->path);
+                node->modified = FrontMatter::fileModified(info);
+                node->size = info.size();
+                node->detailsUntold = false; // told now
             }
             Q_EMIT dataChanged(idx,
                                idx,
@@ -84,12 +91,12 @@ NotesModel::~NotesModel()
     delete m_root;
 }
 
-QString NotesModel::containerOf(const Node *node)
+QString NotesModel::containerOf(const QString &path, bool isDir)
 {
-    if (node->isDir) {
-        return node->path;
+    if (isDir) {
+        return path;
     }
-    QString folder = node->path;
+    QString folder = path;
     const qsizetype dot = folder.lastIndexOf(u'.');
     if (dot > folder.lastIndexOf(u'/')) {
         folder.truncate(dot);
@@ -99,44 +106,62 @@ QString NotesModel::containerOf(const Node *node)
 
 // What a folder shows: its notes and folders, without hidden ones and
 // without the sub-pages folders of its notes (they are the notes' children).
-QStringList NotesModel::entriesOf(const QString &folder) const
+// One listing, one look at each file: everything else about them is taken from there.
+QList<NotesModel::Entry> NotesModel::entriesOf(const QString &folder) const
 {
-    QDir dir(folder);
-    const QFileInfoList infos = dir.entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    const QFileInfoList infos = QDir(folder).entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Name);
+    m_looks += 1 + int(infos.size());
+    const auto isNote = [this](const QString &name) {
+        return std::any_of(m_noteNames.cbegin(), m_noteNames.cend(), [&name](const QRegularExpression &re) {
+            return re.match(name).hasMatch();
+        });
+    };
+    QSet<QString> folders;
     QSet<QString> noteBases;
-    QStringList notes;
-    QStringList dirs;
+    QList<Entry> notes;
+    QList<Entry> dirs;
     for (const QFileInfo &info : infos) {
+        const QString name = info.fileName();
         if (info.isDir()) {
-            dirs << info.fileName();
-        } else if (QDir::match(m_nameFilters, info.fileName())) {
+            folders.insert(name);
+            dirs << Entry{folder + u'/' + name, true, FrontMatter::fileModified(info), info.size()};
+        } else if (isNote(name)) {
             noteBases.insert(info.completeBaseName());
             // The notebook's Inbox is not shown while it is empty (docs/todo.md, "The Inbox").
-            if (!ActionNotes::instance()->isHiddenInbox(info.filePath())) {
-                notes << info.fileName();
+            if (!ActionNotes::instance()->isHiddenInbox(info)) {
+                notes << Entry{folder + u'/' + name, false, FrontMatter::fileModified(info), info.size()};
             }
         }
     }
-    QStringList out;
-    for (const QString &d : std::as_const(dirs)) {
-        if (!noteBases.contains(d)) {
-            out << folder + u'/' + d;
+    QList<Entry> out;
+    const qsizetype prefix = folder.size() + 1;
+    for (const Entry &d : std::as_const(dirs)) {
+        if (!noteBases.contains(d.path.mid(prefix))) {
+            out << d;
         }
     }
-    for (const QString &n : std::as_const(notes)) {
-        out << folder + u'/' + n;
+    for (Entry &n : notes) {
+        n.hasSubPagesFolder = folders.contains(containerOf(n.path, false).mid(prefix));
+        out << n;
     }
     return out;
 }
 
-NotesModel::Node *NotesModel::newNode(const QString &path, Node *parent)
+NotesModel::Node *NotesModel::newNode(const Entry &entry, Node *parent)
 {
     auto *node = new Node;
-    node->path = path;
-    const QFileInfo info(path);
-    node->isDir = info.isDir();
-    node->modified = info.lastModified();
+    node->path = entry.path;
+    node->name = entry.path.mid(entry.path.lastIndexOf(u'/') + 1);
+    if (!entry.isDir && node->name.endsWith(u".md"_s)) {
+        node->name.chop(3);
+    }
+    node->container = containerOf(entry.path, entry.isDir);
+    node->isDir = entry.isDir;
+    node->modified = entry.modified;
+    node->size = entry.size;
     node->parent = parent;
+    node->hasContainer = entry.isDir || entry.hasSubPagesFolder;
+    m_byPath.insert(node->path, node);
     populate(node);
     return node;
 }
@@ -144,99 +169,133 @@ NotesModel::Node *NotesModel::newNode(const QString &path, Node *parent)
 // Loads @p node's children (it has none yet) and watches the folder they live in.
 void NotesModel::populate(Node *node)
 {
-    const QString folder = containerOf(node);
-    node->hasContainer = QFileInfo(folder).isDir() && (node->isDir || node->path != folder);
     if (!node->hasContainer) {
         return;
     }
-    m_byContainer.insert(folder, node);
-    m_watcher->addPath(folder);
-    const QStringList entries = entriesOf(folder);
-    for (const QString &entry : entries) {
+    m_byContainer.insert(node->container, node);
+    m_watcher->addPath(node->container);
+    const QList<Entry> entries = entriesOf(node->container);
+    node->children.reserve(entries.size());
+    for (const Entry &entry : entries) {
         node->children << newNode(entry, node);
     }
 }
 
-// Forgets the folders watched for @p node and everything under it.
+// Forgets @p node and everything under it, and the folders watched for them.
 void NotesModel::forget(Node *node)
 {
     for (Node *child : std::as_const(node->children)) {
         forget(child);
     }
-    if (node->hasContainer) {
-        const QString folder = containerOf(node);
-        if (m_byContainer.value(folder) == node) {
-            m_byContainer.remove(folder);
-            m_watcher->removePath(folder);
-        }
+    if (m_byPath.value(node->path) == node) {
+        m_byPath.remove(node->path);
+    }
+    if (node->hasContainer && m_byContainer.value(node->container) == node) {
+        m_byContainer.remove(node->container);
+        m_watcher->removePath(node->container);
     }
 }
 
 // Brings @p node's children in line with the disk (rows removed, added, updated).
 void NotesModel::syncNode(Node *node)
 {
-    const QString folder = containerOf(node);
-    const bool hasContainer = QFileInfo(folder).isDir() && (node->isDir || node->path != folder);
+    ++m_looks;
+    const bool hasContainer = QFileInfo(node->container).isDir() && (node->isDir || node->path != node->container);
     const QModelIndex parentIndex = indexFor(node);
-    const QStringList entries = hasContainer ? entriesOf(folder) : QStringList();
-    const QSet<QString> wanted(entries.cbegin(), entries.cend());
+    const QList<Entry> entries = hasContainer ? entriesOf(node->container) : QList<Entry>();
+    QHash<QString, const Entry *> wanted;
+    wanted.reserve(entries.size());
+    for (const Entry &entry : entries) {
+        wanted.insert(entry.path, &entry);
+    }
 
     if (hasContainer != node->hasContainer) {
         if (hasContainer) {
-            m_byContainer.insert(folder, node);
-            m_watcher->addPath(folder);
-        } else if (m_byContainer.value(folder) == node) {
-            m_byContainer.remove(folder);
-            m_watcher->removePath(folder);
+            m_byContainer.insert(node->container, node);
+            m_watcher->addPath(node->container);
+        } else if (m_byContainer.value(node->container) == node) {
+            m_byContainer.remove(node->container);
+            m_watcher->removePath(node->container);
         }
         node->hasContainer = hasContainer;
     }
 
     // Gone (or a folder that became a note's sub-pages folder, or a note turned into a folder).
-    for (int row = node->children.size() - 1; row >= 0; --row) {
-        Node *child = node->children.at(row);
-        if (wanted.contains(child->path) && child->isDir == QFileInfo(child->path).isDir()) {
+    const auto gone = [&](int row) {
+        const Node *child = node->children.at(row);
+        const Entry *entry = wanted.value(child->path);
+        return !entry || entry->isDir != child->isDir;
+    };
+    for (int last = int(node->children.size()) - 1; last >= 0; --last) {
+        if (!gone(last)) {
             continue;
         }
-        beginRemoveRows(parentIndex, row, row);
-        forget(child);
-        node->children.removeAt(row);
-        delete child;
+        int first = last;
+        while (first > 0 && gone(first - 1)) {
+            --first;
+        }
+        beginRemoveRows(parentIndex, first, last);
+        const QList<Node *> children = node->children.mid(first, last - first + 1);
+        node->children.remove(first, children.size());
+        for (Node *child : children) {
+            forget(child);
+            delete child;
+        }
         endRemoveRows();
+        m_rowsChanged = true;
+        last = first;
     }
 
-    QSet<QString> have;
     for (Node *child : std::as_const(node->children)) {
-        have.insert(child->path);
-        const QDateTime modified = QFileInfo(child->path).lastModified();
-        if (modified != child->modified) {
-            child->modified = modified;
-            const QModelIndex idx = indexFor(child);
-            Q_EMIT dataChanged(idx, idx, {Role::Date, Role::Month, Role::Created, Role::CreatedText, Role::CreatedShort});
+        const Entry *entry = wanted.take(child->path);
+        if (entry->modified != child->modified || entry->size != child->size) {
+            setModified(child, entry->modified, entry->size);
         }
         // A note whose sub-pages folder appeared or went away.
-        if (!child->isDir) {
-            const QString childFolder = containerOf(child);
-            if (QFileInfo(childFolder).isDir() != child->hasContainer) {
-                const bool before = !child->children.isEmpty();
-                syncNode(child);
-                if (before != !child->children.isEmpty()) {
-                    const QModelIndex idx = indexFor(child);
-                    Q_EMIT dataChanged(idx, idx, {Role::HasSubPages});
-                }
+        if (!child->isDir && entry->hasSubPagesFolder != child->hasContainer) {
+            const bool before = !child->children.isEmpty();
+            syncNode(child);
+            if (before != !child->children.isEmpty()) {
+                const QModelIndex idx = indexFor(child);
+                Q_EMIT dataChanged(idx, idx, {Role::HasSubPages});
             }
         }
     }
 
-    for (const QString &entry : entries) {
-        if (have.contains(entry)) {
-            continue;
+    // New: what is left, in the folder's order.
+    if (!wanted.isEmpty()) {
+        QList<Node *> added;
+        for (const Entry &entry : entries) {
+            if (wanted.contains(entry.path)) {
+                added << newNode(entry, node);
+            }
         }
-        const int row = node->children.size();
-        beginInsertRows(parentIndex, row, row);
-        node->children << newNode(entry, node);
+        const int row = int(node->children.size());
+        beginInsertRows(parentIndex, row, row + int(added.size()) - 1);
+        node->children << added;
         endInsertRows();
+        m_rowsChanged = true;
     }
+}
+
+// The file of @p node was written: its row shows what it says now.
+void NotesModel::setModified(Node *node, qint64 modified, qint64 size)
+{
+    node->modified = modified;
+    node->size = size;
+    QList<int> roles{Role::Date, Role::Month, Role::Created, Role::CreatedText, Role::CreatedShort};
+    if (node->detailsRevision != NeverRead) {
+        node->detailsRevision = OutOfDate;
+        if (details(node)->detailsUntold) {
+            node->detailsUntold = false;
+            roles << Role::Icon << Role::IconIsEmoji << Role::Tags;
+        }
+    }
+    if (!node->isDir) {
+        m_changedNotes << node->path;
+    }
+    const QModelIndex idx = indexFor(node);
+    Q_EMIT dataChanged(idx, idx, roles);
 }
 
 void NotesModel::scheduleSync(const QString &folder)
@@ -245,30 +304,50 @@ void NotesModel::scheduleSync(const QString &folder)
     m_syncTimer->start();
 }
 
+// Only the folders that changed: a notebook's size does not matter for a save.
 void NotesModel::processPending()
 {
     const QSet<QString> pending = std::exchange(m_pending, {});
-    bool any = false;
     for (const QString &folder : pending) {
         Node *node = m_byContainer.value(folder);
         if (!node) {
             continue;
         }
+        Node *parent = node->parent;
         const bool before = !node->children.isEmpty();
         syncNode(node);
-        if (!node->isDir && node != m_root && before != !node->children.isEmpty()) {
+        if (!node->isDir && before != !node->children.isEmpty()) {
             const QModelIndex idx = indexFor(node);
             Q_EMIT dataChanged(idx, idx, {Role::HasSubPages});
         }
-        // The parent folder decides whether a note has a sub-pages folder; recheck it too.
-        if (Node *parent = node->parent) {
-            syncNode(parent); // (can delete node)
+        if (!parent) {
+            continue;
         }
-        any = true;
+        if (!node->hasContainer) {
+            // The folder itself went away: the one above knows what it is now.
+            syncNode(parent); // (can delete node)
+        } else if (node->isDir) {
+            // A folder's date is that of the last note added to it or taken away.
+            ++m_looks;
+            const QFileInfo info(node->path);
+            if (const qint64 modified = FrontMatter::fileModified(info); modified != node->modified) {
+                setModified(node, modified, info.size());
+            }
+        }
     }
-    if (any) {
+    announceChanges();
+}
+
+// Tells the rest of the program what the last syncs found.
+void NotesModel::announceChanges()
+{
+    const bool rowsChanged = std::exchange(m_rowsChanged, false);
+    const QStringList notes = std::exchange(m_changedNotes, {});
+    if (rowsChanged) {
         updateTotalNotesCount();
         ActionNotes::instance()->treeChanged(); // cards look their notes up by id again
+    } else if (!notes.isEmpty()) {
+        ActionNotes::instance()->notesChanged(notes);
     }
 }
 
@@ -284,13 +363,18 @@ void NotesModel::refresh()
         syncNode(node);
         const QList<Node *> children = node->children;
         for (Node *child : children) {
-            if (child->isDir || child->hasContainer || QFileInfo(containerOf(child)).isDir()) {
+            if (child->hasContainer) {
                 walk(child);
             }
         }
     };
     walk(m_root);
-    updateTotalNotesCount();
+    announceChanges();
+}
+
+int NotesModel::looks() const
+{
+    return m_looks;
 }
 
 NotesModel::Node *NotesModel::nodeFor(const QModelIndex &index) const
@@ -301,38 +385,24 @@ NotesModel::Node *NotesModel::nodeFor(const QModelIndex &index) const
     return static_cast<Node *>(index.internalPointer());
 }
 
-QModelIndex NotesModel::indexFor(Node *node) const
+QModelIndex NotesModel::indexFor(const Node *node) const
 {
     if (!node || node == m_root || !node->parent) {
         return {};
     }
-    return createIndex(node->parent->children.indexOf(node), 0, node);
+    const QList<Node *> &siblings = node->parent->children;
+    if (node->row >= siblings.size() || siblings.at(node->row) != node) {
+        // Rows moved since: number them all again (not one search for each).
+        for (int i = 0; i < siblings.size(); ++i) {
+            siblings.at(i)->row = i;
+        }
+    }
+    return createIndex(node->row, 0, node);
 }
 
 QModelIndex NotesModel::indexForPath(const QString &path) const
 {
-    if (!m_root) {
-        return {};
-    }
-    const QString clean = QDir::cleanPath(path);
-    if (!clean.startsWith(m_path + u'/')) {
-        return {};
-    }
-    Node *node = m_root;
-    while (node) {
-        Node *next = nullptr;
-        for (Node *child : std::as_const(node->children)) {
-            if (child->path == clean) {
-                return indexFor(child);
-            }
-            const QString folder = containerOf(child);
-            if (clean.startsWith(folder + u'/')) {
-                next = child;
-            }
-        }
-        node = next;
-    }
-    return {};
+    return indexFor(m_byPath.value(QDir::cleanPath(path)));
 }
 
 QModelIndex NotesModel::index(int row, int column, const QModelIndex &parent) const
@@ -397,12 +467,17 @@ void NotesModel::setPath(const QString &newPath)
         m_watcher->removePaths(m_watcher->directories());
     }
     m_byContainer.clear();
+    m_byPath.clear();
     m_pending.clear();
+    m_rowsChanged = false;
+    m_changedNotes.clear();
     delete m_root;
     m_path = cleanPath;
     m_root = new Node;
     m_root->path = m_path;
+    m_root->container = m_path;
     m_root->isDir = true;
+    m_root->hasContainer = QFileInfo(m_path).isDir();
     populate(m_root);
     updateColor();
     endResetModel();
@@ -418,6 +493,33 @@ void NotesModel::fetchMore(const QString &path)
     Q_UNUSED(path)
 }
 
+// Icon, tags and creation time, read once: views and their sorting ask over and over.
+const NotesModel::Node *NotesModel::details(const Node *node) const
+{
+    const NoteMetadata *metadata = NoteMetadata::instance();
+    if (node->detailsRevision == metadata->revision()) {
+        return node;
+    }
+    const bool known = node->detailsRevision != NeverRead;
+    const QString icon = std::exchange(node->icon, {});
+    const QStringList tags = std::exchange(node->tags, {});
+    node->detailsRevision = metadata->revision();
+    if (node->isDir) {
+        node->icon = metadata->folderIconForPath(node->path);
+        node->created = FrontMatter::fileCreationTime(node->path);
+    } else {
+        const FrontMatter::Meta meta = metadata->metaForFile(node->path, node->modified, node->size);
+        node->icon = meta.icon;
+        node->tags = meta.tags;
+        node->created = meta.created.isValid() ? meta.created : FrontMatter::fileCreationTime(node->path);
+    }
+    node->createdUtc = {};
+    if (known && (node->icon != icon || node->tags != tags)) {
+        node->detailsUntold = true;
+    }
+    return node;
+}
+
 QVariant NotesModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid())
@@ -428,56 +530,41 @@ QVariant NotesModel::data(const QModelIndex &index, int role) const
 
     switch (role) {
     case Qt::DisplayRole:
-    case Role::Name: {
-        QString name = QFileInfo(filePath).fileName();
-        if (!node->isDir && name.endsWith(u".md"_s)) {
-            name.chop(3);
-        }
-        return name;
-    }
+    case Role::Name:
+        return node->name;
     case Role::FileUrl:
         return QUrl::fromLocalFile(filePath);
     case Role::Path:
         return filePath;
-    case Role::Date:
-        return node->modified;
+    case Role::Date: // in UTC: the list is sorted by it (see FrontMatter::fileModified)
+        return QDateTime::fromMSecsSinceEpoch(node->modified, QTimeZone::UTC);
     case Role::Month:
-        return node->modified.toString(u"MMMM yyyy"_s);
+        return QDateTime::fromMSecsSinceEpoch(node->modified).toString(u"MMMM yyyy"_s);
     case Role::Color:
         return m_color;
     case Role::IsFolder:
         return node->isDir;
     case Role::Created:
-        if (node->isDir) {
-            return FrontMatter::fileCreationTime(filePath);
+        if (details(node); !node->createdUtc.isValid()) {
+            node->createdUtc = node->created.toUTC();
         }
-        return NoteMetadata::instance()->createdForFile(filePath);
-    case Role::CreatedShort: {
-        const QDateTime created = data(index, Role::Created).toDateTime();
-        return NoteMetadata::instance()->formatCreatedShort(created);
-    }
-    case Role::CreatedText: {
-        const QDateTime created = data(index, Role::Created).toDateTime();
-        return NoteMetadata::instance()->formatCreated(created);
-    }
+        return node->createdUtc;
+    case Role::CreatedShort:
+        return NoteMetadata::instance()->formatCreatedShort(details(node)->created);
+    case Role::CreatedText:
+        return NoteMetadata::instance()->formatCreated(details(node)->created);
     case Role::Icon:
-        if (node->isDir) {
-            return NoteMetadata::instance()->folderIconForPath(filePath);
-        }
-        return NoteMetadata::instance()->metaForFile(filePath).icon;
+        return details(node)->icon;
     case Role::IconIsEmoji:
-        return NoteMetadata::isEmoji(data(index, Role::Icon).toString());
+        return NoteMetadata::isEmoji(details(node)->icon);
     case Role::Tags:
-        if (node->isDir) {
-            return QStringList();
-        }
-        return NoteMetadata::instance()->metaForFile(filePath).tags;
+        return details(node)->tags;
     case Role::ManualOrder:
         return NoteMetadata::instance()->manualSortKey(filePath);
     case Role::HasSubPages:
         return !node->isDir && !node->children.isEmpty();
     case Role::SubPagesPath:
-        return node->isDir ? QString() : containerOf(node);
+        return node->isDir ? QString() : node->container;
     }
 
     return {};
@@ -1026,6 +1113,11 @@ bool NotesModel::existsIn(const QUrl &parentFolder, const QString &name, bool is
     return QFileInfo::exists(parent + u'/' + fileName);
 }
 
+QUrl NotesModel::urlOf(const QString &path)
+{
+    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+
 int NotesModel::totalNotesCount() const
 {
     return m_totalNotesCount;
@@ -1034,6 +1126,29 @@ int NotesModel::totalNotesCount() const
 int NotesModel::totalFoldersCount() const
 {
     return m_totalFoldersCount;
+}
+
+QVariantList NotesModel::tagsInUse() const
+{
+    QMap<QString, int> counts;
+    std::function<void(const Node *)> count = [&](const Node *node) {
+        for (const Node *child : node->children) {
+            if (!child->isDir) {
+                for (const QString &tag : std::as_const(details(child)->tags)) {
+                    ++counts[tag];
+                }
+            }
+            count(child);
+        }
+    };
+    if (m_root) {
+        count(m_root);
+    }
+    QVariantList tags;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        tags << QVariantMap{{u"name"_s, it.key()}, {u"count"_s, it.value()}};
+    }
+    return tags;
 }
 
 void NotesModel::updateTotalNotesCount()
@@ -1048,21 +1163,21 @@ void NotesModel::updateTotalNotesCount()
         return;
     }
 
+    // What the list shows: no empty Inbox, and a note's sub-pages folder is not a folder.
     int noteCount = 0;
     int folderCount = 0;
-
-    QDirIterator it(m_path, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-
-    while (it.hasNext()) {
-        it.next();
-        if (it.fileInfo().isDir()) {
-            // A note's sub-pages folder is not shown as a folder.
-            if (!QFileInfo::exists(it.filePath() + u".md"_s)) {
-                folderCount++;
+    std::function<void(const Node *)> count = [&](const Node *node) {
+        for (const Node *child : node->children) {
+            if (child->isDir) {
+                ++folderCount;
+            } else if (child->path.endsWith(u".md"_s)) {
+                ++noteCount;
             }
-        } else if (it.fileInfo().suffix() == u"md"_s && !ActionNotes::instance()->isHiddenInbox(it.filePath())) {
-            noteCount++;
+            count(child);
         }
+    };
+    if (m_root) {
+        count(m_root);
     }
 
     if (m_totalNotesCount != noteCount) {

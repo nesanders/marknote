@@ -4,11 +4,16 @@
 #include "../mdtreemodel/mdtreemodel.h"
 #include "../commands/commandmanager.h"
 #include "../notehistory.h"
+#include "../raw_documenthandler.h"
 #include "../rich_documenthandler.h"
+#include "../tocmodel.h"
 #include <QDir>
 #include <QSignalSpy>
 #include <QFile>
 #include <QObject>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QQuickTextDocument>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -218,7 +223,177 @@ private Q_SLOTS:
         QCOMPARE(readFile(path), markdown);
     }
 
+    // The file was changed (by a sync still running, by another program) and
+    // nothing said so: a save merges that in, it does not write over it.
+    void testSaveNeverOverwritesAChangedFile()
+    {
+        Open note("# Title\n\nPara one\n\nPara two\n");
+        note.edit(u"Para one"_s, u"Para one, typed here"_s);
+        writeFile(note.path, "# Title\n\nPara one\n\nPara two, from outside\n");
+        QSignalSpy merged(&note.handler, &DocumentHandler::externalChangesMerged);
+        QVERIFY(note.handler.saveAs(note.url));
+        QCOMPARE(merged.size(), 1);
+        QVERIFY2(readFile(note.path).endsWith("# Title\n\nPara one, typed here\n\nPara two, from outside\n"), readFile(note.path).constData());
+        // …once: the next save has nothing to do with it.
+        note.edit(u"typed here"_s, u"typed here, more"_s);
+        QVERIFY(note.handler.saveAs(note.url));
+        QCOMPARE(merged.size(), 1);
+        QVERIFY(readFile(note.path).endsWith("# Title\n\nPara one, typed here, more\n\nPara two, from outside\n"));
+    }
+
+    void testSaveKeepsBothWhenTheyOverlap()
+    {
+        Open note("# Title\n\nPara one\n");
+        note.edit(u"Para one"_s, u"Para one, mine"_s);
+        writeFile(note.path, "# Title\n\nPara one, theirs\n");
+        QSignalSpy merged(&note.handler, &DocumentHandler::externalChangesMerged);
+        QVERIFY(note.handler.saveAs(note.url));
+        QCOMPARE(merged.size(), 1);
+        QVERIFY(readFile(note.path).contains("Para one, mine"));
+        QVERIFY(readFile(merged.first().first().toString()).contains("Para one, theirs"));
+    }
+
+    // How a program formats Markdown is not a change: no conflict.
+    void testSaveIgnoresOtherFormatting()
+    {
+        Open note("# Title\n\n* one\n* two\n\nPara\n");
+        note.edit(u"Para"_s, u"Para, typed"_s);
+        writeFile(note.path, "# Title\n\n* one\n* two\n\n\nPara\n");
+        QSignalSpy merged(&note.handler, &DocumentHandler::externalChangesMerged);
+        QVERIFY(note.handler.saveAs(note.url));
+        QCOMPARE(merged.size(), 0);
+        QVERIFY(readFile(note.path).contains("Para, typed"));
+        QCOMPARE(QDir(note.dir.path()).entryList({u"*.md"_s}).size(), 1);
+    }
+
+    // A note opened before is kept in memory: if its file changed since, that is what shows.
+    void testOpeningAgainShowsTheFile()
+    {
+        Open note("# Title\n\nOld\n");
+        const QString other = note.dir.filePath(u"other.md"_s);
+        writeFile(other, "Other\n");
+        note.handler.load(QUrl::fromLocalFile(other));
+        QTRY_VERIFY(note.handler.treeModel()->toMarkdown().contains(u"Other"_s));
+        writeFile(note.path, "# Title\n\nNew\n");
+        note.handler.load(note.url);
+        QTRY_VERIFY(note.handler.treeModel()->toMarkdown().contains(u"New"_s));
+        QVERIFY(!note.handler.treeModel()->toMarkdown().contains(u"Old"_s));
+    }
+
+    // After a rename, what the file holds is still known.
+    void testRenamedNoteIsNotRewritten()
+    {
+        const QByteArray text = "* one\n* two\n";
+        Open note(text);
+        const QString to = note.dir.filePath(u"renamed.md"_s);
+        QVERIFY(QFile::rename(note.path, to));
+        note.handler.updateFileUrl(QUrl::fromLocalFile(to));
+        QVERIFY(note.handler.saveAs(QUrl::fromLocalFile(to)));
+        QCOMPARE(readFile(to), text);
+    }
+
+    // A save that fails says so, and the text can still be saved later.
+    void testFailedSaveIsReported()
+    {
+        Open note("# Title\n\nPara\n");
+        note.edit(u"Para"_s, u"Para, typed"_s);
+        // (A folder in the place of the file: not writable for anyone, root included.)
+        QVERIFY(QFile::remove(note.path));
+        QVERIFY(QDir().mkdir(note.path));
+        QSignalSpy errors(&note.handler, &DocumentHandler::error);
+        QVERIFY(!note.handler.saveAs(note.url));
+        QCOMPARE(errors.size(), 1);
+        QVERIFY(QDir().rmdir(note.path));
+        QVERIFY(note.handler.saveAs(note.url));
+        QVERIFY(readFile(note.path).contains("Para, typed"));
+    }
+
+    // The Markdown source editor saves by the same rules.
+    void testSourceEditorSavesByTheSameRules()
+    {
+        QTemporaryDir dir;
+        NoteHistory::setStoreRoot(dir.filePath(u"history"_s));
+        const QString path = dir.filePath(u"note.md"_s);
+        const QUrl url = QUrl::fromLocalFile(path);
+        writeFile(path, "# Title\n\nPara one\n\nPara two\n");
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nTextEdit { textFormat: TextEdit.PlainText }", QUrl());
+        const std::unique_ptr<QObject> edit(component.create());
+        QVERIFY2(edit, qPrintable(component.errorString()));
+        RawDocumentHandler handler;
+        handler.setDocument(edit->property("textDocument").value<QQuickTextDocument *>());
+        connect(&handler, &DocumentHandler::loaded, edit.get(), [&edit](const QString &text) {
+            edit->setProperty("text", text);
+        });
+        handler.load(url);
+        QCOMPARE(edit->property("text").toString(), u"# Title\n\nPara one\n\nPara two\n"_s);
+
+        // Nothing typed: a file changed meanwhile is left alone.
+        writeFile(path, "# Title\n\nPara one\n\nPara two, outside\n");
+        QVERIFY(handler.saveAs(url));
+        QCOMPARE(readFile(path), "# Title\n\nPara one\n\nPara two, outside\n");
+
+        edit->setProperty("text", u"# Title\n\nPara one, typed\n\nPara two\n"_s);
+        QVERIFY(handler.saveAs(url));
+        QCOMPARE(readFile(path), "# Title\n\nPara one, typed\n\nPara two, outside\n");
+        QCOMPARE(edit->property("text").toString(), u"# Title\n\nPara one, typed\n\nPara two, outside\n"_s);
+    }
+
+    // The table of contents is worked out once for an edit, not for each block it adds or removes.
+    void testTableOfContentsFollowsOnce()
+    {
+        QByteArray text = "# Title\n\n";
+        for (int i = 0; i < 100; ++i) {
+            text += "## Section " + QByteArray::number(i) + "\n\nText.\n\n";
+        }
+        Open note(text);
+        TocModel toc;
+        toc.setTreeModel(note.handler.treeModel());
+        QCOMPARE(toc.rowCount(), 101);
+        QSignalSpy resets(&toc, &QAbstractItemModel::modelReset);
+        QSignalSpy changes(&toc, &QAbstractItemModel::dataChanged);
+        // A paragraph more at the top: every heading is a block further down, the rows stay.
+        note.edit(u"# Title\n\n"_s, u"# Title\n\nNew.\n\n"_s);
+        QTRY_COMPARE(changes.size(), 1);
+        QCOMPARE(resets.size(), 0);
+        note.handler.treeModel()->selectAll();
+        QElapsedTimer timer;
+        timer.start();
+        note.commands.removeBlocks(note.handler.treeModel()->selectedBlocks());
+        QTRY_COMPARE(toc.rowCount(), 1);
+        QCOMPARE(resets.size(), 1);
+        QVERIFY2(timer.elapsed() < 3000, qPrintable(QString::number(timer.elapsed())));
+    }
+
 private:
+    /// A note open in the block editor.
+    struct Open {
+        QTemporaryDir dir;
+        QString path = dir.filePath(u"note.md"_s);
+        QUrl url = QUrl::fromLocalFile(path);
+        RichDocumentHandler handler;
+        CommandManager commands;
+
+        explicit Open(const QByteArray &text)
+        {
+            NoteHistory::setStoreRoot(dir.filePath(u"history"_s));
+            writeFile(path, text);
+            handler.load(url);
+            QTRY_VERIFY(handler.treeModel()->isLoaded());
+            commands.setModel(handler.treeModel());
+            handler.setCommandManager(&commands);
+        }
+
+        void edit(const QString &from, const QString &to)
+        {
+            const QString before = handler.treeModel()->toMarkdown();
+            QString after = before;
+            after.replace(after.indexOf(from), from.size(), to);
+            QCOMPARE(commands.replaceNote(before, after, u"typing"_s), CommandManager::ReplaceResult::Applied);
+        }
+    };
+
     static void writeFile(const QString &path, const QByteArray &content)
     {
         QFile file(path);

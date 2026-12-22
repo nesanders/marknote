@@ -7,6 +7,8 @@
 #include <QTimeZone>
 #include <QJsonDocument>
 #include <QMutexLocker>
+#include <QRegularExpression>
+#include <QSet>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -16,6 +18,7 @@ struct ParaAttrs {
     QString named = u"NORMAL_TEXT"_s;
     QJsonObject bullet;
     QJsonObject indentStart;
+    QStringList positioned; ///< pictures with the text around them
 };
 
 struct FChar {
@@ -25,6 +28,7 @@ struct FChar {
     QStringList ins;
     QStringList del;
     ParaAttrs para; ///< for "\n" only
+    QString object; ///< a picture's id
 };
 
 struct FComment {
@@ -50,6 +54,7 @@ struct FakeApi::Document {
     QList<FComment> comments;
     QList<QPair<QString, FSuggestion>> suggestions;
     QJsonObject lists;
+    QMap<QString, QString> objects; ///< pictures: id → address
 
     FSuggestion *suggestion(const QString &id)
     {
@@ -138,7 +143,7 @@ std::optional<QJsonObject> FakeApi::create(const QString &title, ApiError *error
         return std::nullopt;
     }
     const QString id = u"doc%1x%2"_s.arg(m_docs.size() + 1).arg(++m_uid);
-    auto *d = new Document{id, title, {}, 1, {}, {}, {}};
+    auto *d = new Document{id, title, {}, 1, {}, {}, {}, {}};
     FChar nl;
     nl.ch = u'\n';
     nl.uid = ++m_uid;
@@ -186,6 +191,19 @@ QJsonObject FakeApi::toJson(const Document &d) const
         };
         for (int k = start; k <= i; ++k) {
             const FChar &c = d.chars.at(k);
+            if (!c.object.isEmpty()) {
+                flush(k + 1);
+                runKey = QString();
+                QJsonObject o{{u"inlineObjectId"_s, c.object}, {u"textStyle"_s, c.style}};
+                if (!c.ins.isEmpty()) {
+                    o.insert(u"suggestedInsertionIds"_s, QJsonArray::fromStringList(c.ins));
+                }
+                if (!c.del.isEmpty()) {
+                    o.insert(u"suggestedDeletionIds"_s, QJsonArray::fromStringList(c.del));
+                }
+                elements.append(QJsonObject{{u"startIndex"_s, k + 1}, {u"endIndex"_s, k + 2}, {u"inlineObjectElement"_s, o}});
+                continue;
+            }
             const QString kk = key(c);
             if (!runKey.isNull() && kk == runKey) {
                 runText += c.ch;
@@ -212,6 +230,9 @@ QJsonObject FakeApi::toJson(const Document &d) const
         QJsonObject paragraph{{u"elements"_s, elements}, {u"paragraphStyle"_s, style}};
         if (!p.bullet.isEmpty()) {
             paragraph.insert(u"bullet"_s, p.bullet);
+        }
+        if (!p.positioned.isEmpty()) {
+            paragraph.insert(u"positionedObjectIds"_s, QJsonArray::fromStringList(p.positioned));
         }
         content.append(QJsonObject{{u"startIndex"_s, start + 1}, {u"endIndex"_s, i + 2}, {u"paragraph"_s, paragraph}});
         start = i + 1;
@@ -278,7 +299,27 @@ QJsonObject FakeApi::toJson(const Document &d) const
             {u"headPost"_s, QJsonObject{{u"postId"_s, QString(u"p"_s + id)}, {u"createTime"_s, s.time}, {u"author"_s, QJsonObject{{u"displayName"_s, s.author}, {u"me"_s, s.author == m_me}}}}},
             {u"replies"_s, QJsonArray()}});
     }
-    QJsonObject tab{{u"body"_s, QJsonObject{{u"content"_s, content}}}, {u"commentAnchors"_s, anchors}, {u"lists"_s, d.lists}};
+    QSet<QString> inText;
+    for (const FChar &c : d.chars) {
+        inText.insert(c.object);
+    }
+    QJsonObject inlineObjects;
+    QJsonObject positionedObjects;
+    for (auto it = d.objects.begin(); it != d.objects.end(); ++it) {
+        const Picture picture = m_images.value(it.value());
+        const auto pt = [](double magnitude) {
+            return QJsonObject{{u"magnitude"_s, magnitude}, {u"unit"_s, u"PT"_s}};
+        };
+        const QJsonObject properties{{u"embeddedObject"_s,
+                                      QJsonObject{{u"imageProperties"_s, QJsonObject{{u"contentUri"_s, it.value()}, {u"sourceUri"_s, it.value()}}},
+                                                  {u"size"_s, QJsonObject{{u"width"_s, pt(picture.width)}, {u"height"_s, pt(picture.height)}}}}}};
+        if (inText.contains(it.key())) {
+            inlineObjects.insert(it.key(), QJsonObject{{u"objectId"_s, it.key()}, {u"inlineObjectProperties"_s, properties}});
+        } else {
+            positionedObjects.insert(it.key(), QJsonObject{{u"objectId"_s, it.key()}, {u"positionedObjectProperties"_s, properties}});
+        }
+    }
+    QJsonObject tab{{u"body"_s, QJsonObject{{u"content"_s, content}}}, {u"commentAnchors"_s, anchors}, {u"lists"_s, d.lists}, {u"inlineObjects"_s, inlineObjects}, {u"positionedObjects"_s, positionedObjects}};
     return QJsonObject{{u"documentId"_s, d.id},
                        {u"title"_s, d.title},
                        {u"revisionId"_s, u"r%1"_s.arg(d.revision)},
@@ -410,6 +451,27 @@ std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, boo
             d.chars.insert(i + k, add.at(k));
         }
         return QJsonObject();
+    }
+    if (r.contains(u"insertInlineImage"_s)) {
+        const QJsonObject it = r.value(u"insertInlineImage"_s).toObject();
+        const int i = it.value(u"location"_s).toObject().value(u"index"_s).toInt() - 1;
+        const QString uri = it.value(u"uri"_s).toString();
+        if (!(i >= 0 && i < d.chars.size())) {
+            return fail(bad(u"insert index %1 out of bounds"_s.arg(i + 1)));
+        }
+        if (!m_images.contains(uri)) {
+            return fail(bad(u"There was a problem retrieving the image. The provided image should be publicly accessible."_s));
+        }
+        FChar c;
+        c.ch = QChar(0xFFFC);
+        c.uid = ++m_uid;
+        c.object = u"kix.i%1"_s.arg(++m_uid);
+        if (suggest) {
+            c.ins = {suggestionFor(i, i)};
+        }
+        d.objects.insert(c.object, uri);
+        d.chars.insert(i, c);
+        return QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"objectId"_s, c.object}}}};
     }
     if (r.contains(u"deleteContentRange"_s)) {
         if (!range(r.value(u"deleteContentRange"_s).toObject().value(u"range"_s).toObject(), &a, &b)) {
@@ -636,5 +698,124 @@ QString FakeApi::committedText(const QString &docId) const
         }
     }
     return out;
+}
+
+void FakeApi::addImage(const QString &uri, const QString &src, double width, double height)
+{
+    QMutexLocker lock(&m_mutex);
+    m_images.insert(uri, Picture{src, width, height});
+}
+
+std::optional<QString> FakeApi::importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error)
+{
+    Q_UNUSED(marks)
+    static const QRegularExpression paragraphs(u"<p>(.*?)</p>"_s, QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression image(u"<img src=\"([^\"]*)\""_s);
+    static const QRegularExpression taken(u"^(https?:|data:image/(png|jpeg|gif);)"_s);
+    const auto created = create(name, error);
+    if (!created) {
+        return std::nullopt;
+    }
+    const QString id = created->value(u"documentId"_s).toString();
+    QMutexLocker lock(&m_mutex);
+    Document &d = *m_docs.value(id);
+    FChar last = d.chars.takeLast();
+    auto it = paragraphs.globalMatch(QString::fromUtf8(html));
+    while (it.hasNext()) {
+        const QString content = it.next().captured(1);
+        const auto img = image.match(content);
+        if (!img.hasMatch()) {
+            for (const QChar ch : content) {
+                FChar c;
+                c.ch = ch;
+                c.uid = ++m_uid;
+                d.chars << c;
+            }
+        } else if (taken.match(img.captured(1)).hasMatch()) {
+            const QString uri = u"https://images.example/%1"_s.arg(++m_uid);
+            m_images.insert(uri, Picture{img.captured(1), 90, 60});
+            FChar c;
+            c.ch = QChar(0xFFFC);
+            c.uid = ++m_uid;
+            c.object = u"i.%1"_s.arg(m_uid);
+            d.objects.insert(c.object, uri);
+            d.chars << c;
+        }
+        FChar end = last;
+        end.uid = ++m_uid;
+        d.chars << end;
+    }
+    d.chars << last;
+    return id;
+}
+
+bool FakeApi::deleteForever(const QString &id)
+{
+    QMutexLocker lock(&m_mutex);
+    delete m_docs.take(id);
+    m_order.removeAll(id);
+    return true;
+}
+
+QStringList FakeApi::pictures(const QString &docId) const
+{
+    QMutexLocker lock(&m_mutex);
+    QStringList out;
+    if (const Document *d = m_docs.value(docId)) {
+        for (const FChar &c : d->chars) {
+            if (!c.object.isEmpty()) {
+                out << c.object;
+            }
+        }
+    }
+    return out;
+}
+
+QString FakeApi::described(const QString &docId) const
+{
+    QMutexLocker lock(&m_mutex);
+    QString out;
+    if (const Document *d = m_docs.value(docId)) {
+        for (const FChar &c : d->chars) {
+            out += c.object.isEmpty() ? QString(c.ch) : u'<' + m_images.value(d->objects.value(c.object)).src + u'>';
+        }
+    }
+    return out;
+}
+
+void FakeApi::wrapText(const QString &docId, const QString &objectId)
+{
+    QMutexLocker lock(&m_mutex);
+    Document &d = *m_docs.value(docId);
+    for (int i = 0; i < d.chars.size(); ++i) {
+        if (d.chars.at(i).object == objectId) {
+            d.chars[d.paraEnd(i)].para.positioned << objectId;
+            d.chars.removeAt(i);
+            break;
+        }
+    }
+    d.revision += 1;
+}
+
+void FakeApi::movePicture(const QString &docId, const QString &objectId, const QString &find)
+{
+    FChar c;
+    {
+        QMutexLocker lock(&m_mutex);
+        Document &d = *m_docs.value(docId);
+        for (int i = 0; i < d.chars.size(); ++i) {
+            if (d.chars.at(i).object == objectId) {
+                c = d.chars.takeAt(i);
+                break;
+            }
+        }
+    }
+    const int at = indexOf(docId, find);
+    QMutexLocker lock(&m_mutex);
+    Document &d = *m_docs.value(docId);
+    c.object = u"kix.i%1"_s.arg(++m_uid);
+    d.objects.insert(c.object, d.objects.take(objectId));
+    d.chars.insert(at - 1, c);
+    d.revision += 1;
 }
 }

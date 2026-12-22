@@ -15,9 +15,12 @@
 /// worker thread.
 namespace GDocs
 {
+class PictureSource;
+
 struct SyncOptions {
     std::function<QString()> now; ///< default: Review::now
     bool publishing = false;
+    PictureSource *pictures = nullptr; ///< where the note's pictures come from; without it they are sent as their descriptions
 };
 
 struct SyncResult {

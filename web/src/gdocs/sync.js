@@ -10,6 +10,7 @@ import * as Review from '../review.js';
 import { project, committed } from './project.js';
 import { readDoc, suggestionsOf, docIndexOf, withoutBlankLines } from './docmodel.js';
 import { diff, theirsOnto, patch } from './diff.js';
+import { Pictures } from './pictures.js';
 import { mergeReviewData } from '../merge.js';
 
 const MONO = { fontFamily: 'Roboto Mono', weight: 400 };
@@ -75,7 +76,8 @@ export const docUrl = (docId) => `https://docs.google.com/document/d/${encodeURI
  * 'pending', noteChanged, docChanged}. Throws on network/auth errors before
  * anything was sent (the note is then unchanged). After that, the result has
  * the `error` too, and holds what was sent: used, the next sync goes on from
- * there; dropped, it would send it again.
+ * there; dropped, it would send it again. opts.pictures is where the note's
+ * pictures come from (./pictures.js); without it they are sent as their descriptions.
  */
 export async function syncNote(text, api, opts = {}) {
     const now = opts.now ?? Review.now;
@@ -84,16 +86,22 @@ export async function syncNote(text, api, opts = {}) {
     if (!link?.docId) return { text, status: 'unlinked', noteChanged: false, docChanged: false };
     const docId = link.docId;
     let docChanged = false;
+    const pics = new Pictures(link, opts.pictures, now);
+    let json = null; // the Doc as last read
     let view = (d) => d; // from step 3 on: without the blank lines only the Doc has
+    const read = () => readDoc(json, (id) => pics.charOf(id));
     const fetch = async () => {
         try {
-            return view(readDoc(await api.get(docId)));
+            json = await api.get(docId);
+            return view(read());
         } catch (e) {
             if (e?.status === 404) throw Object.assign(new Error(MISSING), { status: 404 });
             throw e;
         }
     };
     let doc = await fetch();
+    pics.find(json);
+    doc = read();
     let p;
     let pc;
     let comments = null;
@@ -104,7 +112,10 @@ export async function syncNote(text, api, opts = {}) {
         return await run();
     } catch (error) {
         if (!docChanged) throw error;
+        json = null;
         return { ...finish('pending'), error };
+    } finally {
+        await opts.pictures?.done?.();
     }
 
     async function run() {
@@ -144,6 +155,8 @@ export async function syncNote(text, api, opts = {}) {
             doc = await fetch();
         }
 
+        await pics.assign(body, data.google.base ?? '', doc.text);
+
         // 2. Linked suggestions resolved in the Doc.
         let inDoc = suggestionsOf(doc);
         for (const [id, s] of Object.entries(data.suggestions ?? {})) {
@@ -155,33 +168,49 @@ export async function syncNote(text, api, opts = {}) {
                 if (t !== null) ({ body, data } = Review.split(t));
                 restyle = true;
             } else {
-                ({ body, data } = dropSuggestion(body, data, id));
+                ({ body, data } = dropSuggestion(body, data, id, pics));
             }
         }
 
         // 3. Text: merge on committed text.
-        const base = data.google.base ?? doc.committed;
-        p = project(body);
-        pc = committed(p);
-        const whole = doc;
-        view = (d) => withoutBlankLines(d, pc.text, base);
-        doc = view(whole);
-        const theirs = theirsOnto(base, pc.text, doc.committed);
-        if (theirs.length) {
-            body = noteEdits(body, p, pc, theirs);
-            p = project(body);
-            pc = committed(p);
-            doc = view(whole);
-        }
-        // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
-        const ours = diff(doc.committed.slice(0, -1), pc.text.slice(0, -1));
+        const noted = body;
         const styleAll = unstyled || opts.publishing;
-        if (ours.length) {
-            await api.batchUpdate(docId, textRequests(doc, ours), { targetRevisionId: doc.revisionId });
+        let base;
+        let ours;
+        for (;;) {
+            body = noted;
+            await pics.assign(body, data.google.base ?? '', doc.text);
+            view = (d) => d;
+            const whole = read();
+            base = pics.running(data.google.base ?? whole.committed);
+            p = project(body, pics.chars);
+            pc = committed(p);
+            view = (d) => withoutBlankLines(d, pc.text, base);
+            doc = view(whole);
+            const theirs = theirsOnto(base, pc.text, doc.committed);
+            if (theirs.length) {
+                body = noteEdits(body, p, pc, theirs, pics);
+                p = project(body, pics.chars);
+                pc = committed(p);
+                doc = view(whole);
+            }
+            // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
+            ours = diff(doc.committed.slice(0, -1), pc.text.slice(0, -1));
+            // A picture that cannot be sent goes as its description: from the start, without it.
+            if (!(await pics.upload(ours.map((h) => h.text).join('') + unsentPictures(p, data)))) continue;
+            if (!ours.length) break;
+            const reqs = textRequests(doc, ours, pics);
+            try {
+                pics.sent(reqs, (await api.batchUpdate(docId, reqs, { targetRevisionId: doc.revisionId })).replies);
+            } catch (e) {
+                if (!requestError(e) || !pics.refused(reqs)) throw e;
+                continue;
+            }
             docChanged = true;
             pushed = true;
             unstyled = true;
             doc = await fetch();
+            break;
         }
         const touched = styleAll ? null : touchedParas(p, pc, ours);
         if (restyle) for (const pi of touchedParas(p, pc, diff(base, pc.text))) touched?.add(pi);
@@ -205,7 +234,7 @@ export async function syncNote(text, api, opts = {}) {
         inDoc = suggestionsOf(doc);
         // A linked suggestion changed on one side since the last sync (typing on in
         // a suggested insertion, say): the other side's copy is replaced.
-        p = project(body);
+        p = project(body, pics.chars);
         let replaced = false;
         /** The note's id of a Doc suggestion. */
         const noteId = (gid) => Object.entries(data.suggestions ?? {}).find(([, e]) => (e.google ?? []).includes(gid))?.[0];
@@ -222,12 +251,12 @@ export async function syncNote(text, api, opts = {}) {
             if (mine === theirs && (moved || (mineShape !== theirShape && theirShape.includes('\\n')))) {
                 // The same words, but the note lacks the Doc's paragraph breaks, or has them on the
                 // other side of text typed beside them: take it in again, if that puts it right.
-                let again = dropSuggestion(body, data, id).body;
-                for (const g of gids) again = pullSuggestion(again, inDoc.get(g), id, noteId) ?? again;
-                const ap = project(again);
+                let again = dropSuggestion(body, data, id, pics).body;
+                for (const g of gids) again = pullSuggestion(again, inDoc.get(g), id, noteId, pics) ?? again;
+                const ap = project(again, pics.chars);
                 if (noteSig(ap, id, shapeOf) === theirShape && notePlaces(ap, id) === theirPlaces) {
                     body = again;
-                    p = project(body);
+                    p = project(body, pics.chars);
                 }
             }
             if (mine === theirs && (mineShape === theirShape || theirShape.includes('\\n'))) {
@@ -236,8 +265,8 @@ export async function syncNote(text, api, opts = {}) {
             }
             if (mine !== theirs && entry.sig !== undefined && theirs !== normalSig(entry.sig)) {
                 // Changed in the Doc: drop the note's copy; it comes back below, as the Doc has it.
-                ({ body, data } = dropSuggestion(body, data, id));
-                p = project(body);
+                ({ body, data } = dropSuggestion(body, data, id, pics));
+                p = project(body, pics.chars);
                 continue;
             }
             // Changed in the note: withdraw the Doc's copy; the note's is sent below.
@@ -265,19 +294,27 @@ export async function syncNote(text, api, opts = {}) {
             const thread = doc.threads.get(gid) ?? {};
             if (thread.status && thread.status !== 'OPEN') continue;
             const id = idFor(gid, 's', taken);
-            const nb = pullSuggestion(body, s, id, noteId);
+            const nb = pullSuggestion(body, s, id, noteId, pics);
             if (nb === null) continue;
             body = nb;
             data = { ...data, suggestions: { ...data.suggestions, [id]: { author: thread.author || 'Google Docs', google: [gid], time: thread.time || now() } } };
         }
-        p = project(body);
+        p = project(body, pics.chars);
         pc = committed(p);
         for (const id of new Set(p.sugg.filter((s) => s && !s.id.startsWith('@')).map((s) => s.id))) {
             const entry = data.suggestions?.[id];
             if (entry?.google?.length) continue;
-            const reqs = suggestionRequests(doc, p, pc, id, (other) => data.suggestions?.[other]?.google ?? []);
+            if (!(await pics.upload(p.text.split('').filter((_, i) => p.sugg[i]?.id === id && p.sugg[i].type === 'insert').join('')))) return finish('pending');
+            const reqs = suggestionRequests(doc, p, pc, id, (other) => data.suggestions?.[other]?.google ?? [], pics);
             if (!reqs.length) continue;
-            const r = await api.batchUpdate(docId, reqs, { writeMode: 'SUGGEST' });
+            let r;
+            try {
+                r = await api.batchUpdate(docId, reqs, { writeMode: 'SUGGEST' });
+            } catch (e) {
+                if (!requestError(e) || !pics.refused(reqs)) throw e;
+                return finish('pending');
+            }
+            pics.sent(reqs, r.replies);
             docChanged = true;
             const gids = [...new Set((r.suggestionResponses ?? []).flatMap((x) => [...(x.createdSuggestionIds ?? []), ...(x.updatedSummarySuggestionIds ?? [])]))];
             // Google adds a suggestion touching another one of the same person to that one: they are one in the note too.
@@ -287,7 +324,7 @@ export async function syncNote(text, api, opts = {}) {
                 const of = others[owner];
                 data = { ...data, suggestions: { ...others, [owner]: { ...of, google: [...new Set([...of.google, ...gids])] } } };
                 body = renameSuggestion(body, id, owner);
-                p = project(body);
+                p = project(body, pics.chars);
                 pc = committed(p);
             } else {
                 data = { ...data, suggestions: { ...data.suggestions, [id]: { ...(entry ?? { author: '', time: now() }), google: gids } } };
@@ -296,7 +333,7 @@ export async function syncNote(text, api, opts = {}) {
         }
 
         // What each linked suggestion is now, on both sides (to tell later which side changed it).
-        p = project(body);
+        p = project(body, pics.chars);
         inDoc = suggestionsOf(doc);
         for (const [id, entry] of Object.entries(data.suggestions ?? {})) {
             const gids = entry.google ?? [];
@@ -359,7 +396,7 @@ export async function syncNote(text, api, opts = {}) {
         for (const g of doc.comments) {
             if (linkedC.has(g.id)) continue;
             const id = idFor(g.id, 'c', (x) => Boolean(comments[x] || data.suggestions?.[x]) || Review.parseMarks(body).some((m) => m.id === x));
-            body = pullAnchor(body, doc, g, id);
+            body = pullAnchor(body, doc, g, id, pics);
             comments[id] = {
                 google: g.id,
                 gstatus: g.status,
@@ -369,7 +406,7 @@ export async function syncNote(text, api, opts = {}) {
             };
         }
         // New in the note.
-        p = project(body);
+        p = project(body, pics.chars);
         pc = committed(p);
         for (const [id, t] of Object.entries(comments)) {
             if (t.google || !t.posts?.length) continue;
@@ -398,6 +435,11 @@ export async function syncNote(text, api, opts = {}) {
         const g = { ...data.google, revision: doc.revisionId, synced: now() };
         if (unstyled) g.unstyled = true;
         else delete g.unstyled;
+        const { images, otherImages } = pics.kept(json);
+        if (Object.keys(images).length) g.images = images;
+        else delete g.images;
+        if (otherImages.length) g.otherImages = otherImages;
+        else delete g.otherImages;
         // Synced: the Doc and the note agree, so that is the base. Pending: our edits went
         // to the Doc but it differs from the note (someone typed there meanwhile): the base
         // is what we sent, so the next sync takes only the other edits and does not read our
@@ -463,9 +505,25 @@ function renameSuggestion(body, id, to) {
     return body;
 }
 
+/** The characters of pictures in the note's suggested text that the Doc may not have yet. */
+function unsentPictures(p, data) {
+    let out = '';
+    const resend = new Map(); // suggestion → whether it goes to the Doc
+    for (let i = 0; i < p.text.length; ++i) {
+        const s = p.sugg[i];
+        if (s?.type !== 'insert' || !p.images.length) continue;
+        if (!resend.has(s.id)) {
+            const entry = data.suggestions?.[s.id];
+            resend.set(s.id, !entry?.google?.length || normalSig(entry.sig) !== noteSig(p, s.id));
+        }
+        if (resend.get(s.id)) out += p.text[i];
+    }
+    return out;
+}
+
 /** Takes a suggestion out of the note (rejected), its suggested paragraphs with their breaks. */
-function dropSuggestion(body, data, id) {
-    const p = project(body);
+function dropSuggestion(body, data, id, pics) {
+    const p = project(body, pics.chars);
     for (const para of [...p.paras].reverse()) {
         if (!para.suggested || !p.sugg.slice(para.start, para.end - 1).every((x) => x.id === id)) continue;
         const from = p.md0[para.start - 1];
@@ -550,13 +608,14 @@ function stripSynced(text) {
 const ESCAPE = /[\\`*_[\]<{~]/g;
 
 /** Markdown for text typed into the Doc, in a paragraph of this kind. */
-function toMarkdown(text, para) {
+function toMarkdown(text, para, pics) {
     const code = para?.code;
     let out = '';
     for (const ch of text) {
         if (ch === '\n') out += '\n' + (para?.prefix ?? '\n');
         else if (ch === '\u000b') out += '\n' + (para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '');
-        else if (ch === '￼') continue;
+        else if (ch === '\ufffc') continue;
+        else if (pics?.markdown(ch) !== undefined) out += code ? '' : pics.markdown(ch);
         else out += code ? ch : ch.replace(ESCAPE, '\\$&');
     }
     return out;
@@ -584,7 +643,7 @@ function afterParagraphAbove(h, p, pc) {
 }
 
 /** Applies hunks (committed coordinates of the projection) to the Markdown body. */
-export function noteEdits(body, p, pc, hunks) {
+export function noteEdits(body, p, pc, hunks, pics = null) {
     const deleted = new Set();
     const edits = []; // {start, end, text}
     for (const h of hunks) {
@@ -624,7 +683,7 @@ export function noteEdits(body, p, pc, hunks) {
     }
     for (const { i, text, para } of inserts) {
         const pos = p.md0[i];
-        const md = toMarkdown(text, para);
+        const md = toMarkdown(text, para, pics);
         const del = edits.find((e) => e.start === pos && !e.text && e.end > e.start);
         if (del) del.text = md;
         else edits.push({ start: pos, end: pos, text: md });
@@ -651,8 +710,8 @@ function noteRuns(p, pc, from, to) {
 }
 
 /** Adds one suggested insertion of the Doc: its paragraphs as paragraphs where the note can show them so, else with spaces. */
-function pullInsertion(body, p, pc, { pos: k, text, after }, id, noteId) {
-    const escaped = (t) => t.replace(ESCAPE, '\\$&').replace(/\+\+\}/g, '++\\}');
+function pullInsertion(body, p, pc, { pos: k, text, after }, id, noteId, pics) {
+    const escaped = (t) => t.split('').map((ch) => pics.markdown(ch) ?? ch.replace(ESCAPE, '\\$&')).join('').replace(/\+\+\}/g, '++\\}');
     let parts = text.replace(/\uFFFC/g, '').replace(/\u000b/g, ' ').split('\n');
     if (!parts.some((t) => t.trim())) return null;
     const last = p.text.length - 1;
@@ -698,14 +757,14 @@ function pullInsertion(body, p, pc, { pos: k, text, after }, id, noteId) {
 }
 
 /** Adds a suggestion of the Doc as markers in the note; null if it cannot be placed. */
-function pullSuggestion(body, s, id, noteId) {
+function pullSuggestion(body, s, id, noteId, pics) {
     let out = body;
     // Deletions first (later ones first), then insertions, re-projecting in between.
     const items = [...s.deletes.map((d) => ({ del: d })), ...s.inserts.map((x) => ({ ins: x }))]
         .sort((a, b) => (b.del?.[0] ?? b.ins.pos) - (a.del?.[0] ?? a.ins.pos));
     let placed = false;
     for (const it of items) {
-        const p = project(out);
+        const p = project(out, pics.chars);
         const pc = committed(p);
         if (it.del) {
             for (const [a, b] of noteRuns(p, pc, it.del[0], it.del[1]).reverse()) {
@@ -716,7 +775,7 @@ function pullSuggestion(body, s, id, noteId) {
                 }
             }
         } else {
-            const r = pullInsertion(out, p, pc, it.ins, id, noteId);
+            const r = pullInsertion(out, p, pc, it.ins, id, noteId, pics);
             if (r !== null) {
                 out = r;
                 placed = true;
@@ -727,7 +786,7 @@ function pullSuggestion(body, s, id, noteId) {
 }
 
 /** Wraps a Doc thread's text in anchors with this id (as far as it can be placed). */
-function pullAnchor(body, doc, g, id) {
+function pullAnchor(body, doc, g, id, pics) {
     const cIndex = new Map(doc.cAt.map((i, k) => [i, k]));
     let out = body;
     const ranges = [];
@@ -737,7 +796,7 @@ function pullAnchor(body, doc, g, id) {
         if (ks.length) ranges.push([ks[0], ks[ks.length - 1] + 1]);
     }
     for (const [from, to] of ranges.reverse()) {
-        const p = project(out);
+        const p = project(out, pics.chars);
         const pc = committed(p);
         // One anchor per line of the note (anchors are single-line).
         const runs = noteRuns(p, pc, from, to);
@@ -771,7 +830,7 @@ function docRanges(doc, from, to) {
 }
 
 /** batchUpdate requests making the Doc's committed text follow hunks (Doc committed coordinates). */
-function textRequests(doc, hunks) {
+function textRequests(doc, hunks, pics) {
     const reqs = [];
     for (const h of [...hunks].sort((a, b) => b.from - a.from)) {
         for (const [a, b] of docRanges(doc, h.from, h.to).reverse()) reqs.push({ deleteContentRange: { range: { startIndex: a, endIndex: b } } });
@@ -782,8 +841,8 @@ function textRequests(doc, hunks) {
             for (let i = h.from ? doc.cAt[h.from - 1] + 1 : 0; i < doc.cAt[h.from] && line < 0; ++i) if (doc.ins[i] && doc.text[i] === '\n') line = i;
         }
         const cut = line < 0 ? 0 : (h.text + '\n').indexOf('\n');
-        if (cut < h.text.length) reqs.push({ insertText: { location: { index: docIndexOf(doc, h.from) }, text: h.text.slice(cut) } });
-        if (cut) reqs.push({ insertText: { location: { index: doc.idx[line] }, text: h.text.slice(0, cut) } });
+        if (cut < h.text.length) reqs.push(...pics.inserts(docIndexOf(doc, h.from), h.text.slice(cut)));
+        if (cut) reqs.push(...pics.inserts(doc.idx[line], h.text.slice(0, cut)));
     }
     return reqs;
 }
@@ -917,9 +976,9 @@ function styleRequests(doc, p, pc, only) {
     return reqs;
 }
 
-/** An insertion (insertText) placed among the Doc's suggestions at the same place: after the last of those the note has it after. */
+/** An insertion, {index, text}, placed among the Doc's suggestions at the same place: after the last of those the note has it after. */
 function amongSuggestions(doc, { at: k, after, text }) {
-    const insert = (index, t = text) => ({ location: { index }, text: t });
+    const insert = (index, t = text) => ({ index, text: t });
     const end = k < doc.cAt.length ? doc.cAt[k] : doc.text.length;
     let first = -1;
     let prior = -1;
@@ -941,7 +1000,7 @@ function amongSuggestions(doc, { at: k, after, text }) {
 }
 
 /** Requests (in suggest mode) making a note suggestion in the Doc. */
-function suggestionRequests(doc, p, pc, id, googleIds) {
+function suggestionRequests(doc, p, pc, id, googleIds, pics) {
     const reqs = [];
     // Committed position k of each inline index: the number of committed characters before it.
     const before = [];
@@ -971,7 +1030,10 @@ function suggestionRequests(doc, p, pc, id, googleIds) {
     // From the end; a deletion before the insertion in front of it, or it would take that text.
     for (const it of items.sort((a, b) => b.at - a.at || Boolean(b.del) - Boolean(a.del))) {
         if (it.del) for (const [a, b] of docRanges(doc, it.del[0], it.del[1]).reverse()) reqs.push({ deleteContentRange: { range: { startIndex: a, endIndex: b } } });
-        else reqs.push({ insertText: amongSuggestions(doc, it) });
+        else {
+            const { index, text } = amongSuggestions(doc, it);
+            reqs.push(...pics.inserts(index, text));
+        }
     }
     return reqs;
 }

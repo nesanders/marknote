@@ -35,7 +35,10 @@ struct TokHunk {
     int from, to, bFrom, bTo;
 };
 
-QList<TokHunk> myers(const QStringList &A0, const QStringList &B0)
+/// More edits than this: too far apart to compare token by token (the trace grows with their square).
+constexpr int MaxEdits = 3000;
+
+QList<TokHunk> myers(const QStringList &A0, const QStringList &B0, bool *gaveUp = nullptr)
 {
     int pre = 0;
     while (pre < A0.size() && pre < B0.size() && A0.at(pre) == B0.at(pre)) {
@@ -50,7 +53,7 @@ QList<TokHunk> myers(const QStringList &A0, const QStringList &B0)
     if (A.isEmpty() && B.isEmpty()) {
         return {};
     }
-    if (A.isEmpty() || B.isEmpty() || qint64(A.size()) * B.size() > 40000000) {
+    if (A.isEmpty() || B.isEmpty()) {
         return {{pre, pre + int(A.size()), pre, pre + int(B.size())}};
     }
     const int n = A.size();
@@ -60,7 +63,14 @@ QList<TokHunk> myers(const QStringList &A0, const QStringList &B0)
     std::vector<std::vector<int>> trace;
     bool found = false;
     for (int d = 0; d <= max && !found; ++d) {
-        trace.push_back(v);
+        if (d > MaxEdits) {
+            if (gaveUp) {
+                *gaveUp = true;
+            }
+            return {{pre, pre + n, pre, pre + m}};
+        }
+        // Only the diagonals step d reads: k from -d-1 to d+1.
+        trace.emplace_back(v.begin() + std::max(0, max - d - 1), v.begin() + std::min(2 * max + 2, max + d + 2));
         for (int k = -d; k <= d; k += 2) {
             int x = (k == -d || (k != d && v[max + k - 1] < v[max + k + 1])) ? v[max + k + 1] : v[max + k - 1] + 1;
             int y = x - k;
@@ -80,9 +90,10 @@ QList<TokHunk> myers(const QStringList &A0, const QStringList &B0)
     int y = m;
     for (int d = int(trace.size()) - 1; d > 0; --d) {
         const std::vector<int> &vv = trace[d];
+        const int mid = max - std::max(0, max - d - 1);
         const int k = x - y;
-        const int prevK = (k == -d || (k != d && vv[max + k - 1] < vv[max + k + 1])) ? k + 1 : k - 1;
-        const int px = vv[max + prevK];
+        const int prevK = (k == -d || (k != d && vv[mid + k - 1] < vv[mid + k + 1])) ? k + 1 : k - 1;
+        const int px = vv[mid + prevK];
         const int py = px - prevK;
         while (x > px && y > py) {
             ops.push_back('e');
@@ -200,7 +211,26 @@ QList<Hunk> diff(const QString &a, const QString &b, bool words)
     const QStringList tb = tokens(b, words);
     const QList<int> offA = offsets(ta);
     QList<Hunk> out;
-    for (const TokHunk &h : myers(ta, tb)) {
+    bool gaveUp = false;
+    const QList<TokHunk> hunks = myers(ta, tb, &gaveUp);
+    if (gaveUp) {
+        // Very different texts: by lines first, then inside each changed run of lines.
+        const QStringList la = lines(a);
+        const QStringList lb = lines(b);
+        const QList<int> offLines = offsets(la);
+        for (const TokHunk &l : myers(la, lb)) {
+            const QString from = la.mid(l.from, l.to - l.from).join(QString());
+            const QString to = lb.mid(l.bFrom, l.bTo - l.bFrom).join(QString());
+            const QStringList fa = tokens(from, words);
+            const QStringList fb = tokens(to, words);
+            const QList<int> offF = offsets(fa);
+            for (const TokHunk &h : myers(fa, fb)) {
+                out << Hunk{offLines.at(l.from) + offF.at(h.from), offLines.at(l.from) + offF.at(h.to), fb.mid(h.bFrom, h.bTo - h.bFrom).join(QString())};
+            }
+        }
+        return out;
+    }
+    for (const TokHunk &h : hunks) {
         out << Hunk{offA.at(h.from), offA.at(h.to), tb.mid(h.bFrom, h.bTo - h.bFrom).join(QString())};
     }
     return out;

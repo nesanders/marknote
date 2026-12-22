@@ -58,19 +58,19 @@ void TocModel::setTreeModel(MDTreeModel *treeModel)
     }
 
     if (m_treeModel) {
-        disconnect(m_treeModel, &QAbstractItemModel::modelReset, this, &TocModel::updateModel);
-        disconnect(m_treeModel, &QAbstractItemModel::dataChanged, this, &TocModel::updateModel);
-        disconnect(m_treeModel, &QAbstractItemModel::rowsInserted, this, &TocModel::updateModel);
-        disconnect(m_treeModel, &QAbstractItemModel::rowsRemoved, this, &TocModel::updateModel);
+        disconnect(m_treeModel, &QAbstractItemModel::modelReset, this, &TocModel::scheduleUpdate);
+        disconnect(m_treeModel, &QAbstractItemModel::dataChanged, this, &TocModel::scheduleUpdate);
+        disconnect(m_treeModel, &QAbstractItemModel::rowsInserted, this, &TocModel::scheduleUpdate);
+        disconnect(m_treeModel, &QAbstractItemModel::rowsRemoved, this, &TocModel::scheduleUpdate);
     }
 
     m_treeModel = treeModel;
 
     if (m_treeModel) {
-        connect(m_treeModel, &QAbstractItemModel::modelReset, this, &TocModel::updateModel);
-        connect(m_treeModel, &QAbstractItemModel::dataChanged, this, &TocModel::updateModel);
-        connect(m_treeModel, &QAbstractItemModel::rowsInserted, this, &TocModel::updateModel);
-        connect(m_treeModel, &QAbstractItemModel::rowsRemoved, this, &TocModel::updateModel);
+        connect(m_treeModel, &QAbstractItemModel::modelReset, this, &TocModel::scheduleUpdate);
+        connect(m_treeModel, &QAbstractItemModel::dataChanged, this, &TocModel::scheduleUpdate);
+        connect(m_treeModel, &QAbstractItemModel::rowsInserted, this, &TocModel::scheduleUpdate);
+        connect(m_treeModel, &QAbstractItemModel::rowsRemoved, this, &TocModel::scheduleUpdate);
         updateModel();
     } else {
         beginResetModel();
@@ -79,6 +79,21 @@ void TocModel::setTreeModel(MDTreeModel *treeModel)
     }
 
     Q_EMIT treeModelChanged();
+}
+
+// One update for all the changes of an edit (deleting 400 blocks is 400 row removals).
+void TocModel::scheduleUpdate()
+{
+    if (!m_updatePending) {
+        m_updatePending = true;
+        QMetaObject::invokeMethod(
+            this,
+            [this]() {
+                m_updatePending = false;
+                updateModel();
+            },
+            Qt::QueuedConnection);
+    }
 }
 
 void TocModel::updateModel()
@@ -103,7 +118,8 @@ void TocModel::updateModel()
 
             // Strip HTML tags
             QString title = html;
-            title.remove(QRegularExpression(QStringLiteral("<[^>]*>")));
+            static const QRegularExpression tag(QStringLiteral("<[^>]*>"));
+            title.remove(tag);
             title = title.trimmed();
             if (level > 0) {
                 newEntries.append({title, level, i});
@@ -111,20 +127,24 @@ void TocModel::updateModel()
         }
     }
 
-    bool changed = (m_entries.count() != newEntries.count());
-    if (!changed) {
-        for (int i = 0; i < m_entries.count(); ++i) {
-            if (m_entries[i].title != newEntries[i].title || m_entries[i].level != newEntries[i].level || m_entries[i].blockIndex != newEntries[i].blockIndex) {
-                changed = true;
-                break;
-            }
-        }
-    }
-
-    if (changed) {
+    if (m_entries.count() != newEntries.count()) {
         beginResetModel();
         m_entries = newEntries;
         endResetModel();
+        return;
+    }
+    // The same headings, mostly just moved down a block: the rows stay.
+    int first = -1;
+    int last = -1;
+    for (int i = 0; i < m_entries.count(); ++i) {
+        if (m_entries[i].title != newEntries[i].title || m_entries[i].level != newEntries[i].level || m_entries[i].blockIndex != newEntries[i].blockIndex) {
+            first = first < 0 ? i : first;
+            last = i;
+        }
+    }
+    if (first >= 0) {
+        m_entries = newEntries;
+        Q_EMIT dataChanged(index(first, 0), index(last, 0));
     }
 }
 

@@ -44,6 +44,7 @@ void CommandBarHelper::setApplication(AbstractKirigamiApplication *app)
     }
 
     m_application = app;
+    m_shownNotes.clear();
     Q_EMIT applicationChanged();
 
     scheduleRefresh();
@@ -64,7 +65,7 @@ void CommandBarHelper::setStoragePath(const QString &path)
     m_storagePath = cleanPath;
     Q_EMIT storagePathChanged();
 
-    rebuildWatchPaths();
+    m_shownNotes.clear();
     scheduleRefresh();
 }
 
@@ -117,39 +118,49 @@ void CommandBarHelper::updateNoteActions()
         return;
     }
 
-    QDir storageDir(m_storagePath);
+    const QDir storageDir(m_storagePath);
     if (!storageDir.exists()) {
         removeStaleActions(previousActionNames, currentActionNames);
         m_dynamicActionNames.clear();
         return;
     }
 
-    const auto notebooks = storageDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-
-    int actionIndex = 0;
+    // Every save of a note brings us here: first only the names, and nothing else when they are as before.
     constexpr int maxResults = 200;
-
+    QStringList watchDirs{storageDir.absolutePath()};
+    QList<std::pair<QString, QStringList>> notebookNotes; // notebook name → its notes, relative to it
+    int found = 0;
+    const auto notebooks = storageDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for (const QFileInfo &notebook : notebooks) {
-        if (actionIndex >= maxResults) {
-            break;
-        }
-
-        const QString notebookPath = notebook.filePath();
-        const QString notebookName = notebook.fileName();
-
-        const QDir notebookDir(notebookPath);
+        const QString notebookPath = notebook.absoluteFilePath();
+        watchDirs << notebookPath;
         QStringList notes;
-        QDirIterator noteIt(notebookPath, {u"*.md"_s}, QDir::Files, QDirIterator::Subdirectories);
-        while (noteIt.hasNext()) {
-            notes << notebookDir.relativeFilePath(noteIt.next());
+        QDirIterator it(notebookPath, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QFileInfo entry = it.nextFileInfo();
+            if (entry.isDir()) {
+                watchDirs << entry.filePath();
+            } else if (entry.fileName().endsWith(u".md"_s, Qt::CaseInsensitive)) {
+                notes << entry.filePath().mid(notebookPath.size() + 1);
+            }
         }
         notes.sort();
+        notes = notes.mid(0, maxResults - found);
+        found += int(notes.size());
+        if (!notes.isEmpty()) {
+            notebookNotes.append({notebook.fileName(), notes});
+        }
+    }
+    watch(watchDirs);
+    if (notebookNotes == m_shownNotes && !m_dynamicActionNames.isEmpty()) {
+        return;
+    }
+    m_shownNotes = notebookNotes;
 
-        for (const QString &notePath : std::as_const(notes)) {
-            if (actionIndex >= maxResults) {
-                break;
-            }
+    for (const auto &[notebookName, notes] : std::as_const(notebookNotes)) {
+        const QString notebookPath = storageDir.filePath(notebookName);
 
+        for (const QString &notePath : notes) {
             const QFileInfo note(notePath);
             const QString noteName = note.completeBaseName();
             QString actionText = noteName;
@@ -171,7 +182,6 @@ void CommandBarHelper::updateNoteActions()
                 existingAction->setIcon(m_noteIcon);
                 existingAction->setVisible(true);
                 existingAction->setEnabled(true);
-                actionIndex++;
                 continue;
             }
 
@@ -189,13 +199,11 @@ void CommandBarHelper::updateNoteActions()
                 Qt::QueuedConnection);
 
             actionCollection->addAction(actionName, action);
-            actionIndex++;
         }
     }
 
     removeStaleActions(previousActionNames, currentActionNames);
     m_dynamicActionNames = currentActionNames;
-    rebuildWatchPaths();
 }
 
 void CommandBarHelper::scheduleRefresh()
@@ -208,39 +216,17 @@ void CommandBarHelper::scheduleRefresh()
     m_refreshTimer->start();
 }
 
-void CommandBarHelper::rebuildWatchPaths()
+void CommandBarHelper::watch(const QStringList &directories)
 {
-    if (!m_storageWatcher) {
-        return;
+    const QStringList before = m_storageWatcher->directories();
+    const QSet<QString> had(before.cbegin(), before.cend());
+    const QSet<QString> want(directories.cbegin(), directories.cend());
+    if (const QSet<QString> gone = had - want; !gone.isEmpty()) {
+        m_storageWatcher->removePaths(QStringList(gone.cbegin(), gone.cend()));
     }
-
-    if (!m_storageWatcher->directories().isEmpty()) {
-        m_storageWatcher->removePaths(m_storageWatcher->directories());
+    if (const QSet<QString> added = want - had; !added.isEmpty()) {
+        m_storageWatcher->addPaths(QStringList(added.cbegin(), added.cend()));
     }
-
-    if (m_storagePath.isEmpty()) {
-        return;
-    }
-
-    QDir storageDir(m_storagePath);
-    if (!storageDir.exists()) {
-        return;
-    }
-
-    QStringList watchDirs;
-    watchDirs.append(storageDir.absolutePath());
-
-    const auto notebooks = storageDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QFileInfo &notebook : notebooks) {
-        watchDirs.append(notebook.absoluteFilePath());
-
-        QDirIterator folderIt(notebook.absoluteFilePath(), QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-        while (folderIt.hasNext()) {
-            watchDirs.append(folderIt.next());
-        }
-    }
-
-    m_storageWatcher->addPaths(watchDirs);
 }
 
 #include "moc_commandbarhelper.cpp"

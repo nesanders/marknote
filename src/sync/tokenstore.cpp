@@ -23,6 +23,9 @@
 #include <QDBusReply>
 #endif
 #ifdef HAVE_LIBSECRET
+#include <QFutureWatcher>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 #undef signals // GLib headers use "signals" as an identifier
 #include <libsecret/secret.h>
 #endif
@@ -345,6 +348,13 @@ namespace
 class SecretTokenStore : public TokenStore
 {
 public:
+    ~SecretTokenStore() override
+    {
+        g_cancellable_cancel(m_cancel); // quitting does not wait for an answer
+        m_pool.waitForDone();
+        g_object_unref(m_cancel);
+    }
+
     QString description() const override
     {
         return i18nc("@info where the sign-in token is stored", "the system keyring");
@@ -370,41 +380,72 @@ public:
         return message;
     }
 
+    // The keyring can take long to answer (it may ask to be unlocked first): not on the main thread.
+    struct Answer {
+        bool ok = false;
+        QString secret;
+        QString error;
+    };
+
     void load(const QString &key, LoadCallback done) override
     {
-        GError *error = nullptr;
-        const QByteArray k = key.toUtf8();
-        gchar *value = secret_password_lookup_sync(schema(), nullptr, &error, "key", k.constData(), nullptr);
-        if (error) {
-            done(false, QString(), takeError(error));
-            return;
-        }
-        const QString secret = value ? QString::fromUtf8(value) : QString();
-        if (value) {
-            secret_password_free(value);
-        }
-        done(true, secret, QString());
+        ask(
+            [k = key.toUtf8(), cancel = m_cancel]() -> Answer {
+                GError *error = nullptr;
+                gchar *value = secret_password_lookup_sync(schema(), cancel, &error, "key", k.constData(), nullptr);
+                if (error) {
+                    return {false, QString(), takeError(error)};
+                }
+                const QString secret = value ? QString::fromUtf8(value) : QString();
+                if (value) {
+                    secret_password_free(value);
+                }
+                return {true, secret, QString()};
+            },
+            [done](const Answer &a) {
+                done(a.ok, a.secret, a.error);
+            });
     }
 
     void save(const QString &key, const QString &secret, SaveCallback done) override
     {
-        GError *error = nullptr;
-        const QByteArray k = key.toUtf8();
-        const QByteArray v = secret.toUtf8();
-        const gboolean ok = secret_password_store_sync(schema(), SECRET_COLLECTION_DEFAULT, "Marknote: Google Drive sign-in", v.constData(), nullptr, &error,
-                                                       "key", k.constData(), nullptr);
-        if (!ok || error) {
-            done(false, takeError(error));
-            return;
-        }
-        done(true, QString());
+        ask(
+            [k = key.toUtf8(), v = secret.toUtf8(), cancel = m_cancel]() -> Answer {
+                GError *error = nullptr;
+                const gboolean ok = secret_password_store_sync(schema(), SECRET_COLLECTION_DEFAULT, "Marknote: Google Drive sign-in", v.constData(), cancel,
+                                                               &error, "key", k.constData(), nullptr);
+                return ok && !error ? Answer{true, QString(), QString()} : Answer{false, QString(), takeError(error)};
+            },
+            [done](const Answer &a) {
+                done(a.ok, a.error);
+            });
     }
 
     void remove(const QString &key) override
     {
-        const QByteArray k = key.toUtf8();
-        secret_password_clear_sync(schema(), nullptr, nullptr, "key", k.constData(), nullptr);
+        ask(
+            [k = key.toUtf8()]() -> Answer {
+                secret_password_clear_sync(schema(), nullptr, nullptr, "key", k.constData(), nullptr);
+                return {};
+            },
+            [](const Answer &) { });
     }
+
+private:
+    /// Runs @p work on another thread, one after the other, then @p then on this one (unless the store is gone by then).
+    void ask(std::function<Answer()> work, std::function<void(const Answer &)> then)
+    {
+        m_pool.setMaxThreadCount(1);
+        auto *watcher = new QFutureWatcher<Answer>(&m_context);
+        QObject::connect(watcher, &QFutureWatcher<Answer>::finished, &m_context, [watcher, then]() {
+            watcher->deleteLater();
+            then(watcher->result());
+        });
+        watcher->setFuture(QtConcurrent::run(&m_pool, std::move(work)));
+    }
+    GCancellable *m_cancel = g_cancellable_new();
+    QThreadPool m_pool;
+    QObject m_context; // (after the pool: gone first, so no answer comes to a store that is going)
 };
 } // namespace
 #endif

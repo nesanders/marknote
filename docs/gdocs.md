@@ -28,7 +28,9 @@ The link is stored in the note's review data (docs/review.md) under `google`:
   "base": "The text both sides agreed on at the last sync",
   "revision": "…",
   "synced": "2026-11-30T17:02:00Z",
-  "outbox": [{"type": "accept", "google": ["suggest.x1"]}]
+  "outbox": [{"type": "accept", "google": ["suggest.x1"]}],
+  "images": {"\ue000": {"src": "Trip_1.png", "alt": "The beach", "md5": ["…"], "objects": ["kix.…"], "ratio": 1.5}},
+  "otherImages": ["kix.…"]
 }
 ```
 
@@ -44,6 +46,9 @@ The link is stored in the note's review data (docs/review.md) under `google`:
   - A post has `"google": "<postId>"`.
   - A suggestion has `"google": ["<suggestionId>", …]`.
 
+- `images` and `otherImages` are the pictures (see Pictures below). They are
+  left out when there are none.
+
 Removing the `google` key unlinks the note. The Doc is left as it is.
 
 ## How the note maps to the Doc
@@ -58,7 +63,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | `>` quote | indented paragraph |
 | fenced code, table rows | monospace paragraphs, one per line, as written |
 | `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
-| `![alt](src)` | its alt text |
+| `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |
 | soft line break inside a paragraph | line break (U+000B) |
 | comment lines (`<!-- … -->`: to-do and database markers, the review data), fence lines, `---` rules | not shown |
 
@@ -91,6 +96,54 @@ suggestion's text, suggested in the Doc.
 - Several suggestions at the same place keep their order on both sides. Where
   text typed beside a suggestion leaves the sides in a different order, the
   note follows the Doc.
+
+## Pictures
+
+**In the texts a sync compares**, a picture is one character of Unicode's private
+use area, the same one in the note and in the Doc. So it is merged like any other
+text: it can be added, moved, deleted, suggested and commented on from both
+sides. `images` in the link says which character is which picture:
+
+- `src` and `alt` are as written in the note.
+- `objects` are the ids of its inline objects in the Doc, one for each place it is
+  in.
+- `md5` lists the checksums of the files that were sent. A file whose checksum is
+  not among them was changed: it gets a new character, so it replaces the old
+  picture. (A list, so that a device that still has the old file does not put it
+  back.) A file with a known checksum under another name was renamed.
+- `ratio` is the width by the height of the picture in the Doc. Moving a picture
+  in Google Docs makes another object of it. When an object is gone and a new one
+  has the same shape, it is taken to be the same picture. This holds for ten
+  minutes, counted from `gone`, so that a picture can be cut and pasted while
+  syncs go on.
+
+A new picture gets the character after the highest one in use.
+
+**A picture the Doc has beside its text** ("Wrap text", or in a table) stays in
+the note where it is. Until it is back in the text, both sides are compared
+without it.
+
+**What the note cannot hold stays in the Doc.** Pictures that others add there
+(`otherImages` lists them, so that they are not taken for a moved one), people,
+dates, equations and so on are left out of the comparison, like the Doc's own
+blank lines.
+
+**Sending.** The Docs API takes no files, only an address that Google can open,
+and a notebook's files are private. So the pictures of a sync go to Drive in a
+temporary Doc: an HTML file with the pictures in it, which Drive converts. In
+that Doc, Google gives each picture an address of its own (`contentUri`) that works
+for half an hour. The pictures are inserted from there, and the temporary Doc is
+deleted for good at the end of the sync. No file is shared with anyone at any
+time. A temporary Doc that was left behind (the app was closed) has the property
+`marknote: temporary-pictures` and is deleted when pictures are next sent.
+
+PNG, JPEG and GIF files up to 2.5 MB go as they are. Others are converted to PNG,
+and larger ones are made smaller (2000 pixels at most; JPEG if it is still too
+large). Pictures on the web go by their address. A picture that cannot be sent
+(the file is missing, Google does not take it) goes as its alt text. It is
+tried again when the app is started anew or the file changes.
+
+Images in table rows and in code are text, as everything there.
 
 ## A sync
 
@@ -149,6 +202,8 @@ starts with what the Doc has at that place counts as sent.
 - A comment on text the note shows differently, such as across a table row or
   inside code, is kept as a thread whose text is "removed" (docs/review.md).
 - Images, tables and drawings added in the Doc are not brought into the note.
+  They stay in the Doc.
+- An image's alt text does not reach the Doc: the API cannot set it.
 - Formatting changed in the Doc does not come back. The next edit to that
   paragraph in Marknote sets it again.
 
@@ -162,6 +217,7 @@ Start the desktop app with `MARKNOTE_GDOCS_TRACE=1` to append one JSON line per 
 against the real Docs API, prints how long the calls took, and deletes the Docs
 it made. `--fake` runs the same steps on the fake API, and `--record <file>`
 saves the requests and responses (no headers or tokens) as material for tests.
+`--only pictures` runs only the steps with that in their name.
 
 Use a throwaway Google account, never your own. It needs a Google Cloud project
 with the Docs and Drive APIs enabled, a "Web application" OAuth client with the

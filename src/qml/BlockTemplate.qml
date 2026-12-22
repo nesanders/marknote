@@ -65,16 +65,16 @@ Rectangle {
     property bool isSelected: false
     // Dragging a list item's handle this far sideways changes its level by one.
     readonly property real levelStep: Kirigami.Units.gridUnit * 2
-    readonly property bool isListRow: root.block && (CommandManager.isListItem(root.block) || root.block.data.type === MDOptions.ElementType.ListItem)
+    readonly property bool isListRow: root.block && (CommandManager.isListItem(root.block) || root.block.type === MDOptions.ElementType.ListItem)
     // The text of a list item: its item's handle (left of the bullet or
     // checkbox) moves and selects the whole item, so the text has none.
     readonly property bool isItemText: root.block !== null && CommandManager.isListItem(root.block) && root.index === 0
     // A list: its items' handles move them (all of them: select them all); a
     // list-wide handle would sit on top of theirs.
-    readonly property bool isList: root.block !== null && root.block.data.type === MDOptions.ElementType.List
+    readonly property bool isList: root.block !== null && root.block.type === MDOptions.ElementType.List
     // A list item keeps room for its handle inside its own bounds (a nested
     // handle outside them gets no clicks).
-    readonly property bool isListItemBlock: root.block !== null && root.block.data.type === MDOptions.ElementType.ListItem
+    readonly property bool isListItemBlock: root.block !== null && root.block.type === MDOptions.ElementType.ListItem
     property bool isSearchMatched: false
     property bool inSelection: false
 
@@ -106,22 +106,6 @@ Rectangle {
         }
     }
 
-    ShaderEffectSource {
-        id: dragProxy
-        // Only while the handle is pressed: an idle one still asked for a
-        // texture of the whole block (a long list: larger than allowed).
-        sourceItem: dragMouseArea.pressed ? root : null
-        parent: root.Overlay.overlay
-        visible: dragMouseArea.drag.active
-        live: false
-        width: root.width
-        height: root.height
-        opacity: 0.8
-
-        Drag.active: dragMouseArea.drag.active
-        Drag.source: root.block
-    }
-
     HoverHandler {
         id: blockHoverHandler
         // A list item's text lets the hover through to its item, whose handle
@@ -129,21 +113,22 @@ Rectangle {
         blocking: !root.isItemText
     }
 
-    Rectangle {
-        id: topDragIndicator
-        // Where the item lands, shifted by the level it would get.
-        transform: Translate { x: topDragIndicator.shown ? EditorActions.dragLevelDelta * root.levelStep : 0 }
-        anchors.top: parent.top
-        anchors.topMargin: - Kirigami.Units.smallSpacing / 2.0
-        anchors.left: parent.left
-        anchors.right: parent.right
+    // What a block shows only while the mouse is on it, or while something is
+    // dragged over it, is made then: a note has many blocks (each item of a
+    // list is two), and all of it at once was most of the time to open one.
+    property bool dropSeen: false
+    property bool dropAbove: false
+    property bool dropBelow: false
+
+    // Where the item lands, shifted by the level it would get.
+    component DropIndicator: Rectangle {
+        property bool shown: false
+        property real levelStep: 0
+        transform: Translate { x: shown ? EditorActions.dragLevelDelta * levelStep : 0 }
         height: Kirigami.Units.smallSpacing
         color: Kirigami.Theme.highlightColor
         radius: Kirigami.Units.cornerRadius
         opacity: shown ? 0.5 : 0
-        z: 99
-
-        property bool shown: false
 
         Behavior on opacity {
             NumberAnimation {
@@ -152,25 +137,26 @@ Rectangle {
         }
     }
 
-    Rectangle {
-        id: bottomDragIndicator
-        // Where the item lands, shifted by the level it would get.
-        transform: Translate { x: bottomDragIndicator.shown ? EditorActions.dragLevelDelta * root.levelStep : 0 }
-        anchors.bottom: parent.bottom
+    Loader {
+        active: root.dropSeen
+        anchors.fill: parent
+        anchors.topMargin: - Kirigami.Units.smallSpacing / 2.0
         anchors.bottomMargin: - Kirigami.Units.smallSpacing / 2.0
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: Kirigami.Units.smallSpacing
-        color: Kirigami.Theme.highlightColor
-        radius: Kirigami.Units.cornerRadius
-        opacity: shown ? 0.5 : 0
         z: 99
-
-        property bool shown: false
-
-        Behavior on opacity {
-            NumberAnimation {
-                duration: Kirigami.Units.shortDuration
+        sourceComponent: Item {
+            DropIndicator {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                shown: root.dropAbove
+                levelStep: root.levelStep
+            }
+            DropIndicator {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                shown: root.dropBelow
+                levelStep: root.levelStep
             }
         }
     }
@@ -179,26 +165,28 @@ Rectangle {
         id: dropArea
         anchors.fill: parent
 
+        onEntered: root.dropSeen = true
+
         onPositionChanged: (drag) => {
             let isTopHalf = drag.y < (height / 2.0)
 
             if (CommandManager.isValidMove(drag.source, root.block.parent, isTopHalf ? root.index : root.index + 1) || EditorActions.dragLevelDelta !== 0) {
-                topDragIndicator.shown = isTopHalf;
-                bottomDragIndicator.shown = !isTopHalf;
+                root.dropAbove = isTopHalf;
+                root.dropBelow = !isTopHalf;
             } else {
-                topDragIndicator.shown = false;
-                bottomDragIndicator.shown = false;
+                root.dropAbove = false;
+                root.dropBelow = false;
             }
         }
 
         onExited: () => {
-            topDragIndicator.shown = false;
-            bottomDragIndicator.shown = false;
+            root.dropAbove = false;
+            root.dropBelow = false;
         }
 
         onDropped: (drag) => {
-            topDragIndicator.shown = false;
-            bottomDragIndicator.shown = false;
+            root.dropAbove = false;
+            root.dropBelow = false;
 
             let isTopHalf = drag.y < (height / 2.0);
             const index = isTopHalf ? root.index : root.index + 1;
@@ -222,7 +210,13 @@ Rectangle {
     readonly property real gutter: Kirigami.Units.gridUnit * 3
     /// Height of the block's first line, to line the handles up with it.
     property real firstLineHeight: Math.round(Config.editorFont.pointSize * Config.editorZoom / 100 * 1.333 * 1.5)
-    readonly property bool handlesShown: blockHoverHandler.hovered || dragMouseArea.containsMouse || addArea.containsMouse
+    readonly property bool handlesShown: blockHoverHandler.hovered || root.handleHovered || root.addHovered
+    property bool handleHovered: false // (a handle can stick out of a low block)
+    property bool addHovered: false
+    // They are there once the mouse was on the block; for a finger, always (it does not hover).
+    property bool handlesSeen: false
+    onHandlesShownChanged: if (handlesShown) handlesSeen = true
+    readonly property bool handlesMade: handlesSeen || Kirigami.Settings.isMobile || Kirigami.Settings.hasTransientTouchInput
     readonly property real handleSize: Kirigami.Units.gridUnit * 1.25
     // Room a list item keeps for its handle, left of its marker.
     readonly property real listItemMargin: Math.round(handleSize * 0.8) + Kirigami.Units.smallSpacing * 2
@@ -236,42 +230,48 @@ Rectangle {
     }
 
     // "+": a new empty paragraph below (type "/" there for the block menu).
-    Item {
+    Loader {
         id: addHandle
         anchors.right: dragHandle.left
         anchors.top: dragHandle.top
         width: root.handleSize
         height: root.handleSize
-        visible: root.isTopLevel && !root.isList && !EditorActions.viewing
-        opacity: root.handlesShown ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+        active: root.handlesMade && root.isTopLevel && !root.isList && !EditorActions.viewing
         z: 99
 
-        HandleBackground {
-            anchors.fill: parent
-            hot: addArea.containsMouse
-            down: addArea.pressed
-        }
-        Kirigami.Icon {
-            anchors.centerIn: parent
-            source: "list-add"
-            implicitWidth: Kirigami.Units.iconSizes.small
-            implicitHeight: Kirigami.Units.iconSizes.small
-            color: Kirigami.Theme.disabledTextColor
-            isMask: true
-        }
-        MouseArea {
-            id: addArea
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: CommandManager.insertParagraphBelow(root.block, "")
-            ToolTip.visible: containsMouse
-            ToolTip.text: i18nc("@info:tooltip", "Add a block below")
-            ToolTip.delay: Kirigami.Units.toolTipDelay
+        sourceComponent: Item {
+            property bool made: false // (fades in, also the first time)
+            Component.onCompleted: made = true
+            opacity: made && root.handlesShown ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+
+            HandleBackground {
+                anchors.fill: parent
+                hot: addArea.containsMouse
+                down: addArea.pressed
+            }
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                source: "list-add"
+                implicitWidth: Kirigami.Units.iconSizes.small
+                implicitHeight: Kirigami.Units.iconSizes.small
+                color: Kirigami.Theme.disabledTextColor
+                isMask: true
+            }
+            MouseArea {
+                id: addArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onContainsMouseChanged: root.addHovered = containsMouse
+                onClicked: CommandManager.insertParagraphBelow(root.block, "")
+                ToolTip.visible: containsMouse
+                ToolTip.text: i18nc("@info:tooltip", "Add a block below")
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
         }
     }
 
-    Item {
+    Loader {
         id: dragHandle
 
         anchors.right: row.left
@@ -280,93 +280,114 @@ Rectangle {
         anchors.top: row.top
         anchors.topMargin: Math.max(0, (root.firstLineHeight - height) / 2)
 
-        implicitWidth: Math.round(root.handleSize * 0.8)
-        implicitHeight: root.handleSize
-
-        opacity: root.handlesShown ? 1 : 0
-        visible: !root.isList && !root.isItemText
-        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+        width: Math.round(root.handleSize * 0.8)
+        height: root.handleSize
+        active: root.handlesMade && !root.isList && !root.isItemText
         z: 99
 
-        HandleBackground {
-            anchors.fill: parent
-            hot: dragMouseArea.containsMouse
-            down: dragMouseArea.pressed
-        }
+        sourceComponent: Item {
+            property bool made: false // (fades in, also the first time)
+            Component.onCompleted: made = true
+            opacity: made && root.handlesShown ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
 
-        Text {
-            id: handleText
-            text: "\u205D\u205D"
-            color: Kirigami.Theme.disabledTextColor
-            anchors.centerIn: parent
-        }
-
-        MouseArea {
-            id: dragMouseArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.OpenHandCursor
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            drag.target: (dragMouseArea.pressedButtons & Qt.LeftButton) ? dragProxy : null
-            ToolTip.visible: containsMouse && !pressed
-            ToolTip.text: i18nc("@info:tooltip", "Drag to move, click for the block menu")
-            ToolTip.delay: Kirigami.Units.toolTipDelay
-
-            property real pressX: 0
-            onPositionChanged: (mouse) => {
-                // A full step sideways per level (a slightly diagonal drag changes nothing);
-                // several selected rows move as they are.
-                const group = root.cppModel && root.cppModel.selectedBlocks().length > 1;
-                if (dragMouseArea.drag.active && root.isListRow && !group) {
-                    EditorActions.dragLevelDelta = Math.max(-6, Math.min(6, Math.trunc((mouse.x - pressX) / root.levelStep)));
-                }
+            HandleBackground {
+                anchors.fill: parent
+                hot: dragMouseArea.containsMouse
+                down: dragMouseArea.pressed
             }
 
-            onPressed: (mouse) => {
-                pressX = mouse.x;
-                EditorActions.dragLevelDelta = 0;
-                if (mouse.button === Qt.LeftButton && (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) {
-                    // Shift: select the rows from the first selected one to here; Ctrl: add or remove this one.
-                    EditorActions.keepSelection = true;
-                    if (root.cppModel) {
-                        root.cppModel.clearFocus();
-                        if (mouse.modifiers & Qt.ShiftModifier) {
-                            root.cppModel.extendSelection(root.block);
-                        } else {
-                            root.cppModel.toggleSelection(root.block);
-                        }
+            Text {
+                id: handleText
+                text: "\u205D\u205D"
+                color: Kirigami.Theme.disabledTextColor
+                anchors.centerIn: parent
+            }
+
+            ShaderEffectSource {
+                id: dragProxy
+                // Only while the handle is pressed: an idle one still asked for a
+                // texture of the whole block (a long list: larger than allowed).
+                sourceItem: dragMouseArea.pressed ? root : null
+                parent: root.Overlay.overlay
+                visible: dragMouseArea.drag.active
+                live: false
+                width: root.width
+                height: root.height
+                opacity: 0.8
+
+                Drag.active: dragMouseArea.drag.active
+                Drag.source: root.block
+            }
+
+            MouseArea {
+                id: dragMouseArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onContainsMouseChanged: root.handleHovered = containsMouse
+                cursorShape: Qt.OpenHandCursor
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                drag.target: (dragMouseArea.pressedButtons & Qt.LeftButton) ? dragProxy : null
+                ToolTip.visible: containsMouse && !pressed
+                ToolTip.text: i18nc("@info:tooltip", "Drag to move, click for the block menu")
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                property real pressX: 0
+                onPositionChanged: (mouse) => {
+                    // A full step sideways per level (a slightly diagonal drag changes nothing);
+                    // several selected rows move as they are.
+                    const group = root.cppModel && root.cppModel.selectedBlocks().length > 1;
+                    if (dragMouseArea.drag.active && root.isListRow && !group) {
+                        EditorActions.dragLevelDelta = Math.max(-6, Math.min(6, Math.trunc((mouse.x - pressX) / root.levelStep)));
                     }
-                    return;
                 }
-                if (mouse.button === Qt.LeftButton) {
-                    cursorShape = Qt.ClosedHandCursor
-                    let mappedPos = root.mapToItem(root.Overlay.overlay, 0, 0)
-                    dragProxy.x = mappedPos.x
-                    dragProxy.y = mappedPos.y
-                    dragProxy.scheduleUpdate()
-                    root.opacity = 0.3
-                }
+
+                onPressed: (mouse) => {
+                    pressX = mouse.x;
+                    EditorActions.dragLevelDelta = 0;
+                    if (mouse.button === Qt.LeftButton && (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) {
+                        // Shift: select the rows from the first selected one to here; Ctrl: add or remove this one.
+                        EditorActions.keepSelection = true;
+                        if (root.cppModel) {
+                            root.cppModel.clearFocus();
+                            if (mouse.modifiers & Qt.ShiftModifier) {
+                                root.cppModel.extendSelection(root.block);
+                            } else {
+                                root.cppModel.toggleSelection(root.block);
+                            }
+                        }
+                        return;
+                    }
+                    if (mouse.button === Qt.LeftButton) {
+                        cursorShape = Qt.ClosedHandCursor
+                        let mappedPos = root.mapToItem(root.Overlay.overlay, 0, 0)
+                        dragProxy.x = mappedPos.x
+                        dragProxy.y = mappedPos.y
+                        dragProxy.scheduleUpdate()
+                        root.opacity = 0.3
+                    }
                 
-                if (root.cppModel && !root.cppModel.isInSelection(root.block)) {
-                    root.cppModel.clearFocus();
-                    root.cppModel.selectBlock(root.block);
+                    if (root.cppModel && !root.cppModel.isInSelection(root.block)) {
+                        root.cppModel.clearFocus();
+                        root.cppModel.selectBlock(root.block);
+                    }
+                    EditorActions.keepSelection = true;
                 }
-                EditorActions.keepSelection = true;
-            }
 
-            onReleased: (mouse) => {
-                cursorShape = Qt.OpenHandCursor
-                root.opacity = 1.0
+                onReleased: (mouse) => {
+                    cursorShape = Qt.OpenHandCursor
+                    root.opacity = 1.0
 
-                dragProxy.Drag.drop();
-                EditorActions.dragLevelDelta = 0;
-            }
-
-            onClicked: (mouse) => {
-                if (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) {
-                    return; // a selection click
+                    dragProxy.Drag.drop();
+                    EditorActions.dragLevelDelta = 0;
                 }
-                root.openContextMenu(dragMouseArea, mouse.x, mouse.y);
+
+                onClicked: (mouse) => {
+                    if (mouse.modifiers & (Qt.ShiftModifier | Qt.ControlModifier)) {
+                        return; // a selection click
+                    }
+                    root.openContextMenu(dragMouseArea, mouse.x, mouse.y);
+                }
             }
         }
     }
@@ -434,6 +455,9 @@ Rectangle {
                 // covers just that slice and moves along when the note
                 // scrolls. Creating every item took about 6 ms each (a list
                 // of 3000 items: 20 s to open). Nested blocks show everything.
+                // The items a screen above and below what is seen are made
+                // too, but one at a time while nothing else is to do (the
+                // view's cache).
                 readonly property Flickable outerView: root.isTopLevel ? root.ListView.view : null
                 property real sliceTop: 0
                 property real sliceHeight: 0
@@ -443,7 +467,7 @@ Rectangle {
                         return;
                     }
                     const top = childArea.mapFromItem(childArea.outerView, 0, 0).y;
-                    const margin = childArea.outerView.height;
+                    const margin = Kirigami.Units.gridUnit;
                     const total = childWrapper.contentHeight;
                     const from = Math.max(0, Math.min(total, top - margin));
                     const to = Math.max(from, Math.min(total, top + childArea.outerView.height + margin));
@@ -471,11 +495,13 @@ Rectangle {
                 ListView {
                     id: childWrapper
 
+                    currentIndex: -1 // (see noteBlocks: a current item takes the focus)
                     width: parent.width
                     // Sliced: the view sits where its first shown item belongs.
                     y: childArea.outerView ? contentY - originY : 0
                     height: childArea.outerView ? childArea.sliceHeight : contentHeight
                     interactive: false
+                    cacheBuffer: childArea.outerView ? Math.max(0, childArea.outerView.height) : 0
 
                     model: DelegateModel {
                         id: childDelegateModel

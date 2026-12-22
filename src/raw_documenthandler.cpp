@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "raw_documenthandler.h"
+#include "notehistory.h"
 #include "crypto/vaults.h"
 #include "sync/textmerge.h"
 
@@ -61,6 +62,7 @@ void RawDocumentHandler::load(const QUrl &fileUrl)
 
         Q_EMIT loaded(content, Qt::PlainText);
         m_savedText = content;
+        m_savedPlain = doc->toPlainText();
 
         doc->setModified(false);
         doc->clearUndoRedoStacks();
@@ -73,23 +75,37 @@ void RawDocumentHandler::load(const QUrl &fileUrl)
     reset();
 }
 
-void RawDocumentHandler::saveAs(const QUrl &fileUrl)
+bool RawDocumentHandler::saveAs(const QUrl &fileUrl)
 {
     QTextDocument *doc = textDocument();
     if (!doc)
-        return;
+        return true;
 
-    QString writeError;
-    if (!NoteIO::write(fileUrl.toLocalFile(), doc->toPlainText(), &writeError)) {
-        Q_EMIT error(tr("Cannot save: ") + writeError + u' ' + fileUrl.toLocalFile());
-        return;
+    const QString path = fileUrl.toLocalFile();
+    if (fileUrl == m_fileUrl) {
+        if (doc->toPlainText() == m_savedPlain)
+            return true;
+        // The file is not what was loaded or saved last (a sync still running, another program):
+        // merge that in first, never write over it.
+        QString disk;
+        if (NoteIO::read(path, &disk) == NoteIO::Status::Ok && disk != m_savedText)
+            mergeDisk(disk);
     }
-    m_savedText = doc->toPlainText();
+
+    const QString text = doc->toPlainText();
+    QString writeError;
+    if (!NoteIO::write(path, text, &writeError)) {
+        Q_EMIT error(writeError);
+        return false;
+    }
+    m_savedText = text;
+    m_savedPlain = text;
 
     if (fileUrl == m_fileUrl)
-        return;
+        return true;
     m_fileUrl = fileUrl;
     Q_EMIT fileUrlChanged();
+    return true;
 }
 
 void RawDocumentHandler::reset()
@@ -99,34 +115,40 @@ void RawDocumentHandler::reset()
 void RawDocumentHandler::reloadFiles(const QList<QUrl> &fileUrls)
 {
     QTextDocument *doc = textDocument();
-    if (m_fileUrl.isEmpty() || !fileUrls.contains(m_fileUrl) || !doc || doc->toPlainText() == m_savedText) {
+    QString disk;
+    if (m_fileUrl.isEmpty() || !fileUrls.contains(m_fileUrl) || !doc || doc->toPlainText() == m_savedPlain
+        || NoteIO::read(m_fileUrl.toLocalFile(), &disk) != NoteIO::Status::Ok) {
         DocumentHandler::reloadFiles(fileUrls);
         return;
     }
     // Edits not saved yet: merge the file's new text into them instead of dropping them.
-    const QString path = m_fileUrl.toLocalFile();
-    QString disk;
-    if (NoteIO::read(path, &disk) != NoteIO::Status::Ok) {
-        DocumentHandler::reloadFiles(fileUrls);
-        return;
+    if (disk != m_savedText) {
+        mergeDisk(disk);
+        saveAs(m_fileUrl);
     }
-    if (disk == m_savedText) {
-        return;
-    }
-    const QString ours = doc->toPlainText();
-    const TextMerge::Result merged = TextMerge::mergeNote(m_savedText, ours, disk);
+}
+
+void RawDocumentHandler::mergeDisk(const QString &disk)
+{
+    QTextDocument *doc = textDocument();
+    const TextMerge::Result merged = TextMerge::mergeNote(m_savedText, doc->toPlainText(), disk);
+    m_savedText = disk;
+    m_savedPlain = disk;
     if (merged.clean) {
         QTextCursor cursor(doc);
         cursor.beginEditBlock(); // one undo step
         cursor.select(QTextCursor::Document);
         cursor.insertText(merged.text);
         cursor.endEditBlock();
-        m_savedText = disk;
         Q_EMIT externalChangesMerged({});
         return;
     }
+    // Overlapping edits: ours stay here, the version on disk becomes a separate note.
+    const QString path = m_fileUrl.toLocalFile();
     const QString copy = keepDiskVersionAsCopy(path, disk);
-    saveAs(m_fileUrl);
+    if (copy.isEmpty()) {
+        NoteHistory::snapshotFile(path); // at least in Version History
+    }
     Q_EMIT externalChangesMerged(copy);
 }
 

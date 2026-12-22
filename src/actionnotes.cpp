@@ -22,6 +22,9 @@ namespace
 {
 bool isConflictCopy(const QString &path)
 {
+    if (!path.contains(u" (conflict "_s)) {
+        return false;
+    }
     static const QRegularExpression re(u" \\(conflict \\d{4}-\\d{2}-\\d{2} \\d{4}( \\d+)?\\)\\.md$"_s);
     return re.match(path).hasMatch();
 }
@@ -54,7 +57,7 @@ ActionNotes::Info ActionNotes::load(const QString &path, const Info *previous)
     if (!fi.exists() || !fi.isFile()) {
         return n;
     }
-    n.modified = fi.lastModified().toMSecsSinceEpoch();
+    n.modified = FrontMatter::fileModified(fi);
     n.size = fi.size();
     QString text;
     const NoteIO::Status status = NoteIO::read(path, &text);
@@ -89,7 +92,7 @@ ActionNotes::Info ActionNotes::load(const QString &path, const Info *previous)
 ActionNotes::Info ActionNotes::info(const QString &path)
 {
     const QFileInfo fi(path);
-    const qint64 modified = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : 0;
+    const qint64 modified = fi.exists() ? FrontMatter::fileModified(fi) : 0;
     const qint64 size = fi.exists() ? fi.size() : -1;
     Info previous;
     bool hadPrevious = false;
@@ -116,92 +119,51 @@ ActionNotes::Info ActionNotes::info(const QString &path)
 
 QString ActionNotes::noteId(const QString &path)
 {
-    const QFileInfo fi(path);
-    const qint64 modified = fi.lastModified().toMSecsSinceEpoch();
-    const qint64 size = fi.size();
-    {
-        QMutexLocker lock(&m_mutex);
-        const auto h = m_heads.constFind(path);
-        if (h != m_heads.cend() && h->modified == modified && h->size == size) {
-            return h->id;
-        }
-    }
-    Head head;
-    head.modified = modified;
-    head.size = size;
-    if (Vaults::instance()->isEncrypted(path)) {
-        const Info n = info(path);
-        head.id = n.id;
-        head.inbox = n.inbox;
-    } else {
-        const FrontMatter::Meta meta = FrontMatter::parse(FrontMatter::readRawFromFile(path));
-        head.id = meta.id;
-        head.inbox = meta.inbox;
-    }
-    QMutexLocker lock(&m_mutex);
-    m_heads.insert(path, head);
-    return head.id;
+    // (Remembered with the note's other metadata, by modification time and size.)
+    return NoteMetadata::instance()->metaForFile(path).id;
 }
 
 void ActionNotes::scan(const QString &notebook)
 {
     // Called with the mutex not held; reads the files' heads outside the lock.
-    QStringList paths;
+    const int generation = m_generation;
+    struct Found {
+        QString key;
+        QString path;
+        qint64 modified;
+        qint64 size;
+    };
+    QList<Found> found;
     QDirIterator it(notebook, {u"*.md"_s}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
-        const QString p = it.next();
+        const QFileInfo fi = it.nextFileInfo();
+        const QString p = fi.filePath();
         // Not the hidden folders (".trash", ".marknote-…").
-        if (p.mid(notebook.size()).contains(u"/."_s)) {
+        if (QStringView(p).mid(notebook.size()).contains(u"/."_s)) {
             continue;
         }
-        paths << p;
+        found << Found{p.toLower(), p, FrontMatter::fileModified(fi), fi.size()};
     }
-    std::sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) {
-        return a.toLower() < b.toLower();
+    std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) {
+        return a.key < b.key;
     });
     Notebook nb;
-    nb.valid = true;
-    nb.paths = paths;
-    for (const QString &p : std::as_const(paths)) {
-        if (isConflictCopy(p)) {
+    for (const Found &f : std::as_const(found)) {
+        nb.paths << f.path;
+        if (isConflictCopy(f.path)) {
             continue;
         }
-        const QFileInfo fi(p);
-        const qint64 modified = fi.lastModified().toMSecsSinceEpoch();
-        const qint64 size = fi.size();
-        Head head;
-        bool known = false;
-        {
-            QMutexLocker lock(&m_mutex);
-            const auto h = m_heads.constFind(p);
-            if (h != m_heads.cend() && h->modified == modified && h->size == size) {
-                head = *h;
-                known = true;
-            }
+        const FrontMatter::Meta meta = NoteMetadata::instance()->metaForFile(f.path, f.modified, f.size);
+        nb.heads.insert(f.path, Head{meta.id, meta.inbox});
+        if (!meta.id.isEmpty() && !nb.byId.contains(meta.id)) {
+            nb.byId.insert(meta.id, f.path);
         }
-        if (!known) {
-            head.modified = modified;
-            head.size = size;
-            if (Vaults::instance()->isEncrypted(p)) {
-                const Info n = info(p); // the head is encrypted too
-                head.id = n.id;
-                head.inbox = n.inbox;
-            } else {
-                const FrontMatter::Meta meta = FrontMatter::parse(FrontMatter::readRawFromFile(p));
-                head.id = meta.id;
-                head.inbox = meta.inbox;
-            }
-            QMutexLocker lock(&m_mutex);
-            m_heads.insert(p, head);
-        }
-        if (!head.id.isEmpty() && !nb.byId.contains(head.id)) {
-            nb.byId.insert(head.id, p);
-        }
-        if (head.inbox && nb.inbox.isEmpty()) {
-            nb.inbox = p;
+        if (meta.inbox && nb.inbox.isEmpty()) {
+            nb.inbox = f.path;
         }
     }
     QMutexLocker lock(&m_mutex);
+    nb.valid = generation == m_generation; // (changed while it was read: read again next time)
     m_notebooks.insert(notebook, nb);
     ++m_scans;
 }
@@ -236,28 +198,18 @@ QString ActionNotes::inboxPath(const QString &notebook)
 
 bool ActionNotes::isHiddenInbox(const QString &path)
 {
+    return isHiddenInbox(QFileInfo(path));
+}
+
+bool ActionNotes::isHiddenInbox(const QFileInfo &file)
+{
+    const QString path = file.filePath();
     if (!path.endsWith(u".md"_s) || isConflictCopy(path)) {
         return false;
     }
     // The front matter first (cheap, remembered): most notes are no Inbox.
-    {
-        QMutexLocker lock(&m_mutex);
-        const QFileInfo fi(path);
-        const auto h = m_heads.constFind(path);
-        if (h != m_heads.cend() && h->modified == fi.lastModified().toMSecsSinceEpoch() && h->size == fi.size() && !h->inbox) {
-            return false;
-        }
-    }
-    if (!Vaults::instance()->isEncrypted(path)) {
-        const FrontMatter::Meta meta = FrontMatter::parse(FrontMatter::readRawFromFile(path));
-        const QFileInfo fi(path);
-        {
-            QMutexLocker lock(&m_mutex);
-            m_heads.insert(path, Head{fi.lastModified().toMSecsSinceEpoch(), fi.size(), meta.id, meta.inbox});
-        }
-        if (!meta.inbox) {
-            return false;
-        }
+    if (!NoteMetadata::instance()->metaForFile(path, FrontMatter::fileModified(file), file.size()).inbox) {
+        return false;
     }
     const Info n = info(path);
     return n.state == Info::Ok && n.inbox && n.emptyInbox;
@@ -280,6 +232,28 @@ void ActionNotes::treeChanged()
     }
     ++m_generation;
     Q_EMIT treeChangedSignal();
+}
+
+void ActionNotes::notesChanged(const QStringList &paths)
+{
+    bool another = false; // the map of ids says something else now
+    for (const QString &path : paths) {
+        if (isConflictCopy(path)) {
+            continue;
+        }
+        const FrontMatter::Meta meta = NoteMetadata::instance()->metaForFile(path);
+        QMutexLocker lock(&m_mutex);
+        for (auto nb = m_notebooks.cbegin(); nb != m_notebooks.cend() && !another; ++nb) {
+            const auto head = nb->heads.constFind(path);
+            another = head != nb->heads.cend() && (head->id != meta.id || head->inbox != meta.inbox);
+        }
+    }
+    if (another) {
+        treeChanged();
+    }
+    for (const QString &path : paths) {
+        fileChanged(path); // the cards that show it
+    }
 }
 
 int ActionNotes::generation() const
@@ -317,8 +291,8 @@ bool ActionNotes::write(const QString &path, const QString &text, QString *error
     {
         QMutexLocker lock(&m_mutex);
         m_notes.remove(path);
-        m_heads.remove(path);
     }
+    NoteMetadata::instance()->forget(path);
     const Info now = info(path); // read back: what is on disk is what cards show
     if (!existed || now.id != before) {
         treeChanged();
@@ -360,12 +334,11 @@ void ActionNotes::fileChanged(const QString &path)
         // What we wrote ourselves is remembered already (the watcher reports it a moment later).
         const QFileInfo fi(path);
         const auto it = m_notes.constFind(path);
-        if (it != m_notes.cend() && fi.exists() && it->modified == fi.lastModified().toMSecsSinceEpoch() && it->size == fi.size()) {
+        if (it != m_notes.cend() && fi.exists() && it->modified == FrontMatter::fileModified(fi) && it->size == fi.size()) {
             return;
         }
         wasInbox = it != m_notes.cend() && it->inbox;
         m_notes.remove(path);
-        m_heads.remove(path);
     }
     ++m_generation;
     Q_EMIT noteChanged(path);
@@ -376,8 +349,8 @@ void ActionNotes::fileChanged(const QString &path)
 
 void ActionNotes::clear()
 {
+    NoteMetadata::instance()->forget({});
     QMutexLocker lock(&m_mutex);
     m_notes.clear();
-    m_heads.clear();
     m_notebooks.clear();
 }

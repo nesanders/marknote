@@ -39,3 +39,16 @@ test('suggesting: Enter outside markers is left alone', () => {
     assert.equal(r.text, 'Hello\n world.\n');
     assert.equal(r.cursor, 6);
 });
+
+test('suggesting: Enter over a selection suggests deleting it, and does not delete it', () => {
+    const over = (doc, from, to, insert = '\n') => {
+        const state = EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: suggestingMode(() => 'Ann') });
+        return state.update({ changes: { from, to, insert }, selection: EditorSelection.cursor(from + insert.length), userEvent: 'input' }).state.doc.toString();
+    };
+    assert.match(over('Hello big world.\n', 6, 9), /^Hello \{--big--\}\{#s\w+\}\n world\.\n/);
+    const all = over('# Title\n\nOne.\n\n- two\n', 0, 21);
+    for (const words of ['Title', 'One.', 'two']) assert.ok(all.includes(`${words}--}`), all);
+    assert.match(over('- a bc\n', 4, 6, '\n- '), /^- a \{--bc--\}\{#s\w+\}\n- \n/);
+    // The spaces Enter trims at the caret are not a suggestion.
+    assert.equal(over('Hello world.\n', 5, 6), 'Hello\nworld.\n');
+});

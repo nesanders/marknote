@@ -389,6 +389,18 @@ std::optional<Database> parseBlockAt(const QStringList &lines, int i)
         for (int k = 0; k < db.columns.size(); ++k) {
             row << normalizeCell(db.columns[k].type, cells.value(k));
         }
+        // More cells than columns (a "|" typed by hand, not written "\\|"): they stay, in the last text column.
+        QStringList more = cells.mid(db.columns.size());
+        more.removeAll(QString());
+        for (int k = int(db.columns.size()) - 1; k >= 0 && !more.isEmpty(); --k) {
+            if (db.columns[k].type == u"text"_s) {
+                if (!row.at(k).isEmpty()) {
+                    more.prepend(row.at(k));
+                }
+                row[k] = more.join(u" | "_s);
+                break;
+            }
+        }
         db.rows << row;
         ++end;
     }

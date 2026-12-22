@@ -3,11 +3,15 @@
 
 #include "../gdocs/gdocsdiff.h"
 #include "../gdocs/gdocsfake.h"
+#include "../gdocs/gdocspicturefiles.h"
 #include "../gdocs/gdocsproject.h"
 #include "../gdocs/gdocssync.h"
 #include "../reviewblock.h"
 
+#include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
+#include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -39,6 +43,56 @@ public:
     }
 };
 }
+
+/// Pictures for a sync on the fake API, as fakePictures() in web/test/gdocs-cases.js makes them:
+/// every "*.png" is a file, with its name for a checksum unless `files` has another.
+class FakePictures : public PictureSource
+{
+public:
+    explicit FakePictures(FakeApi &api)
+        : api(api)
+    {
+    }
+    FakeApi &api;
+    QHash<QString, QString> files;
+    QStringList uploads;
+    QStringList stale; ///< the Docs API refuses their address
+    QSet<QString> bad;
+    bool offline = false;
+    int over = 0;
+
+    std::optional<QString> info(const QString &src) override
+    {
+        return bad.contains(src) ? std::nullopt : std::optional(files.value(src, src));
+    }
+    bool upload(const QStringList &srcs, QHash<QString, QString> *uris, ApiError *error) override
+    {
+        if (offline) {
+            *error = ApiError{u"offline"_s, 0, true, false};
+            return false;
+        }
+        for (const QString &src : srcs) {
+            if (bad.contains(src)) {
+                continue;
+            }
+            uploads << src;
+            const QString uri = u"https://pics.example/%1"_s.arg(uploads.size());
+            if (!stale.contains(src)) {
+                api.addImage(uri, src, 40 + 20 * src.size(), 60);
+            }
+            uris->insert(src, uri);
+        }
+        return true;
+    }
+    void refused(const QString &src) override
+    {
+        bad.insert(src);
+    }
+    void done() override
+    {
+        ++over;
+    }
+};
 
 /// The Google Docs link (docs/gdocs.md): ports of web/test/gdocs-diff.test.js
 /// and gdocs-sync.test.js, against the in-memory fake Docs API.
@@ -80,6 +134,16 @@ class GDocsTest : public QObject
         o.now = [this] {
             return u"2026-11-30T12:%1:00Z"_s.arg(clock++ % 60, 2, 10, QChar(u'0'));
         };
+        return o;
+    }
+    /// With pictures, and at one time (a picture cut in the Doc is remembered for ten minutes).
+    static SyncOptions with(PictureSource *pictures)
+    {
+        SyncOptions o;
+        o.now = [] {
+            return u"2026-11-30T12:00:00Z"_s;
+        };
+        o.pictures = pictures;
         return o;
     }
 
@@ -162,6 +226,41 @@ class GDocsTest : public QObject
     }
 
 private Q_SLOTS:
+    // Very different long texts: in seconds, with little memory, and still by parts.
+    // (The trace of all steps took gigabytes: a few pages deleted from a linked note.)
+    void diffOfVeryDifferentTexts()
+    {
+        const auto para = [](int n, const QString &what) {
+            return u"Paragraph %1 %2 "_s.arg(n).arg(what).repeated(6) + u'\n';
+        };
+        QStringList was;
+        QStringList is;
+        for (int n = 0; n < 300; ++n) {
+            was << para(n, u"as it was"_s);
+            is << (n % 50 == 0 ? para(n, u"as it was"_s) : para(n * 7, u"written anew, in other words"_s));
+        }
+        const QString old = was.join(u'\n');
+        const QString now = is.join(u'\n');
+        QString reversed = old;
+        std::reverse(reversed.begin(), reversed.end());
+        QElapsedTimer timer;
+        timer.start();
+        for (const auto &[a, b] : {std::pair(old, now), std::pair(old, u"hello\n"_s), std::pair(u"hello\n"_s, old), std::pair(old, reversed)}) {
+            for (const bool words : {false, true}) {
+                const QList<Hunk> h = diff(a, b, words);
+                QCOMPARE(patch(a, h), b);
+                for (int i = 1; i < h.size(); ++i) {
+                    QVERIFY(h.at(i - 1).to < h.at(i).from);
+                }
+            }
+        }
+        QVERIFY2(timer.elapsed() < 30000, qPrintable(QString::number(timer.elapsed())));
+        const int at = int(old.indexOf(para(100, u"as it was"_s)));
+        for (const Hunk &h : diff(old, now)) {
+            QVERIFY(h.to <= at + 5 || h.from >= at + 40);
+        }
+    }
+
     void diffRoundTrips()
     {
         const QList<QPair<QString, QString>> pairs{{u""_s, u""_s},
@@ -581,9 +680,16 @@ private Q_SLOTS:
     }
 
     // The cases of web/test/gdocs-cases.js (which records them): the same edits and syncs give the same notes and Docs.
+    void sharedCases_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::newRow("text") << u"gdocs.json"_s;
+        QTest::newRow("pictures") << u"gdocs-pictures.json"_s;
+    }
     void sharedCases()
     {
-        QFile f(QStringLiteral(GDOCS_FIXTURES));
+        QFETCH(QString, file);
+        QFile f(QFileInfo(QStringLiteral(GDOCS_FIXTURES)).absolutePath() + u'/' + file);
         QVERIFY(f.open(QFile::ReadOnly));
         const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
         QVERIFY(cases.size() >= 50);
@@ -599,8 +705,15 @@ private Q_SLOTS:
             return ids;
         };
         for (int c = 0; c < cases.size(); ++c) {
-            Setup s = setup(cases.at(c).toObject().value(u"note"_s).toString());
-            QString t = s.text;
+            const bool withPictures = cases.at(c).toObject().value(u"pictures"_s).toBool();
+            auto api = std::make_shared<FakeApi>();
+            FakePictures pictures(*api);
+            const SyncOptions o = withPictures ? with(&pictures) : opts();
+            QString t = publish(cases.at(c).toObject().value(u"note"_s).toString(), u"Case"_s, *api, o).text;
+            struct {
+                std::shared_ptr<FakeApi> api;
+                QString docId;
+            } s{api, linkOf(t).value(u"docId"_s).toString()};
             int mine = 0;
             int syncs = 0;
             for (const QJsonValue &v : cases.at(c).toObject().value(u"steps"_s).toArray()) {
@@ -612,6 +725,26 @@ private Q_SLOTS:
                     const QJsonArray d = step.value(u"doc"_s).toArray();
                     const QJsonObject wc = step.value(u"suggest"_s).toBool() ? QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}} : QJsonObject();
                     QVERIFY(s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{ins(d.at(0).toInt(), d.at(1).toString())}, wc));
+                } else if (step.contains(u"picture"_s)) {
+                    const QString src = step.value(u"picture"_s).toArray().at(1).toString();
+                    const QString uri = u"https://pics.example/ben/"_s + src;
+                    s.api->addImage(uri, src, 100, 100);
+                    const QJsonObject at{{u"index"_s, step.value(u"picture"_s).toArray().at(0)}};
+                    QVERIFY(s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, at}, {u"uri"_s, uri}}}}}));
+                } else if (step.contains(u"cut"_s)) {
+                    const QJsonObject range{{u"startIndex"_s, step.value(u"cut"_s).toArray().at(0)}, {u"endIndex"_s, step.value(u"cut"_s).toArray().at(1)}};
+                    const QJsonObject wc = step.value(u"suggest"_s).toBool() ? QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}} : QJsonObject();
+                    QVERIFY(s.api->batchUpdateAs(u"Ben"_s, s.docId, QJsonArray{QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, range}}}}}, wc));
+                } else if (step.contains(u"move"_s)) {
+                    const QJsonArray m = step.value(u"move"_s).toArray();
+                    s.api->movePicture(s.docId, s.api->pictures(s.docId).at(m.at(0).toInt()), m.at(1).toString());
+                } else if (step.contains(u"wrap"_s)) {
+                    s.api->wrapText(s.docId, s.api->pictures(s.docId).at(step.value(u"wrap"_s).toInt()));
+                } else if (step.contains(u"file"_s)) {
+                    pictures.files.insert(step.value(u"file"_s).toArray().at(0).toString(), step.value(u"file"_s).toArray().at(1).toString());
+                } else if (step.contains(u"drop"_s)) {
+                    lines.removeAt(step.value(u"drop"_s).toInt());
+                    t = Review::join(lines.join(u'\n'), sp.data);
                 } else if (step.contains(u"append"_s)) {
                     lines[line] += step.value(u"append"_s).toString();
                     t = Review::join(lines.join(u'\n'), sp.data);
@@ -634,7 +767,7 @@ private Q_SLOTS:
                         }
                     }
                 } else {
-                    const SyncResult r = syncNote(t, *s.api, opts());
+                    const SyncResult r = syncNote(t, *s.api, o);
                     QVERIFY2(r.ok, qPrintable(r.error.message));
                     t = r.text;
                     QString body = bodyOf(t);
@@ -645,10 +778,139 @@ private Q_SLOTS:
                     const QJsonArray want = step.value(u"sync"_s).toArray();
                     const QByteArray where = QStringLiteral("case %1, sync %2").arg(c).arg(++syncs).toUtf8();
                     QVERIFY2(body == want.at(0).toString(), qPrintable(QString::fromUtf8(where) + u"\nnote: "_s + body + u"\nwant: "_s + want.at(0).toString()));
-                    QVERIFY2(s.api->text(s.docId) == want.at(1).toString(), qPrintable(QString::fromUtf8(where) + u"\ndoc:  "_s + s.api->text(s.docId) + u"\nwant: "_s + want.at(1).toString()));
+                    const QString doc = withPictures ? s.api->described(s.docId) : s.api->text(s.docId);
+                    QVERIFY2(doc == want.at(1).toString(), qPrintable(QString::fromUtf8(where) + u"\ndoc:  "_s + doc + u"\nwant: "_s + want.at(1).toString()));
+                    if (withPictures) {
+                        QStringList srcs;
+                        const QJsonObject images = linkOf(t).value(u"images"_s).toObject();
+                        for (const QJsonValue &e : images) {
+                            srcs << e.toObject().value(u"src"_s).toString();
+                        }
+                        QCOMPARE(srcs.join(u' '), want.at(2).toString());
+                    }
                 }
             }
         }
+    }
+
+    void pictures()
+    {
+        FakeApi api;
+        FakePictures pictures(api);
+        const SyncOptions o = with(&pictures);
+        const QString note = u"# Trip\n\nThe beach:\n\n![](beach.png)\n\nOne ![a map](<my map.png>) two.\n"_s;
+        SyncResult r = publish(note, u"Trip"_s, api, o);
+        QCOMPARE(r.status, u"synced"_s);
+        QCOMPARE(pictures.over, 1);
+        const QString docId = linkOf(r.text).value(u"docId"_s).toString();
+        QCOMPARE(api.described(docId), u"Trip\nThe beach:\n<beach.png>\nOne <my map.png> two.\n"_s);
+        QCOMPARE(bodyOf(r.text), note);
+        const auto settled = [&](const QString &text) {
+            const SyncResult s = syncNote(text, api, o);
+            return s.ok && s.status == u"synced"_s && !s.docChanged && !s.noteChanged;
+        };
+        QVERIFY(settled(r.text));
+        QCOMPARE(pictures.uploads.size(), 2);
+        // Deleted in the Doc; someone else's stays.
+        api.addImage(u"https://pics.example/ben"_s, u"ben.png"_s, 100, 100);
+        const int at = api.indexOf(docId, QString(QChar(0xFFFC)));
+        QVERIFY(api.batchUpdateAs(u"Ben"_s,
+                                  docId,
+                                  QJsonArray{QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, at + 4}}}, {u"uri"_s, u"https://pics.example/ben"_s}}}},
+                                             QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, QJsonObject{{u"startIndex"_s, at}, {u"endIndex"_s, at + 2}}}}}}}));
+        r = syncNote(r.text, api, o);
+        QCOMPARE(bodyOf(r.text), u"# Trip\n\nThe beach:\n\nOne ![a map](<my map.png>) two.\n"_s);
+        QCOMPARE(api.described(docId), u"Trip\nThe beach:\nOn<ben.png>e <my map.png> two.\n"_s);
+        QVERIFY(settled(r.text));
+        // Refused by Google, or not sent for want of a connection.
+        pictures.stale = {u"lamp.png"_s};
+        const QString more = first(r.text, u" two."_s, u" two. ![a lamp](lamp.png) ![x](new.png)"_s);
+        pictures.offline = true;
+        SyncResult off = syncNote(more, api, o);
+        QVERIFY(!off.ok && off.error.network);
+        QCOMPARE(off.text, more);
+        pictures.offline = false;
+        r = syncNote(more, api, o);
+        QVERIFY(r.ok);
+        QVERIFY2(api.described(docId).contains(u" two. a lamp "_s), qPrintable(api.described(docId)));
+        for (int i = 0; i < 2; ++i) {
+            r = syncNote(r.text, api, o);
+        }
+        QVERIFY(settled(r.text));
+        // Without the files (another device's notebook is not here yet) nothing changes.
+        QVERIFY(!syncNote(r.text, api, with(nullptr)).docChanged);
+    }
+
+    void pictureFiles()
+    {
+        QTemporaryDir dir;
+        PictureFiles::forgetRefused();
+        const auto save = [&](const QString &name, int w, int h, const char *format, bool noise = false) {
+            QImage image(w, h, QImage::Format_ARGB32);
+            image.fill(noise ? Qt::white : Qt::transparent);
+            quint32 x = 2463534242;
+            for (int i = 0; noise && i < w * h; ++i) {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                image.setPixel(i % w, i / w, 0xFF000000 | x);
+            }
+            return image.save(dir.filePath(name), format);
+        };
+        const auto shown = [&](const QString &name) {
+            const QByteArray url = PictureFiles::prepared(dir.filePath(name));
+            const qsizetype comma = url.indexOf(";base64,");
+            const QImage image = QImage::fromData(QByteArray::fromBase64(url.mid(comma + 8)));
+            return comma < 0 ? u"none"_s : QStringLiteral("%1 %2x%3").arg(QString::fromLatin1(url.left(comma))).arg(image.width()).arg(image.height());
+        };
+        const auto write = [&](const QString &name, const QByteArray &data) {
+            QFile f(dir.filePath(name));
+            return f.open(QFile::WriteOnly) && f.write(data) == data.size();
+        };
+        QVERIFY(save(u"a b.png"_s, 40, 20, "PNG"));
+        QVERIFY(save(u"photo.jpg"_s, 30, 60, "JPEG"));
+        QVERIFY(save(u"flat.bmp"_s, 50, 25, "BMP"));
+        QVERIFY(save(u"large.png"_s, 2200, 1100, "PNG", true));
+        QVERIFY(write(u"drawing.svg"_s, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"50\"><rect width=\"100\" height=\"50\" fill=\"green\"/></svg>"));
+        QVERIFY(write(u"broken.png"_s, "not a picture"));
+        QCOMPARE(shown(u"a b.png"_s), u"data:image/png 40x20"_s);
+        QCOMPARE(shown(u"photo.jpg"_s), u"data:image/jpeg 30x60"_s);
+        QCOMPARE(shown(u"flat.bmp"_s), u"data:image/png 50x25"_s);
+        QCOMPARE(shown(u"large.png"_s), u"data:image/jpeg 2000x1000"_s);
+        QCOMPARE(shown(u"drawing.svg"_s), u"data:image/png 100x50"_s);
+        QCOMPARE(shown(u"broken.png"_s), u"none"_s);
+
+        FakeApi api;
+        PictureFiles files(api, dir.path());
+        QVERIFY(files.info(u"a%20b.png"_s));
+        QCOMPARE(files.info(u"a%20b.png"_s)->size(), 32);
+        QCOMPARE(files.info(u"https://example.com/a.png"_s), QString());
+        for (const QString &none : {u"missing.png"_s, u"data:image/png;base64,AAAA"_s, u"mailto:x"_s, u"../"_s}) {
+            QVERIFY2(!files.info(none), qPrintable(none));
+        }
+        QHash<QString, QString> uris;
+        ApiError error;
+        const QStringList srcs{u"a%20b.png"_s, u"broken.png"_s, u"https://example.com/a.png?x=1&y=2"_s, u"drawing.svg"_s};
+        QVERIFY(files.upload(srcs, &uris, &error));
+        QCOMPARE(uris.size(), 3);
+        QVERIFY(!uris.contains(u"broken.png"_s));
+        QVERIFY(!files.info(u"broken.png"_s)); // not tried again
+        QCOMPARE(api.docIds().size(), 1);
+        files.done();
+        QCOMPARE(api.docIds().size(), 0);
+        // A changed file has another checksum, and is tried again.
+        QVERIFY(save(u"broken.png"_s, 10, 10, "PNG"));
+        QVERIFY(files.info(u"broken.png"_s));
+        // Google out of reach: nothing is given up on.
+        api.failNext(ApiError{u"offline"_s, 0, true, false});
+        QVERIFY(!files.upload({u"photo.jpg"_s}, &uris, &error));
+        QVERIFY(error.network);
+        QVERIFY(files.info(u"photo.jpg"_s));
+        // Refused (no room on Drive): given up on, the sync goes on.
+        api.failNext(ApiError{u"quota"_s, 403, false, false});
+        QVERIFY(files.upload({u"photo.jpg"_s}, &uris, &error));
+        QVERIFY(!uris.contains(u"photo.jpg"_s));
+        QVERIFY(!files.info(u"photo.jpg"_s));
     }
 
     void randomEditsConverge()
@@ -858,5 +1120,5 @@ private Q_SLOTS:
     }
 };
 
-QTEST_GUILESS_MAIN(GDocsTest)
+QTEST_MAIN(GDocsTest)
 #include "gdocstest.moc"

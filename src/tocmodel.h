@@ -37,7 +37,9 @@ Q_SIGNALS:
     void treeModelChanged();
 
 private:
+    void scheduleUpdate();
     void updateModel();
+    bool m_updatePending = false;
 
     QPointer<MDTreeModel> m_treeModel;
     struct Entry {

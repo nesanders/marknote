@@ -14,6 +14,16 @@ Item {
         id: clipboard
     }
 
+    /// The note's text font as shown (View › Zoom) and the height of a line of
+    /// it, measured once for every bullet and checkbox lined up with it.
+    readonly property alias textFont: textMetrics.font
+    readonly property alias textLineHeight: textMetrics.height
+    FontMetrics {
+        id: textMetrics
+        font.family: Config.editorFont.family
+        font.pointSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
+    }
+
     property Kirigami.Action deleteBlockAction: Kirigami.Action {
         text: i18n("Delete")
         icon.name: "edit-delete"
@@ -118,6 +128,11 @@ Item {
         }
         NavigationController.notePath = path.substring(notebook.length + 1);
         return true;
+    }
+
+    /// Whether @p text has inline Markdown to render (else a plain text field shows it as well).
+    function hasMarkup(text: string): bool {
+        return /[\[*_`~<&\\]/.test(text);
     }
 
     function handleKeyEvent(event): bool {

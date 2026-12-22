@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -30,6 +31,16 @@ public:
     virtual std::optional<QJsonObject> create(const QString &title, ApiError *error) = 0;
     virtual std::optional<QJsonObject> get(const QString &docId, ApiError *error) = 0;
     virtual std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) = 0;
+
+    /// @name Drive, for the temporary Docs pictures go through (docs/gdocs.md, "Pictures")
+    /// @{
+    /// A Google Doc made of an HTML file, in My Drive; returns its id. @p marks: properties only this app sees.
+    virtual std::optional<QString> importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error);
+    /// Ids of this app's files with these properties, made more than this many seconds ago.
+    virtual QStringList oldFiles(const QJsonObject &marks, int seconds);
+    /// Not to the trash: only for the app's own temporary files.
+    virtual bool deleteForever(const QString &id);
+    /// @}
 };
 
 /// The Docs API over HTTPS (https://docs.googleapis.com/v1), with the same
@@ -41,6 +52,7 @@ class NetworkApi : public Api
 public:
     using TokenProvider = std::function<QString(bool forceRefresh, QString *error)>;
     static constexpr auto DefaultBase = "https://docs.googleapis.com/v1";
+    static constexpr auto DriveBase = "https://www.googleapis.com";
 
     explicit NetworkApi(TokenProvider tokens, const QString &base = QString::fromLatin1(DefaultBase));
     ~NetworkApi() override;
@@ -48,9 +60,13 @@ public:
     std::optional<QJsonObject> create(const QString &title, ApiError *error) override;
     std::optional<QJsonObject> get(const QString &docId, ApiError *error) override;
     std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) override;
+    std::optional<QString> importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error) override;
+    QStringList oldFiles(const QJsonObject &marks, int seconds) override;
+    bool deleteForever(const QString &id) override;
 
 private:
     std::optional<QJsonObject> send(const QByteArray &verb, const QString &path, const QList<QPair<QString, QString>> &query, const QJsonObject *body, ApiError *error);
+    std::optional<QJsonObject> send(const QByteArray &verb, QUrl url, const QList<QPair<QString, QString>> &query, const QByteArray &payload, const QByteArray &type, ApiError *error);
 
     TokenProvider m_tokens;
     QString m_base;

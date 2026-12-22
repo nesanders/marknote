@@ -18,6 +18,7 @@ class FakeDocument {
         this.comments = []; // {commentId, anchor: [char uids], status, quote, posts}
         this.suggestions = new Map(); // id → {status, author, time}
         this.lists = {};
+        this.objects = {}; // pictures: id → {uri, width, height}
     }
 
     char(ch, style, ins = null) {
@@ -41,6 +42,7 @@ export class FakeDocs {
         this.calls = [];
         this.clock = Date.UTC(2026, 10, 30, 12, 0, 0);
         this.failNext = null; // an Error to throw on the next call
+        this.images = new Map(); // address → {src, width, height}: the pictures Docs can fetch
     }
 
     now() {
@@ -81,6 +83,14 @@ export class FakeDocs {
             let run = null;
             for (let k = start; k <= i; ++k) {
                 const c = d.chars[k];
+                if (c.object) {
+                    const inlineObjectElement = { inlineObjectId: c.object, textStyle: clone(c.style) };
+                    if (c.ins) inlineObjectElement.suggestedInsertionIds = [...c.ins];
+                    if (c.del) inlineObjectElement.suggestedDeletionIds = [...c.del];
+                    elements.push({ startIndex: k + 1, endIndex: k + 2, inlineObjectElement });
+                    run = null;
+                    continue;
+                }
                 const key = JSON.stringify([c.style, c.ins, c.del]);
                 if (run && run.key === key) {
                     run.el.textRun.content += c.ch;
@@ -96,6 +106,7 @@ export class FakeDocs {
             const p = d.chars[i].para;
             const paragraph = { elements, paragraphStyle: { namedStyleType: p.named, ...(p.indentStart ? { indentStart: p.indentStart } : {}) } };
             if (p.bullet) paragraph.bullet = clone(p.bullet);
+            if (p.positioned?.length) paragraph.positionedObjectIds = [...p.positioned];
             content.push({ startIndex: start + 1, endIndex: i + 2, paragraph });
             start = i + 1;
         }
@@ -114,11 +125,16 @@ export class FakeDocs {
             return { commentId: t.commentId, anchorId: 'a' + t.commentId, status: t.status, plainTextQuote: t.quote, headPost: post(t.posts[0]), replies: t.posts.slice(1).map(post) };
         });
         const suggestions = [...d.suggestions].map(([id, s]) => ({ suggestionId: id, status: s.status, headPost: { postId: 'p' + id, createTime: s.time, author: { displayName: s.author, me: s.author === this.me } }, replies: [] }));
+        const pt = (magnitude) => ({ magnitude, unit: 'PT' });
+        const inline = new Set(d.chars.map((c) => c.object).filter(Boolean));
+        const objects = (here, name) => Object.fromEntries(Object.entries(d.objects).filter(([id]) => here(id)).map(([objectId, o]) => [objectId, {
+            objectId, [name]: { embeddedObject: { imageProperties: { contentUri: o.uri, sourceUri: o.uri }, size: { width: pt(o.width), height: pt(o.height) } } },
+        }]));
         return {
             documentId: d.id,
             title: d.title,
             revisionId: 'r' + d.revision,
-            tabs: [{ tabProperties: { tabId: 't.0' }, documentTab: { body: { content }, commentAnchors, lists: clone(d.lists) } }],
+            tabs: [{ tabProperties: { tabId: 't.0' }, documentTab: { body: { content }, commentAnchors, lists: clone(d.lists), inlineObjects: objects((id) => inline.has(id), 'inlineObjectProperties'), positionedObjects: objects((id) => !inline.has(id), 'positionedObjectProperties') } }],
             comments,
             suggestions,
         };
@@ -129,7 +145,7 @@ export class FakeDocs {
         this.calls.push({ batchUpdate: docId, requests: clone(requests), writeControl: clone(writeControl) });
         const suggest = writeControl.writeMode === 'SUGGEST';
         // Validate everything first: a failing request leaves the document as it was.
-        const snapshot = { chars: d.chars.map((c) => ({ ...c, style: { ...c.style }, ins: c.ins && [...c.ins], del: c.del && [...c.del], para: c.para && clone(c.para) })), comments: clone(d.comments), suggestions: new Map(d.suggestions), lists: clone(d.lists) };
+        const snapshot = { chars: d.chars.map((c) => ({ ...c, style: { ...c.style }, ins: c.ins && [...c.ins], del: c.del && [...c.del], para: c.para && clone(c.para) })), objects: clone(d.objects), comments: clone(d.comments), suggestions: new Map(d.suggestions), lists: clone(d.lists) };
         const replies = [];
         const suggestionResponses = [];
         try {
@@ -183,6 +199,19 @@ export class FakeDocs {
             });
             d.chars.splice(i, 0, ...add);
             return {};
+        }
+        if (r.insertInlineImage) {
+            const i = at(r.insertInlineImage.location?.index ?? 0);
+            if (!(i >= 0 && i < d.chars.length)) throw bad(`insert index ${r.insertInlineImage.location?.index} out of bounds`);
+            const image = this.images.get(r.insertInlineImage.uri);
+            if (!image) throw bad('There was a problem retrieving the image. The provided image should be publicly accessible.');
+            const objectId = 'kix.i' + (++uid);
+            d.objects[objectId] = { uri: r.insertInlineImage.uri, width: image.width, height: image.height };
+            const sid = suggest ? suggestionFor(i, i) : null;
+            const c = d.char('\ufffc', {}, sid ? [sid] : null);
+            c.object = objectId;
+            d.chars.splice(i, 0, c);
+            return { insertInlineImage: { objectId } };
         }
         if (r.deleteContentRange) {
             const [a, b] = range(r.deleteContentRange.range);
@@ -303,7 +332,62 @@ export class FakeDocs {
         return out;
     }
 
+    /** A picture that Docs can fetch at this address. */
+    addImage(uri, src = uri, width = 90, height = 60) {
+        this.images.set(uri, { src, width, height });
+        return uri;
+    }
+
+    /** What Drive makes of an HTML file: here only its pictures, each with the paragraph before it. PNG, JPEG, GIF and web addresses, as there. */
+    importHtml(title, html) {
+        const id = 'doc' + (this.docs.size + 1) + 'x' + (++uid);
+        const d = new FakeDocument(id, title);
+        const last = d.chars.pop();
+        for (const [, content] of html.matchAll(/<p>(.*?)<\/p>/gs)) {
+            const src = /<img src="([^"]*)"/.exec(content)?.[1];
+            if (src === undefined) d.chars.push(...[...content].map((ch) => d.char(ch, {})));
+            else if (/^(https?:|data:image\/(png|jpeg|gif);)/.test(src)) {
+                const uri = this.addImage(`https://images.example/${++uid}`, src);
+                const c = d.char('\ufffc', {});
+                c.object = 'i.' + uid;
+                d.objects[c.object] = { uri, width: 90, height: 60 };
+                d.chars.push(c);
+            }
+            const end = d.char('\n', {});
+            end.para = clone(last.para);
+            d.chars.push(end);
+        }
+        d.chars.push(last);
+        this.docs.set(id, d);
+        return id;
+    }
+
     // ---- For tests and the demo: someone working in Google Docs ----
+
+    /** Takes a picture out of the running text, as "Wrap text" does. */
+    wrapText(docId, objectId) {
+        const d = this.docs.get(docId);
+        const i = d.chars.findIndex((c) => c.object === objectId);
+        (d.paraOf(i).para.positioned ??= []).push(objectId);
+        d.chars.splice(i, 1);
+        d.revision += 1;
+    }
+
+    /** Cuts a picture and pastes it before `find`, which makes it another object. */
+    movePicture(docId, objectId, find) {
+        const d = this.docs.get(docId);
+        const [c] = d.chars.splice(d.chars.findIndex((x) => x.object === objectId), 1);
+        const id = 'kix.i' + (++uid);
+        d.objects[id] = d.objects[objectId];
+        delete d.objects[objectId];
+        d.chars.splice(this.indexOf(docId, find) - 1, 0, { ...c, object: id });
+        d.revision += 1;
+    }
+
+    /** The ids of the pictures in the text, in order. */
+    pictures(docId) {
+        return this.docs.get(docId).chars.map((c) => c.object).filter(Boolean);
+    }
 
     /** Runs fn as another user (their suggestions and posts carry the name). */
     async as(name, fn) {

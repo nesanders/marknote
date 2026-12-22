@@ -38,6 +38,8 @@ public:
     bool popupVisible() const;
     void setPopupVisible(bool status);
 
+    /// The note is left although it could not be saved: its text goes into Version History.
+    Q_INVOKABLE void keepUnsaved();
     Q_INVOKABLE void checkForShortcode(const QString &text, int cursorPosition);
 
     int searchMatchCount() const override;
@@ -55,7 +57,7 @@ public:
 
 public Q_SLOTS:
     void load(const QUrl &fileUrl) override;
-    void saveAs(const QUrl &fileUrl) override;
+    bool saveAs(const QUrl &fileUrl) override;
     void updateFileUrl(const QUrl &newUrl) override;
     void reloadFiles(const QList<QUrl> &fileUrls) override;
 
@@ -98,6 +100,7 @@ private:
     QHash<QUrl, MDTreeModel *> m_models;
     QSet<QUrl> m_pendingLoads;
     QHash<QUrl, QString> m_savedMarkdown;
+    QHash<QUrl, QString> m_diskBody; ///< the note's text as its file has it, when last read or written
     MDTreeModel *m_mdTreeModel;
     QList<RichSearchMatch> m_richSearchMatches;
     int m_richSearchCurrentMatch = -1;

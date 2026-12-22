@@ -144,7 +144,16 @@ export async function moveCard(library, ctx, card, dest, cardLine = -1) {
     if (holderText !== null) work.set(holder, holderText);
     // New place first, then the card's note, then the old place.
     const order = [destId, holder, from.item.id].filter((id, i, all) => work.has(id) && all.indexOf(id) === i);
-    for (const id of order) await commit(library, ctx, id, work.get(id));
+    for (const id of order) {
+        // Typed on while the ones before were saved: the same change, made in the text as it is now.
+        let text = work.get(id);
+        if (id !== destId && get(id) !== undefined) {
+            text = textOf(library, ctx, id);
+            if (id === from.item.id) text = Actions.takeRow(text, card.id)?.text ?? text;
+            if (id === holder) text = Actions.replaceCard(text, card, next, cardLine) ?? text;
+        }
+        await commit(library, ctx, id, text);
+    }
     return next;
 }
 

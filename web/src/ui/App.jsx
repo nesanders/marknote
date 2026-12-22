@@ -193,6 +193,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
     const [extra, setExtra] = useState(settings.extraNotebooks.join('\n'));
     const [editClient, setEditClient] = useState(false);
     const [copied, setCopied] = useState(false);
+    const mayLeave = () => !library.pending || confirm(`${library.pending} change(s) have not been uploaded yet and will be lost. Sign out anyway?`);
     const setupLink = `${Auth.redirectUri()}#setup=${encodeURIComponent(Auth.clientId())}`;
     const saveFolders = () => {
         const extraNotebooks = extra.split('\n').map((l) => l.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
@@ -254,10 +255,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                 <h3>Google account</h3>
                 <p>{account ? <>Signed in as <strong>{account}</strong>.</> : 'Signed in.'}</p>
                 <div class="row wrap">
-                    <button onClick={() => {
-                        if (library.pending && !confirm(`${library.pending} change(s) have not been uploaded yet and will be lost. Sign out anyway?`)) return;
-                        onSignOut();
-                    }}>Sign Out</button>
+                    <button onClick={() => mayLeave() && onSignOut()}>Sign Out</button>
                     <button disabled={library.pending > 0} title={library.pending ? 'Upload waiting changes first' : ''} onClick={async () => {
                         await library.store.clear();
                         location.reload();
@@ -281,6 +279,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                     <div class="row wrap">
                         <button onClick={() => setEditClient(true)}>Change Client ID…</button>
                         <button class="danger" onClick={() => {
+                            if (!mayLeave()) return;
                             onSignOut();
                             Auth.setClientId('');
                             location.reload();
@@ -308,12 +307,17 @@ function useLibraryRevision(library) {
     return rev;
 }
 
+const LOOK_EVERY = 120000; // ms between looks for changes made elsewhere
+
 function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const rev = useLibraryRevision(library);
     const wide = useWide();
     const [screen, setScreen] = useState('notebooks'); // narrow layout: notebooks | tree | note
     const [notebook, setNotebook] = useState(null);
     const [noteId, setNoteId] = useState(null);
+    const openId = useRef(null);
+    const viewKeys = useRef(new Map()); // a note made offline keeps its open view (caret, undo) once it is uploaded
+    openId.current = noteId;
     const [link, setLink] = useState(INCOMING_LINK); // a note link still to open
     const [editing, setEditing] = useState(true); // notes open in Editing mode
     const [focusNote, setFocusNote] = useState(null); // the note whose editor takes the focus on opening
@@ -350,7 +354,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         const conflicts = (e) => toast(e.detail.length === 1
             ? `“${library.items.get(e.detail[0].id) ? e.detail[0].title.replace(/ \(conflict [^)]*\)$/, '') : 'A note'}” was also changed on another device while you were offline. Your version stays in the note; the other device’s version was saved as “${e.detail[0].title}”.`
             : `${e.detail.length} notes were also changed on another device while you were offline. Your versions stay in the notes; the other device’s versions were saved as conflict copies.`, 'warning');
-        const replaced = (e) => setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
+        const replaced = (e) => {
+            viewKeys.current.set(e.detail.to, viewKeys.current.get(e.detail.from) ?? e.detail.from);
+            setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
+        };
         library.addEventListener('auth-required', authReq);
         library.addEventListener('conflicts', conflicts);
         library.addEventListener('replaced', replaced);
@@ -358,6 +365,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             library.setOnline(true);
             library.refresh().catch(() => {});
         };
+        // What other devices did meanwhile, when this page is looked at again, and while it is.
+        const look = (age) => () => document.visibilityState === 'visible' && !DEMO && library.lookForChanges(age);
+        const [shown, focused] = [look(5000), look(30000)];
+        document.addEventListener('visibilitychange', shown);
+        addEventListener('focus', focused);
+        const looking = setInterval(look(LOOK_EVERY), LOOK_EVERY / 4);
         addEventListener('online', online);
         addEventListener('offline', () => library.setOnline(false));
         library.countPending();
@@ -367,6 +380,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             library.removeEventListener('conflicts', conflicts);
             library.removeEventListener('replaced', replaced);
             removeEventListener('online', online);
+            document.removeEventListener('visibilitychange', shown);
+            removeEventListener('focus', focused);
+            clearInterval(looking);
         };
     }, [library]);
 
@@ -412,6 +428,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                         history.pushState({ screen: 'tree' }, '');
                         setScreen('tree');
                     }
+                } else if (openId.current && library.items.has(openId.current)) {
+                    // a note was opened while the notebook was loading
                 } else if (settings.lastNote && library.items.has(settings.lastNote)) {
                     showNote(settings.lastNote);
                 } else if (!wide) {
@@ -802,7 +820,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
 
     // ---- layout ----
     const status = !library.online ? { icon: 'offline', text: 'Offline — showing the copy on this device' }
-        : library.pending ? { icon: 'cloud', text: `${library.pending} change(s) waiting to upload` } : null;
+        : library.pending ? { icon: 'cloud', text: `${library.pending} change(s) waiting to upload${library.flushError ? ` (${library.flushError})` : ''}` } : null;
 
     const sidebar = (
         <nav class="sidebar" aria-label="Notebooks">
@@ -939,7 +957,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
 
     const notePanel = note ? (
-        <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
+        <NoteView key={viewKeys.current.get(note.id) ?? note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
             live={settings.editorMode !== 'source'} setLive={(on) => setSettings((s) => ({ ...s, editorMode: on ? 'live' : 'source' }))}
             showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath} onOpenItem={openNote}
             onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}
@@ -1007,7 +1025,7 @@ export function App() {
             });
             drive.latency = 120;
             const lib = new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
-            lib.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
+            lib.docs = drive.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
             window.marknoteDemo = { drive, docs: lib.docs }; // for the end-to-end tests
             return lib;
         }

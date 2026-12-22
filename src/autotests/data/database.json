@@ -12,12 +12,12 @@
     },
     {
       "name": "loose tables are written canonically",
-      "input": "<!-- marknote-db {\"view\":{},\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"}}} -->\n|A|B|C|\n|-|:-:|--|\n|1|x\n| 2 | [X] | extra | dropped |\nNext paragraph",
+      "input": "<!-- marknote-db {\"view\":{},\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"}}} -->\n|A|B|C|\n|-|:-:|--|\n|1|x\n| 2 | [X] | extra | kept |\nNext paragraph",
       "op": {
         "type": "rewrite",
         "line": 0
       },
-      "expected": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"},\"C\":{\"type\":\"text\"}},\"view\":{}} -->\n| A | B | C |\n| ---: | --- | --- |\n| 1 | [ ] |  |\n| 2 | [x] | extra |\n\nNext paragraph"
+      "expected": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"number\"},\"B\":{\"type\":\"checkbox\"},\"C\":{\"type\":\"text\"}},\"view\":{}} -->\n| A | B | C |\n| ---: | --- | --- |\n| 1 | [ ] |  |\n| 2 | [x] | extra \\| kept |\n\nNext paragraph"
     },
     {
       "name": "unknown types are text and unknown keys are kept",
@@ -352,6 +352,18 @@
         }
       },
       "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{\"filter\":{\"and\":[{\"col\":\"Points\",\"op\":\"gte\",\"value\":\"3\"},{\"or\":[]}]},\"group\":[\"Status\",\"Urgent\"],\"sort\":[{\"col\":\"Due\",\"dir\":\"desc\"}]}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |"
+    },
+    {
+      "name": "a row with more cells than columns loses none when another row is edited",
+      "input": "<!-- marknote-db {\"columns\":{\"Done\":{\"type\":\"checkbox\"},\"Name\":{\"type\":\"text\"},\"Note\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | Note | Done |\n| --- | --- | --- |\n| a | 1 | [ ] |\n| b | either this | [x] | or that | |\n| c | | [ ] | alone |\n",
+      "op": {
+        "type": "cell",
+        "line": 0,
+        "row": 0,
+        "col": "Note",
+        "value": "2"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Done\":{\"type\":\"checkbox\"},\"Name\":{\"type\":\"text\"},\"Note\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | Note | Done |\n| --- | --- | --- |\n| a | 2 | [ ] |\n| b | either this \\| or that | [x] |\n| c | alone | [ ] |\n"
     }
   ],
   "queries": [

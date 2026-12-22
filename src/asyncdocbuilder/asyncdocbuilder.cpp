@@ -22,18 +22,18 @@ AsyncDocBuilder::~AsyncDocBuilder() = default;
 
 void AsyncDocBuilder::loadDocument(const QString &filePath)
 {
-    QFutureWatcher<DocPointer> *watcher = new QFutureWatcher<DocPointer>(this);
+    auto *watcher = new QFutureWatcher<Result>(this);
 
-    connect(watcher, &QFutureWatcher<DocPointer>::finished, this, [this, watcher]() {
-        Q_EMIT documentReady(watcher->result());
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher]() {
+        const Result result = watcher->result();
+        Q_EMIT documentReady(result.document, result.body);
         watcher->deleteLater();
     });
 
-    QFuture<DocPointer> future = QtConcurrent::run(&AsyncDocBuilder::parseDocument, filePath);
-    watcher->setFuture(future);
+    watcher->setFuture(QtConcurrent::run(&AsyncDocBuilder::parseDocument, filePath));
 }
 
-void AsyncDocBuilder::parseDocument(QPromise<DocPointer> &promise, const QString &filePath)
+AsyncDocBuilder::Result AsyncDocBuilder::parseDocument(const QString &filePath)
 {
     MD::Parser parser;
 
@@ -41,8 +41,7 @@ void AsyncDocBuilder::parseDocument(QPromise<DocPointer> &promise, const QString
     // never saved: NoteIO refuses to write into a locked notebook).
     QString text;
     if (NoteIO::read(filePath, &text) == NoteIO::Status::Error && !QFile::exists(filePath)) {
-        promise.addResult(parser.parse(filePath, false));
-        return;
+        return {parser.parse(filePath, false), QString()};
     }
 
     // Front matter (id, created, icon, tags) is note metadata, not content:
@@ -56,5 +55,5 @@ void AsyncDocBuilder::parseDocument(QPromise<DocPointer> &promise, const QString
     auto doc = parser.parse(stream, info.absolutePath(), info.fileName());
     TreeItem::groupSpecialBlocks(doc, parts.body);
 
-    promise.addResult(doc);
+    return {doc, parts.body};
 }

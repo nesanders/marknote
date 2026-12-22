@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <QString>
 #include <QStringList>
 #include <QVariant>
@@ -48,6 +49,7 @@ struct Meta {
     QStringList tags;
     QString title; ///< display title (used for encrypted notes later)
     bool inbox = false; ///< the notebook's Inbox (docs/todo.md): `inbox: true` ("true" and "yes" are also read)
+    bool encrypted = false; ///< an encrypted note's envelope: the keys above are not the note's own
 };
 
 Meta parse(const QString &raw);
@@ -63,6 +65,10 @@ QString readRawFromFile(const QString &filePath, bool *present = nullptr);
 
 /// A new sortable unique note id (ULID, Crockford base32).
 QString newId();
+
+/// When a file was written, in ms since 1970. Asked for in UTC: in local time
+/// every single file costs a look at /etc/localtime too.
+qint64 fileModified(const QFileInfo &file);
 
 /// Best available creation time for a file: birth time, else modification time.
 QDateTime fileCreationTime(const QString &filePath);

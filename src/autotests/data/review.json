@@ -188,6 +188,15 @@
       "expected": "a {==b==}{#c1}\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"2026-11-30T17:00:00Z\"}],\"quote\":\"b\",\"status\":\"resolved\"}}} -->\n"
     },
     {
+      "name": "the review data below a code block that is not closed is still the note's",
+      "input": "a {==b==}{#c1}\n\n```js\nnever closed\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"2026-11-30T17:00:00Z\"}],\"quote\":\"b\",\"status\":\"open\"}}} -->\n",
+      "op": {
+        "type": "resolve",
+        "id": "c1"
+      },
+      "expected": "a {==b==}{#c1}\n\n```js\nnever closed\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"2026-11-30T17:00:00Z\"}],\"quote\":\"b\",\"status\":\"resolved\"}}} -->\n"
+    },
+    {
       "name": "reopen",
       "input": "a {==b==}{#c1}\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[],\"quote\":\"b\",\"status\":\"resolved\"}}} -->\n",
       "op": {

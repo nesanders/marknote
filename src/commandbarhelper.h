@@ -43,11 +43,12 @@ private:
     void updateNoteActions();
     void removeStaleActions(const QSet<QString> &previousNames, const QSet<QString> &currentNames);
     void scheduleRefresh();
-    void rebuildWatchPaths();
+    void watch(const QStringList &directories);
 
     AbstractKirigamiApplication *m_application = nullptr;
     QString m_storagePath;
     QSet<QString> m_dynamicActionNames;
+    QList<std::pair<QString, QStringList>> m_shownNotes; ///< what the actions were made from
     QTimer *m_refreshTimer = nullptr;
     QFileSystemWatcher *m_storageWatcher = nullptr;
     QIcon m_noteIcon;

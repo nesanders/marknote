@@ -10,6 +10,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 /// Reads a Google Docs document (documents.get with includeTabsContent,
 /// SUGGESTIONS_INLINE and COMMENTS_VIEW_MODE_INCLUDED). A port of
 /// web/src/gdocs/docmodel.js.
@@ -61,12 +63,16 @@ struct Doc {
     QString revisionId;
     QString title;
     int endIndex = 1;
-    QSet<int> hidden; ///< characters of blank lines only the Doc has (withoutBlankLines)
+    QSet<int> hidden; ///< characters left out of `committed`: what a note cannot hold, and blank lines only the Doc has (withoutBlankLines)
 };
 
 /// documents.get query parameters.
 QList<QPair<QString, QString>> getParams();
-Doc readDoc(const QJsonObject &json);
+/// The character of a picture that the note has too, by its object id (null: not one of them).
+using CharOf = std::function<QChar(const QString &)>;
+/// Everything else that is not text (other people's pictures, people, dates, …) is left out of
+/// `committed`: a note cannot hold it, so it stays in the Doc.
+Doc readDoc(const QJsonObject &json, const CharOf &charOf = {});
 
 /// The Doc without the blank lines only it has: a note has no blank paragraphs, so they are
 /// left out of `committed` (and of what the sync compares) and stay in the Doc. A blank

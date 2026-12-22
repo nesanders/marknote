@@ -176,8 +176,9 @@ export function plain(s) {
 /** {data, line}: the review data of a text and its line index ({} and -1 without one). */
 export function readData(text) {
     const ls = lines(text);
+    const last = ls.findLastIndex((l) => l.text.trim());
     for (let i = ls.length - 1; i >= 0; --i) {
-        if (ls[i].code) continue;
+        if (ls[i].code && i !== last) continue; // (the last line is the data line also below a code fence that is not closed)
         const m = DATA_RE.exec(ls[i].text);
         if (!m) continue;
         try {
@@ -676,6 +677,13 @@ export function suggestEdit(text, from, to, insert, opts) {
             mode = 'inside';
             at = m.to;
         } else if (m) at = m.end; // inside someone's marker or syntax: after it
+        // Replacing all of an insertion's text: the marker stays, for the new text.
+        const all = mode === 'inside' && edits.find((e) => !e.text && e.start === m.start && e.end === m.end);
+        if (all) {
+            all.start = m.from;
+            all.end = m.to;
+            at = m.from;
+        }
         if (inCode(at)) mode = 'direct';
         const parts = insert.replace(/\r/g, '').split('\n').map((s) => s.replace(/\+\+\}/g, '++\\}'));
         const wrapPart = (s, first) => (!s ? '' : mode === 'direct' || (mode === 'inside' && first) ? s : `{++${s}++}{#${id}}`);
@@ -704,8 +712,8 @@ export function suggestEdit(text, from, to, insert, opts) {
     } else {
         edits.push(insertEdit);
     }
-    // Apply (later first; at the same point, the insertion after a deletion ending there).
-    edits.sort((a, b) => b.start - a.start || (a.end === a.start ? -1 : 1));
+    // Apply, later first: a deletion before what is inserted where it starts.
+    edits.sort((a, b) => b.start - a.start || b.end - a.end);
     let out = body;
     for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
     let d = data;
@@ -788,6 +796,14 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
     const { body, data } = split(text);
     if (from > to) [from, to] = [to, from];
     if (to > body.length) return null;
+    const marks = parseMarks(body);
+    const syntaxOf = (p) => marks.find((m) => (p >= m.start && p < m.from) || (p >= m.to && p < m.end)) ?? null;
+    if (insert && from < to) {
+        // Only syntax selected: nothing people see is replaced.
+        let seen = false;
+        for (let p = from; p < to && !seen; ++p) seen = !syntaxOf(p);
+        if (!seen) from = to = dir === 'forward' ? to : from;
+    }
     if (insert.includes('\n')) {
         const parts = insert.replace(/\r/g, '').split('\n');
         let r = directEdit(text, from, to, parts[0], dir);
@@ -797,12 +813,12 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
             const reopened = parseMarks(s.body).filter((m) => m.from < r.cursor && r.cursor < m.to).reduce((n, m) => n + (m.from - m.start), 0);
             const br = lineBreakAt(s.body, r.cursor);
             const t = join(br.text.slice(0, br.at) + '\n' + br.text.slice(br.at), s.data);
-            r = directEdit(t, br.at + 1 + reopened, br.at + 1 + reopened, parts[i], dir);
+            const next = br.at + 1 + reopened;
+            r = parts[i] ? directEdit(t, next, next, parts[i], dir) : { text: t, cursor: next };
+            if (!r) return null;
         }
         return r;
     }
-    const marks = parseMarks(body);
-    const syntaxOf = (p) => marks.find((m) => (p >= m.start && p < m.from) || (p >= m.to && p < m.end)) ?? null;
     if (from === to) {
         // Typing: out of any syntax (the innermost marker decides).
         let pos = from;

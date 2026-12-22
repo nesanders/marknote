@@ -24,7 +24,7 @@ public:
 
 public Q_SLOTS:
     void load(const QUrl &fileUrl) override;
-    void saveAs(const QUrl &fileUrl) override;
+    bool saveAs(const QUrl &fileUrl) override;
     void reloadFiles(const QList<QUrl> &fileUrls) override;
 
     // Q_SIGNALS:
@@ -32,7 +32,10 @@ public Q_SLOTS:
 
 private:
     void reset() override;
+    /// Takes the file's new text into the edits not saved yet (or keeps it as a note of its own).
+    void mergeDisk(const QString &disk);
     QString m_savedText; ///< the file's text as last loaded or saved
+    QString m_savedPlain; ///< the same as the editor gives it back (without no-break spaces)
 };
 
 #endif

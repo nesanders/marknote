@@ -23,10 +23,15 @@ public:
     void loadDocument(const QString &filePath);
 
 Q_SIGNALS:
-    void documentReady(const DocPointer &document);
+    /// @p body: the note's text as it was read (without front matter).
+    void documentReady(const DocPointer &document, const QString &body);
 
 private:
-    static void parseDocument(QPromise<DocPointer> &promise, const QString &filePath);
+    struct Result {
+        DocPointer document;
+        QString body;
+    };
+    static Result parseDocument(const QString &filePath);
 };
 
 #endif // ASYNCDOCBUILDER_H

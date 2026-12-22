@@ -24,7 +24,7 @@ ecm_add_test(maildirimporttest.cpp
 
 ecm_add_test(richdocumenthandlertest.cpp
     TEST_NAME richdocumenthandlertest
-    LINK_LIBRARIES marknote_static Qt::Test
+    LINK_LIBRARIES marknote_static Qt::Test Qt::Quick
     NAME_PREFIX "marknote-"
 )
 
@@ -129,7 +129,8 @@ ecm_add_test(reviewtest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
-target_compile_definitions(reviewtest PRIVATE REVIEW_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/review.json")
+target_compile_definitions(reviewtest PRIVATE REVIEW_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/review.json"
+    REVIEW_EDITS="${CMAKE_CURRENT_SOURCE_DIR}/data/review-edits.json")
 
 ecm_add_test(listtest.cpp
     TEST_NAME listtest
@@ -191,5 +192,17 @@ ecm_add_test(pagelinkstest.cpp
 ecm_add_test(emojitest.cpp
     TEST_NAME emojitest
     LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
+ecm_add_test(notesmodeltest.cpp
+    TEST_NAME notesmodeltest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
+ecm_add_test(todomodeltest.cpp
+    TEST_NAME todomodeltest
+    LINK_LIBRARIES marknote_static Qt::Test Qt::Quick
     NAME_PREFIX "marknote-"
 )

@@ -487,6 +487,9 @@ Item {
                 objectName: "noteBlocks" // its delegates are the note's top-level blocks (BlockTemplate.isTopLevel)
                 property var selectedIndices: richDocumentHandler.treeModel ? richDocumentHandler.treeModel.selectedIndices : []
                 model: treeDelegateModel
+                // No current block: a list gives it the focus when rows are added or
+                // removed (by a sync, say), away from the text being typed.
+                currentIndex: -1
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 synchronousDrag: true
@@ -553,7 +556,6 @@ Item {
             onShowRow: (row) => {
                 if (row >= 0 && row < blockListView.count) {
                     blockListView.positionViewAtIndex(row, ListView.Center);
-                    blockListView.currentIndex = row;
                 }
             }
         }
@@ -564,7 +566,6 @@ Item {
         function onRequestScrollToBlock(topLevelBlockIndex) {
             if (topLevelBlockIndex >= 0 && topLevelBlockIndex < blockListView.count) {
                 blockListView.positionViewAtIndex(topLevelBlockIndex, ListView.Center);
-                blockListView.currentIndex = topLevelBlockIndex;
             }
         }
     }
