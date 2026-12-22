@@ -9,7 +9,8 @@ const SHELL = __SHELL_FILES__;
 const CACHE = `marknote-${VERSION}`;
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+    // From the server, not the browser's own cache: that can still hold the version before (Pages: 10 minutes).
+    event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {

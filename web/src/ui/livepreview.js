@@ -182,7 +182,8 @@ function findMath(text) {
 
 function build(state, resolveImage, resolveAttachment, chooseFile) {
     const decos = [];
-    const add = (from, to, deco) => decos.push(deco.range(from, to));
+    // (An empty mark is an error that would undo the edit being made.)
+    const add = (from, to, deco) => (from < to || deco.point) && decos.push(deco.range(from, to));
     const active = activeLines(state);
     const isActive = (pos) => active.has(state.doc.lineAt(pos).number);
     const tree = ensureSyntaxTree(state, state.doc.length, 250) ?? syntaxTree(state);
@@ -237,7 +238,8 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                     if (c.name === 'LinkMark') marks.push(c);
                     if (c.name === 'URL') url = c;
                 }
-                if (marks.length >= 2) {
+                // One without text ("[](…)", as while typing it) stays as written: hidden, nothing of it would show.
+                if (marks.length >= 2 && marks[0].to < marks[1].from) {
                     // A link to a note is a page chip (docs/pages.md).
                     const href = url ? state.sliceDoc(url.from, url.to).replace(/^<|>$/g, '') : '';
                     const page = href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && /\.md(#.*)?$/i.test(href);

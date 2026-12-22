@@ -11,7 +11,7 @@ import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
 import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
-import { Editor, actions, headingLevel } from './Editor.jsx';
+import { Editor, actions, headingLevel, leaveImage } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
 import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
 import { mountActionCards } from './actioncards.js';
@@ -163,6 +163,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                 const alt = (file.name || 'Image').replace(/\.[^.]+$/, '').replace(/[[\]]/g, '');
                 const md = `![${alt}](${link})`;
                 if (viewRef.current) {
+                    leaveImage(viewRef.current);
                     actions.insert(viewRef.current, md);
                 } else {
                     // The editor was left meanwhile: into the saved note, after that line (else at the end).
@@ -867,6 +868,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                 )}
                 {editing && setLive && (
                     <button class={'icon-button' + (live ? '' : ' active')} aria-pressed={!live} aria-label="Source" title="Show the Markdown source"
+                        onMouseDown={(e) => e.preventDefault()} // the caret stays in the text: Enter would press the button again
                         onClick={() => setLive(!live)}><Icon name="braces" /></button>
                 )}
                 <ModeMenu mode={mode} setMode={chooseMode} disabled={locked} />

@@ -3,12 +3,11 @@
 
 import { render } from 'preact';
 import { App } from './ui/App.jsx';
+import { watchForUpdates } from './update.js';
 
 render(<App />, document.getElementById('app'));
 
-if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
-    navigator.serviceWorker?.register('sw.js').catch(() => {});
-}
+if (location.protocol === 'https:' || location.hostname === 'localhost') watchForUpdates();
 
 // A setup link or sign-in reply opened in a tab that already shows the app
 // only changes the fragment; reload so it is handled like a fresh visit.

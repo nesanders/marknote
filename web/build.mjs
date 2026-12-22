@@ -13,7 +13,16 @@ const out = 'dist';
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+// Shown in Settings: tells one version of the app from another. Of the sources
+// alone, so that building the same ones again is no new version.
+const version = createHash('sha256');
+for (const f of readdirSync('src', { recursive: true }).map(String).sort()) {
+    if (statSync(join('src', f)).isFile()) version.update(f).update(readFileSync(join('src', f)));
+}
+const appVersion = version.digest('hex').slice(0, 7);
+
 await esbuild.build({
+    define: { __APP_VERSION__: JSON.stringify(appVersion) },
     entryPoints: { app: 'src/main.jsx', app_css: 'src/app.css' },
     outdir: out,
     entryNames: '[name]',
@@ -70,7 +79,7 @@ const sw = readFileSync(join(out, 'sw.js'), 'utf8')
     .replace('__BUILD_VERSION__', hash.digest('hex').slice(0, 12))
     .replace('__SHELL_FILES__', JSON.stringify(shell));
 writeFileSync(join(out, 'sw.js'), sw);
-console.log(`Built ${files.length} files into ${out}/`);
+console.log(`Version ${appVersion}: ${files.length} files into ${out}/`);
 
 if (process.argv.includes('--serve')) {
     const { createServer } = await import('node:http');

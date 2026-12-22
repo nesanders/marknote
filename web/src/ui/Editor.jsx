@@ -209,6 +209,17 @@ export const actions = {
     codeBlock: toggleCodeBlock,
 };
 
+/** Out of an image's Markdown (a click on the image puts the caret in it): what goes in next goes after it. */
+export function leaveImage(view) {
+    const { head } = view.state.selection.main;
+    for (let n = syntaxTree(view.state).resolveInner(head, -1); n; n = n.parent) {
+        if (n.name === 'Image' && n.from < head && head < n.to) {
+            view.dispatch({ selection: { anchor: n.to } });
+            return;
+        }
+    }
+}
+
 const theme = EditorView.theme({
     '&': { height: '100%', fontSize: 'calc(1rem * var(--font-scale))', backgroundColor: 'var(--view-bg)', color: 'var(--text)' },
     '.cm-scroller': { fontFamily: 'var(--sans)', lineHeight: '1.5', padding: '0.75rem 0', position: 'relative' },

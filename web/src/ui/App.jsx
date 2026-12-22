@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+import { VERSION, updateReady } from '../update.js';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as Auth from '../auth.js';
 import { DriveApi } from '../drive.js';
@@ -287,7 +288,7 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
                     </div>
                 )}
             </>}
-            <p class="hint">Marknote web · <a href={README} target="_blank" rel="noopener noreferrer">Help</a></p>
+            <p class="hint">Marknote web · Version {VERSION} · <a href={README} target="_blank" rel="noopener noreferrer">Help</a></p>
         </Dialog>
     );
 }
@@ -318,6 +319,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [focusNote, setFocusNote] = useState(null); // the note whose editor takes the focus on opening
     const [dialog, setDialog] = useState(null);
     const [toasts, setToasts] = useState([]);
+    const [newVersion, setNewVersion] = useState(updateReady);
+    useEffect(() => {
+        const ready = () => setNewVersion(true);
+        addEventListener('marknote-update', ready);
+        return () => removeEventListener('marknote-update', ready);
+    }, []);
     const [filterText, setFilterText] = useState('');
     const [filterTags, setFilterTags] = useState([]);
     const [authNeeded, setAuthNeeded] = useState(false);
@@ -966,6 +973,11 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             </div>
             {dialog}
             <div class="toasts" aria-live="polite">
+                {newVersion && <div class="toast update">
+                    <span>A new version of Marknote is ready.</span>
+                    <button onClick={() => location.reload()}>Reload</button>
+                    <button onClick={() => setNewVersion(false)}>Later</button>
+                </div>}
                 {toasts.map((t) => <div class={'toast ' + t.kind}>{t.message}</div>)}
             </div>
         </div>
