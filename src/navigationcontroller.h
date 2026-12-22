@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <QDateTime>
 #include <QObject>
 #include <QQmlEngine>
 
@@ -104,4 +105,8 @@ private:
     bool m_sourceMode = false;
     bool m_openReplaceOnSourceMode = false;
     QString m_initialSearchText;
+    // The notebook's colour, from this file as it was then (see notebookColor).
+    mutable QString m_color;
+    mutable QString m_colorFile;
+    mutable QDateTime m_colorModified;
 };

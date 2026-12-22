@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QHash>
 #include <QQmlEngine>
+#include <QRegularExpression>
 #include <QSet>
 
 class QFileSystemWatcher;
@@ -141,6 +142,9 @@ public:
     int totalNotesCount() const;
     int totalFoldersCount() const;
 
+    /// How many files and folders were looked at on disk so far (tests: an autosave must not cost a walk through the notebook).
+    int looks() const;
+
 Q_SIGNALS:
     void pathChanged();
     void rootIndexChanged();
@@ -151,13 +155,34 @@ Q_SIGNALS:
     void errorOccurred(const QString &errorMessage);
 
 private:
+    /// A note or folder as its folder's listing has it: nothing is asked of the file system twice.
+    struct Entry {
+        QString path;
+        bool isDir = false;
+        qint64 modified = 0; ///< FrontMatter::fileModified
+        qint64 size = -1;
+        bool hasSubPagesFolder = false; ///< a note "X.md" with a folder "X" beside it
+    };
+    enum { NeverRead = -1, OutOfDate = -2 };
     struct Node {
         QString path; ///< absolute path of the note file or folder
+        QString name; ///< as shown: the file name, a note's without ".md"
+        QString container; ///< the folder its children live in (there or not)
         bool isDir = false;
-        QDateTime modified;
+        qint64 modified = 0; ///< FrontMatter::fileModified
+        qint64 size = -1;
         Node *parent = nullptr;
+        int row = 0; ///< among its parent's children (a hint: see indexFor)
         QList<Node *> children;
         bool hasContainer = false; ///< the folder of its children exists (and is watched)
+
+        // Read when a view first asks, and again when the file or any metadata changed.
+        mutable int detailsRevision = NeverRead; ///< of NoteMetadata, when they were read
+        mutable bool detailsUntold = false; ///< read again and found different, no view told yet
+        mutable QDateTime created;
+        mutable QDateTime createdUtc; ///< the same moment, to sort by (no time zone to look up for each comparison)
+        mutable QString icon;
+        mutable QStringList tags;
         ~Node()
         {
             qDeleteAll(children);
@@ -165,24 +190,31 @@ private:
     };
 
     void updateColor();
-    static QString containerOf(const Node *node);
-    QStringList entriesOf(const QString &folder) const;
-    Node *newNode(const QString &path, Node *parent);
+    static QString containerOf(const QString &path, bool isDir);
+    QList<Entry> entriesOf(const QString &folder) const;
+    Node *newNode(const Entry &entry, Node *parent);
     void populate(Node *node);
     void syncNode(Node *node);
+    void setModified(Node *node, qint64 modified, qint64 size);
     void forget(Node *node);
     void scheduleSync(const QString &folder);
     void processPending();
+    void announceChanges();
+    const Node *details(const Node *node) const;
     Node *nodeFor(const QModelIndex &index) const;
-    QModelIndex indexFor(Node *node) const;
-    void notifyChanged(const QStringList &paths);
+    QModelIndex indexFor(const Node *node) const;
 
     Node *m_root = nullptr;
     QHash<QString, Node *> m_byContainer; ///< folder → the node whose children it holds
+    QHash<QString, Node *> m_byPath; ///< every row
+    bool m_rowsChanged = false; ///< rows came or went since announceChanges
+    QStringList m_changedNotes; ///< notes written since announceChanges
+    mutable int m_looks = 0;
     QFileSystemWatcher *m_watcher;
     QTimer *m_syncTimer;
     QSet<QString> m_pending;
     QStringList m_nameFilters;
+    QList<QRegularExpression> m_noteNames; ///< the filters, compiled
     QString m_path;
     QString m_color;
 

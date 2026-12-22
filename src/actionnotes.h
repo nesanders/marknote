@@ -5,6 +5,7 @@
 
 #include "actionblock.h"
 
+#include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QMutex>
@@ -53,11 +54,15 @@ public:
     QString inboxPath(const QString &notebook);
     /// Whether @p path is an Inbox with nothing in it (hidden from the note list).
     bool isHiddenInbox(const QString &path);
+    /// The same for a file of a folder's listing: what the listing knows is not asked for again.
+    bool isHiddenInbox(const QFileInfo &file);
     /// A file name for a new Inbox at the notebook root ("Inbox.md", "Inbox 2.md", …).
     static QString freeInboxPath(const QString &notebook);
 
     /// The notebook's files or folders changed (a note added, moved, renamed): the id map is rebuilt when next needed.
     void treeChanged();
+    /// These notes changed on disk, but none came or went: the id map stays unless an id is another one now.
+    void notesChanged(const QStringList &paths);
     /// Bumped whenever a note or the tree changed here: lists built from the notes are good until it differs.
     int generation() const;
     /// Counts the times a notebook's notes were listed (for tests).
@@ -90,21 +95,19 @@ private:
     void scan(const QString &notebook);
 
     struct Head {
-        qint64 modified = 0;
-        qint64 size = -1;
         QString id;
         bool inbox = false;
     };
     struct Notebook {
         bool valid = false;
         QStringList paths; ///< sorted by path, case-insensitively
+        QHash<QString, Head> heads; ///< what each path's front matter said
         QHash<QString, QString> byId;
         QString inbox;
     };
 
     mutable QMutex m_mutex;
     QHash<QString, Info> m_notes;
-    QHash<QString, Head> m_heads;
     QHash<QString, Notebook> m_notebooks;
     QFileSystemWatcher m_watcher;
     QHash<QString, int> m_watched;

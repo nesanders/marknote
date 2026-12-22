@@ -98,6 +98,52 @@ private Q_SLOTS:
         QDir(dir).removeRecursively();
     }
 
+    // The number of notes is remembered by folder: what changes in any of them counts.
+    void testCountFollowsEveryFolder()
+    {
+        const auto touch = [this](const QString &file) {
+            const QString path = dir + u'/' + file;
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile f(path);
+            QVERIFY(f.open(QFile::WriteOnly));
+        };
+        touch(u"Book/One.md"_s);
+        touch(u"Book/Deep/Deeper/Two.md"_s);
+        touch(u"Book/.trash/Old.md"_s);
+        touch(u"Book/picture.png"_s);
+        NoteBooksModel model;
+        model.setStoragePath(dir);
+        const auto count = [&model]() {
+            return model.data(model.index(0, 0), NoteBooksModel::Role::NoteCount).toInt();
+        };
+        QCOMPARE(count(), 2);
+        touch(u"Book/Deep/Deeper/Three.md"_s);
+        QTRY_COMPARE(count(), 3);
+        // Folders made at once, one in the other, then a note in the inner one.
+        touch(u"Book/New/Inner/Four.md"_s);
+        QTRY_COMPARE(count(), 4);
+        touch(u"Book/New/Inner/Five.md"_s);
+        QTRY_COMPARE(count(), 5);
+        // Renamed with what is in it: still followed.
+        QVERIFY(QDir().rename(dir + u"/Book/Deep"_s, dir + u"/Book/Renamed"_s));
+        QTRY_VERIFY(!QFileInfo::exists(dir + u"/Book/Deep"_s));
+        QTest::qWait(100);
+        QCOMPARE(count(), 5);
+        touch(u"Book/Renamed/Deeper/Six.md"_s);
+        QTRY_COMPARE(count(), 6);
+        QVERIFY(QFile::remove(dir + u"/Book/Renamed/Deeper/Two.md"_s));
+        QTRY_COMPARE(count(), 5);
+        // The notebook itself renamed here, then a note in a folder of it.
+        model.editNoteBook(dir + u"/Book"_s, u"Album"_s, u"none"_s, u"#3f3f3f"_s);
+        QCOMPARE(count(), 5);
+        QTest::qWait(100);
+        touch(u"Album/New/Inner/Seven.md"_s);
+        QTRY_COMPARE(count(), 6);
+        QVERIFY(QDir(dir + u"/Album/New"_s).removeRecursively());
+        QTRY_COMPARE(count(), 3);
+        QDir(dir).removeRecursively();
+    }
+
 private:
     QString dir;
 };

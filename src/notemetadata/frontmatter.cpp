@@ -5,8 +5,10 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QTimeZone>
 
 using namespace Qt::StringLiterals;
 
@@ -244,56 +246,75 @@ QString join(const QString &raw, const QString &body)
     return out;
 }
 
+namespace
+{
+/// The value on line @p i of @p lines, whose key line matched as @p m.
+QVariant valueAt(const QStringList &lines, int i, const QRegularExpressionMatch &m)
+{
+    const QString rest = m.captured(2).trimmed();
+    if (rest.isEmpty()) {
+        QStringList items;
+        for (int j = i + 1; j < lines.size() && isContinuation(lines.at(j)); ++j) {
+            const QString item = lines.at(j).trimmed();
+            if (item.startsWith(u'-')) {
+                const QString v = unquote(item.mid(1));
+                if (!v.isEmpty()) {
+                    items << v;
+                }
+            }
+        }
+        return items.isEmpty() ? QVariant() : QVariant(items);
+    }
+    if (rest.startsWith(u'[')) {
+        QString inner = rest.mid(1);
+        const qsizetype close = inner.lastIndexOf(u']');
+        if (close >= 0) {
+            inner.truncate(close);
+        }
+        return splitFlowList(inner);
+    }
+    return unquote(rest);
+}
+}
+
 QVariant value(const QString &raw, const QString &key)
 {
     const QStringList lines = raw.split(u'\n');
     for (int i = 0; i < lines.size(); ++i) {
         const auto m = keyLineRe().match(lines.at(i));
-        if (!m.hasMatch() || m.captured(1) != key) {
-            continue;
+        if (m.hasMatch() && m.captured(1) == key) {
+            return valueAt(lines, i, m);
         }
-        const QString rest = m.captured(2).trimmed();
-        if (rest.isEmpty()) {
-            QStringList items;
-            for (int j = i + 1; j < lines.size() && isContinuation(lines.at(j)); ++j) {
-                const QString item = lines.at(j).trimmed();
-                if (item.startsWith(u'-')) {
-                    const QString v = unquote(item.mid(1));
-                    if (!v.isEmpty()) {
-                        items << v;
-                    }
-                }
-            }
-            return items.isEmpty() ? QVariant() : QVariant(items);
-        }
-        if (rest.startsWith(u'[')) {
-            QString inner = rest.mid(1);
-            const qsizetype close = inner.lastIndexOf(u']');
-            if (close >= 0) {
-                inner.truncate(close);
-            }
-            return splitFlowList(inner);
-        }
-        return unquote(rest);
     }
     return {};
 }
 
 Meta parse(const QString &raw)
 {
-    Meta meta;
-    meta.id = value(raw, u"id"_s).toString();
-    meta.icon = value(raw, u"icon"_s).toString();
-    meta.title = value(raw, u"title"_s).toString();
-    meta.inbox = value(raw, u"inbox"_s).toString().trimmed().compare(u"true"_s, Qt::CaseInsensitive) == 0
-        || value(raw, u"inbox"_s).toString().trimmed().compare(u"yes"_s, Qt::CaseInsensitive) == 0;
+    // All keys in one pass (a notebook's notes are all read when it opens); the first line of a key counts.
+    QHash<QString, QVariant> values;
+    const QStringList lines = raw.split(u'\n');
+    for (int i = 0; i < lines.size(); ++i) {
+        const auto m = keyLineRe().match(lines.at(i));
+        if (m.hasMatch() && !values.contains(m.captured(1))) {
+            values.insert(m.captured(1), valueAt(lines, i, m));
+        }
+    }
 
-    const QVariant tags = value(raw, u"tags"_s);
+    Meta meta;
+    meta.id = values.value(u"id"_s).toString();
+    meta.icon = values.value(u"icon"_s).toString();
+    meta.title = values.value(u"title"_s).toString();
+    const QString inbox = values.value(u"inbox"_s).toString().trimmed();
+    meta.inbox = inbox.compare(u"true"_s, Qt::CaseInsensitive) == 0 || inbox.compare(u"yes"_s, Qt::CaseInsensitive) == 0;
+
+    const QVariant tags = values.value(u"tags"_s);
     if (tags.metaType().id() == QMetaType::QStringList) {
         meta.tags = tags.toStringList();
     } else if (!tags.toString().isEmpty()) {
         // Obsidian also accepts a single space/comma separated string.
-        meta.tags = tags.toString().split(QRegularExpression(u"[,\\s]+"_s), Qt::SkipEmptyParts);
+        static const QRegularExpression separator(u"[,\\s]+"_s);
+        meta.tags = tags.toString().split(separator, Qt::SkipEmptyParts);
     }
     for (QString &tag : meta.tags) {
         if (tag.startsWith(u'#')) {
@@ -303,13 +324,14 @@ Meta parse(const QString &raw)
     meta.tags.removeAll(QString());
     meta.tags.removeDuplicates();
 
-    const QString created = value(raw, u"created"_s).toString();
+    const QString created = values.value(u"created"_s).toString();
     if (!created.isEmpty()) {
         meta.created = QDateTime::fromString(created, Qt::ISODate);
         if (!meta.created.isValid()) {
             meta.created = QDateTime(QDate::fromString(created, Qt::ISODate), QTime(0, 0));
         }
     }
+    meta.encrypted = values.value(u"marknote-encrypted"_s).toString() == u"1"_s;
     return meta;
 }
 
@@ -392,6 +414,11 @@ QString newId()
         id[i] = QLatin1Char(alphabet[rng->bounded(32)]);
     }
     return id;
+}
+
+qint64 fileModified(const QFileInfo &file)
+{
+    return file.lastModified(QTimeZone::UTC).toMSecsSinceEpoch();
 }
 
 QDateTime fileCreationTime(const QString &filePath)

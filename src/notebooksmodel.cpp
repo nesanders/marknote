@@ -27,6 +27,7 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
         if (!m_directory) {
             return;
         }
+        m_folders.remove(QFileInfo(path).absolutePath());
         for (int i = 0; i < m_names.count(); ++i) {
             if (path.startsWith(pathOf(i) + u'/')) {
                 const auto idx = index(i, 0);
@@ -59,14 +60,34 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
             return;
 
         QString cleanChangedPath = QDir::cleanPath(path);
+        m_folders.remove(cleanChangedPath); // counted again when next asked for
 
-        // Dynamically watch any newly created subdirectories
-        QDir dir(cleanChangedPath);
-        const auto newDirs = dir.entryList(QDir::AllDirs | QDir::NoDotAndDotDot);
-        for (const auto &d : newDirs) {
-            QString newDirPath = QDir::cleanPath(cleanChangedPath + u'/' + d);
-            if (!m_watcher.directories().contains(newDirPath)) {
-                m_watcher.addPath(newDirPath);
+        // Dynamically watch any newly created subdirectories, and let go of what went
+        // away (a renamed folder is still watched under its old name, with all in it).
+        const QStringList dirs = QDir(cleanChangedPath).entryList(QDir::AllDirs | QDir::Hidden | QDir::NoDotAndDotDot);
+        const QSet<QString> names(dirs.cbegin(), dirs.cend());
+        const QString prefix = cleanChangedPath + u'/';
+        QSet<QString> watched;
+        QStringList gone;
+        const QStringList directories = m_watcher.directories();
+        for (const QString &directory : directories) {
+            if (!directory.startsWith(prefix)) {
+                continue;
+            }
+            const QString name = directory.mid(prefix.size()).section(u'/', 0, 0);
+            if (names.contains(name)) {
+                watched.insert(directory);
+            } else {
+                gone << directory;
+                m_folders.remove(directory);
+            }
+        }
+        if (!gone.isEmpty()) {
+            m_watcher.removePaths(gone);
+        }
+        for (const QString &name : dirs) {
+            if (!name.startsWith(u'.') && !watched.contains(prefix + name)) {
+                m_watcher.addPath(prefix + name);
             }
         }
 
@@ -129,20 +150,8 @@ QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
             return QStringLiteral("#00000000");
         }
     }
-    case Role::NoteCount: {
-        QDirIterator it(entry.filePath(), QStringList{QStringLiteral("*.md")}, QDir::Files, QDirIterator::Subdirectories);
-
-        int noteCount = 0;
-
-        while (it.hasNext()) {
-            it.next();
-            // The notebook's Inbox does not count while it is empty (docs/todo.md).
-            if (!ActionNotes::instance()->isHiddenInbox(it.filePath())) {
-                ++noteCount;
-            }
-        }
-        return noteCount;
-    }
+    case Role::NoteCount:
+        return notesIn(entry.filePath());
 
     case Role::Name:
     case Qt::DisplayRole:
@@ -150,6 +159,33 @@ QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
     }
 
     return {};
+}
+
+int NoteBooksModel::notesIn(const QString &folder) const
+{
+    auto it = m_folders.constFind(folder);
+    if (it == m_folders.cend()) {
+        // Watched before it is read, so that what is remembered of it does not get old unnoticed.
+        m_watcher.addPath(folder);
+        Folder found;
+        const QFileInfoList entries = QDir(folder).entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Unsorted);
+        for (const QFileInfo &info : entries) {
+            if (info.isDir()) {
+                if (!info.isSymLink()) {
+                    found.folders << info.filePath();
+                }
+            } else if (info.fileName().endsWith(u".md"_s, Qt::CaseInsensitive) && !ActionNotes::instance()->isHiddenInbox(info)) {
+                ++found.notes; // (The notebook's Inbox does not count while it is empty, docs/todo.md.)
+            }
+        }
+        it = m_folders.insert(folder, found);
+    }
+    int notes = it->notes;
+    const QStringList folders = it->folders;
+    for (const QString &sub : folders) {
+        notes += notesIn(sub);
+    }
+    return notes;
 }
 
 QHash<int, QByteArray> NoteBooksModel::roleNames() const
@@ -389,8 +425,9 @@ void NoteBooksModel::setStoragePath(const QString &storagePath)
     m_directory = QDir(m_storagePath);
     m_directory->mkpath(QStringLiteral("."));
     m_names = namesOnDisk();
-    endResetModel();
+    m_folders.clear();
     updateWatches();
+    endResetModel();
     Q_EMIT storagePathChanged();
 }
 
