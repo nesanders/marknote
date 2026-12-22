@@ -94,7 +94,7 @@ ecm_set_disabled_deprecation_versions(QT 6.9.0
     KF 6.19.0
 )
 
-find_package(md4qt COMPONENTS md4qt)
+find_package(md4qt 5.5.0 COMPONENTS md4qt)
 
 # Encrypted notebooks use libsodium (Argon2id, XChaCha20-Poly1305).
 find_package(PkgConfig REQUIRED)

@@ -130,12 +130,17 @@ class HtmlWithMath : public MD::details::HtmlVisitor
 protected:
     void onMath(MD::Math *math) override
     {
+        if (justCollectFootnoteRefs()) {
+            return;
+        }
         const QString dollars = math->isInline() ? u"$"_s : u"$$"_s;
         const QString tex = math->expr();
-        const QString html = dollars + tex.toHtmlEscaped() + dollars;
+        const QString text = dollars + tex.toHtmlEscaped() + dollars;
         // "From $5 to $6" is no formula: as in the web app, one has no space just inside its dollars.
         const bool price = math->isInline() && (tex.isEmpty() || tex.front().isSpace() || tex.back().isSpace());
-        m_html += price ? html : MathHelper::mark(html, !math->isInline());
+        openStyle(math->openStyles());
+        html() += price ? text : MathHelper::mark(text, !math->isInline());
+        closeStyle(math->closeStyles());
     }
 };
 
