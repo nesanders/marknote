@@ -82,6 +82,23 @@ private Q_SLOTS:
         QVERIFY(m_tmp.isValid());
     }
 
+    /// A name with a "#", "?" or "%" in it is a name like any other.
+    void namesThatAreNoAddresses()
+    {
+        const QString nb = m_tmp.filePath(u"C# 100% ?"_s);
+        write(nb + u"/Folder #1/In %23.md"_s);
+        NotesModel model;
+        model.setPath(nb);
+        QVERIFY(model.existsIn(NotesModel::urlOf(nb), u"Folder #1"_s, true));
+        QVERIFY(model.existsIn(NotesModel::urlOf(nb + u"/Folder #1"_s), u"In %23"_s, false));
+        const QString dated = model.addDatedNoteIn(NotesModel::urlOf(nb + u"/Folder #1"_s));
+        QCOMPARE(QFileInfo(dated).absolutePath(), nb + u"/Folder #1"_s);
+        QVERIFY(QFile::exists(dated));
+        QVERIFY(model.moveEntry(NotesModel::urlOf(nb + u"/Folder #1/In %23.md"_s), NotesModel::urlOf(nb)));
+        QVERIFY(QFile::exists(nb + u"/In %23.md"_s));
+        QVERIFY(NotesModel::urlOf({}).isEmpty());
+    }
+
     void changesFromOutsideShow()
     {
         const QString nb = m_tmp.filePath(u"outside"_s);

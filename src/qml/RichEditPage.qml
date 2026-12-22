@@ -56,9 +56,7 @@ EditPage {
     function takeGoogleShare(): void {
         const want = EditorActions.pendingGoogleShare;
         if (!want) return;
-        let mine = root.noteFullPath.toString();
-        if (mine.startsWith("file://")) mine = mine.substring(7);
-        if (mine !== want) return;
+        if (root.noteFullPath.toString() !== notesSearchModel.urlOf(want).toString()) return;
         EditorActions.pendingGoogleShare = "";
         if (!Config.showReview) {
             Config.showReview = true;
@@ -229,7 +227,7 @@ EditPage {
             if (!notebookPath) {
                 continue;
             }
-            if (notesSearchModel.existsIn("file://" + notebookPath, normalized, false)) {
+            if (notesSearchModel.existsIn(notesSearchModel.urlOf(notebookPath), normalized, false)) {
                 return notebookPath;
             }
         }
@@ -258,7 +256,7 @@ EditPage {
         if (NavigationController.notebookPath !== targetNotebookPath) {
             NavigationController.notebookPath = targetNotebookPath;
         }
-        if (!notesSearchModel.existsIn("file://" + targetNotebookPath, normalized, false)) {
+        if (!notesSearchModel.existsIn(notesSearchModel.urlOf(targetNotebookPath), normalized, false)) {
             notesSearchModel.path = targetNotebookPath;
             notesSearchModel.addNote(normalized);
         }
@@ -587,7 +585,7 @@ EditPage {
         onSaved: imagePath => {
             if (imagePath.toString().length > 0) {
                 // Saved next to the note: link it relatively.
-                const link = NoteMetadata.imageLink(root.noteFullPath, "file://" + imagePath, NavigationController.notebookPath);
+                const link = NoteMetadata.imageLink(root.noteFullPath, notesSearchModel.urlOf(imagePath), NavigationController.notebookPath);
                 if (link.length > 0) {
                     restoreInsertTargetAndInsert(`![](${link})`);
                 }

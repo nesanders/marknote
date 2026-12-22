@@ -44,6 +44,7 @@ void CommandBarHelper::setApplication(AbstractKirigamiApplication *app)
     }
 
     m_application = app;
+    m_shownNotes.clear();
     Q_EMIT applicationChanged();
 
     scheduleRefresh();

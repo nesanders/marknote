@@ -51,11 +51,12 @@ Kirigami.ScrollablePage {
         return rPath + NavigationController.notePath;
     }
 
+    /// The path of @p p, a path or an address (which has "%23" for a "#"; the way back: NotesModel.urlOf).
     function cleanPath(p) {
         if (!p) return "";
         let s = p.toString();
-        if (s.startsWith("file://")) s = s.substring(7);
-            return s.replace(/\/+$/, "");
+        if (s.startsWith("file://")) s = decodeURIComponent(s.substring(7));
+        return s.replace(/\/+$/, "");
     }
 
     function activateItem(index, isExpandable, path) {
@@ -569,7 +570,7 @@ Kirigami.ScrollablePage {
     // The folder row's New Note button: a note named by today's date, at once; it opens, ready to type.
     function newDatedNote(folderDelegate): void {
         const parent = root.cleanPath(folderDelegate.normPath);
-        const createdPath = pageNotesModel.addDatedNoteIn("file://" + parent);
+        const createdPath = pageNotesModel.addDatedNoteIn(pageNotesModel.urlOf(parent));
         if (createdPath.length === 0) {
             return;
         }
@@ -587,7 +588,7 @@ Kirigami.ScrollablePage {
             mode: NoteMetadataDialog.Mode.Add,
             model: pageNotesModel,
             initialType: type,
-            parentFolder: parentPath.length > 0 ? ("file://" + root.cleanPath(parentPath)) : ""
+            parentFolder: pageNotesModel.urlOf(root.cleanPath(parentPath))
         }) as NoteMetadataDialog;
         dialog.open();
     }
@@ -676,8 +677,8 @@ Kirigami.ScrollablePage {
         }
         const active = root.activeAbsolutePath;
         // A note's sub-pages folder ("X.md" → "X") moves with it.
-        const srcFolder = pageNotesModel.subPagesFolder("file://" + src, false) || src;
-        if (pageNotesModel.moveEntry("file://" + src, "file://" + dest)) {
+        const srcFolder = pageNotesModel.subPagesFolder(pageNotesModel.urlOf(src), false) || src;
+        if (pageNotesModel.moveEntry(pageNotesModel.urlOf(src), pageNotesModel.urlOf(dest))) {
             root.followMove(active, src, srcFolder, dest);
         }
     }
@@ -704,7 +705,7 @@ Kirigami.ScrollablePage {
         if (noteMetadataDialogComponent.status !== Component.Ready) {
             return;
         }
-        const folder = pageNotesModel.subPagesFolder("file://" + root.cleanPath(notePath), false);
+        const folder = pageNotesModel.subPagesFolder(pageNotesModel.urlOf(root.cleanPath(notePath)), false);
         if (folder.length === 0) {
             return;
         }
@@ -713,7 +714,7 @@ Kirigami.ScrollablePage {
             model: pageNotesModel,
             initialType: 0,
             subPage: true,
-            parentFolder: "file://" + folder
+            parentFolder: pageNotesModel.urlOf(folder)
         }) as NoteMetadataDialog;
         dialog.open();
     }
@@ -728,7 +729,7 @@ Kirigami.ScrollablePage {
         }
         const active = root.activeAbsolutePath;
         const srcFolder = src.replace(/\.[^./]*$/, "");
-        if (pageNotesModel.moveIntoNote("file://" + src, "file://" + target)) {
+        if (pageNotesModel.moveIntoNote(pageNotesModel.urlOf(src), pageNotesModel.urlOf(target))) {
             root.followMove(active, src, srcFolder, folder);
         }
     }
@@ -738,10 +739,10 @@ Kirigami.ScrollablePage {
         const newPath = dest + src.substring(src.lastIndexOf("/"));
         const newFolder = dest + srcFolder.substring(srcFolder.lastIndexOf("/"));
         if (active === src) {
-            NavigationController.noteRenamed("file://" + src, "file://" + newPath);
+            NavigationController.noteRenamed(pageNotesModel.urlOf(src), pageNotesModel.urlOf(newPath));
         } else if (active.startsWith(srcFolder + "/")) {
             // The open note was inside the moved folder, or among the note's sub-pages.
-            NavigationController.noteRenamed("file://" + active, "file://" + newFolder + active.substring(srcFolder.length));
+            NavigationController.noteRenamed(pageNotesModel.urlOf(active), pageNotesModel.urlOf(newFolder + active.substring(srcFolder.length)));
         }
     }
 
@@ -823,6 +824,19 @@ Kirigami.ScrollablePage {
                 fadeIn.restart();
             }
         }
+        // A row that slides (addDisplaced, displaced…) ends where it was to go when it started. When the rows
+        // got higher or lower meanwhile (a note opens beside the list) it lay over another: put in place then.
+        Timer {
+            id: settle
+            interval: Kirigami.Units.longDuration * 2
+            onTriggered: {
+                // (forceLayout() does nothing when no change is waiting; another spacing places every row.)
+                notesList.spacing = 1;
+                notesList.spacing = 0;
+            }
+        }
+        onCountChanged: settle.restart()
+        onWidthChanged: settle.restart()
         add: Transition {
             NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: Kirigami.Units.longDuration; easing.type: Easing.InOutQuart }
         }

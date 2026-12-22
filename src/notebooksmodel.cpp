@@ -37,7 +37,15 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
         }
     });
 
-    // Counting walks the whole notebook: once for all the folders a sync changes.
+    // Whether an encrypted notebook's Inbox is empty shows only while it is unlocked.
+    connect(Vaults::instance(), &Vaults::changed, this, [this]() {
+        m_folders.clear();
+        if (!m_names.isEmpty()) {
+            Q_EMIT dataChanged(index(0, 0), index(int(m_names.count()) - 1, 0), {Role::NoteCount});
+        }
+    });
+
+    // Once for all the folders a sync changes.
     m_countTimer.setSingleShot(true);
     m_countTimer.setInterval(1000);
     connect(&m_countTimer, &QTimer::timeout, this, [this]() {

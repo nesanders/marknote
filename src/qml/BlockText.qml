@@ -1120,7 +1120,7 @@ Item {
 
                 field.forceActiveFocus();
             }
-            if (root && root.model && root.model.searchMatchedBlock === root.block) {
+            if (root && root.block && root.model && root.model.searchMatchedBlock === root.block) {
                 root.showSearchMatch();
             }
         })

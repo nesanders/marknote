@@ -1113,6 +1113,11 @@ bool NotesModel::existsIn(const QUrl &parentFolder, const QString &name, bool is
     return QFileInfo::exists(parent + u'/' + fileName);
 }
 
+QUrl NotesModel::urlOf(const QString &path)
+{
+    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+
 int NotesModel::totalNotesCount() const
 {
     return m_totalNotesCount;

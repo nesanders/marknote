@@ -74,8 +74,10 @@ FrontMatter::Meta NoteMetadata::metaForFile(const QString &filePath) const
 
 FrontMatter::Meta NoteMetadata::metaForFile(const QString &filePath, qint64 modified, qint64 size) const
 {
+    int forgotten;
     {
         QMutexLocker lock(&m_mutex);
+        forgotten = m_forgotten;
         const auto it = m_cache.constFind(filePath);
         if (it != m_cache.constEnd() && it->modified == modified && it->size == size) {
             return it->meta;
@@ -91,13 +93,16 @@ FrontMatter::Meta NoteMetadata::metaForFile(const QString &filePath, qint64 modi
         entry.meta = FrontMatter::parse(FrontMatter::split(NoteIO::readText(filePath)).raw);
     }
     QMutexLocker lock(&m_mutex);
-    m_cache.insert(filePath, entry);
+    if (forgotten == m_forgotten) { // (else its notebook may have been unlocked while it was read as locked)
+        m_cache.insert(filePath, entry);
+    }
     return entry.meta;
 }
 
 void NoteMetadata::forget(const QString &path)
 {
     QMutexLocker lock(&m_mutex);
+    ++m_forgotten;
     if (path.isEmpty()) {
         m_cache.clear();
     } else {

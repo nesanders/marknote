@@ -129,6 +129,7 @@ private:
     };
     mutable QMutex m_mutex; ///< for m_cache: ActionNotes reads off the GUI thread
     mutable QHash<QString, CacheEntry> m_cache;
+    int m_forgotten = 0; ///< times something was forgotten: what was being read then is not remembered
 
     struct BodyEntry {
         qint64 modified = 0; ///< FrontMatter::fileModified

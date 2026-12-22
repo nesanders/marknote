@@ -833,8 +833,8 @@ Kirigami.Page {
 
     function notebookRelative(file: string): string {
         const nb = NavigationController.notebookPath.replace(/^file:\/\//, "").replace(/\/+$/, "");
-        const path = file.replace(/^file:\/\//, "");
-        return path.startsWith(nb + "/") ? decodeURIComponent(path.substring(nb.length + 1)) : "";
+        const path = decodeURIComponent(file.replace(/^file:\/\//, ""));
+        return path.startsWith(nb + "/") ? path.substring(nb.length + 1) : "";
     }
 
     /// Show what sync did to the open note (since @p since, or the newest change if it is unseen).
