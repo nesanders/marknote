@@ -102,16 +102,24 @@ function changesBetween(a, b) {
  * Enter (and list continuation), which passes through: its line break never
  * splits a marker (markers are one line). One the caret is inside (as it is
  * after typing a suggestion) is closed before the break and reopened after it,
- * or the break moves just outside it (Review.lineBreakAt).
+ * or the break moves just outside it (Review.lineBreakAt). A selection it
+ * replaces is suggested for deletion, and the break goes after it.
  */
-function lineBreak(tr) {
+function lineBreak(tr, who) {
     const ranges = [];
     tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
-    if (ranges.length !== 1 || ranges[0].fromA !== ranges[0].toA || !ranges[0].text.includes('\n')) return tr;
-    const { fromA, text: ins } = ranges[0];
+    if (ranges.length !== 1 || !ranges[0].text.includes('\n')) return tr;
+    const { fromA, toA, text: ins } = ranges[0];
     const old = tr.startState.doc.toString();
-    const br = Review.lineBreakAt(old, fromA);
-    if (br.text === old && br.at === fromA) return tr;
+    let br;
+    if (old.slice(fromA, toA).trim()) {
+        const res = Review.suggestEdit(old, ...outOfSyntax(old, fromA, toA), '', { author: who, time: Review.now(), id: Review.newId('s'), dir: 'forward' });
+        br = Review.lineBreakAt(res?.text ?? old, res?.cursor ?? toA);
+    } else {
+        if (fromA !== toA) return tr; // spaces around the caret, as Enter trims them
+        br = Review.lineBreakAt(old, fromA);
+        if (br.text === old && br.at === fromA) return tr;
+    }
     const text = br.text.slice(0, br.at) + ins + br.text.slice(br.at);
     const after = tr.newSelection.main.head - (fromA + ins.length); // the caret, from the end of the break
     return {
@@ -122,6 +130,17 @@ function lineBreak(tr) {
     };
 }
 
+/** [from, to) without the parts of markers' syntax its ends are in (`++}{#s1}`…): never half of one. */
+function outOfSyntax(text, from, to) {
+    for (const m of Review.parseMarks(text)) {
+        if (m.start < from && from < m.from) from = m.from;
+        else if (m.to < from && from < m.end) from = m.end;
+        if (m.start < to && to < m.from) to = m.start;
+        else if (m.to < to && to < m.end) to = m.to;
+    }
+    return [Math.min(from, to), to];
+}
+
 /**
  * Suggesting mode: typing, deleting and pasting become suggestions by
  * `author()`. Other changes (to-do ticks, widgets, undo) pass through.
@@ -130,7 +149,7 @@ export function suggestingMode(author) {
     return [suggestingOn.of(true), EditorState.transactionFilter.of((tr) => {
         if (!tr.docChanged || tr.annotation(fromSuggesting)) return tr;
         if (!(tr.isUserEvent('input.type') || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop') || tr.isUserEvent('delete'))) {
-            return tr.isUserEvent('input') ? lineBreak(tr) : tr;
+            return tr.isUserEvent('input') ? lineBreak(tr, author() || 'Anonymous') : tr;
         }
         const ranges = [];
         tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
@@ -141,7 +160,8 @@ export function suggestingMode(author) {
         const time = Review.now();
         // Later ranges first, so earlier positions stay valid.
         for (const r of ranges.sort((x, y) => y.fromA - x.fromA)) {
-            const res = Review.suggestEdit(text, r.fromA, r.toA, r.text, { author: who, time, id: Review.newId('s'), dir });
+            const [from, to] = r.fromA === r.toA ? [r.fromA, r.toA] : outOfSyntax(text, r.fromA, r.toA);
+            const res = Review.suggestEdit(text, from, to, r.text, { author: who, time, id: Review.newId('s'), dir });
             if (!res) continue;
             text = res.text;
             if (cursor === null) cursor = res.cursor;

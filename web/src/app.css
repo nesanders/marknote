@@ -327,7 +327,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .format-row { display: flex; align-items: center; gap: 0.1rem; min-width: 0; }
 .format-group { flex: 1; display: flex; align-items: center; justify-content: safe center; gap: 0.1rem; overflow-x: auto; min-width: 0; }
 .format-end { display: flex; align-items: center; gap: 0.1rem; flex: none; }
-.format-tabs { display: flex; justify-content: center; gap: 0.3rem; padding-bottom: 0.1rem; }
+.format-tabs { display: flex; justify-content: safe center; overflow-x: auto; min-width: 0; gap: 0.3rem; padding-bottom: 0.1rem; }
 .format-tab { background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.2rem 1.1rem; min-height: 1.9rem; font-size: 0.88rem; color: var(--text); cursor: pointer; }
 .format-tab:hover { background: var(--hover); }
 .format-tab.on { background: var(--chip); border-color: var(--border); }
@@ -804,6 +804,12 @@ button.primary.small { padding: 0.25rem 0.8rem; min-height: 1.9rem; font-size: 0
 @media (max-width: 760px) {
     .review-panel { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 55vh; z-index: 50; border-left: none; border-top: 1px solid var(--border); box-shadow: var(--shadow); border-radius: 12px 12px 0 0; }
 }
+/* A narrow note in a wide window: the comments under the text, not beside it. */
+@media (min-width: 761px) {
+    .note-panel.compact .note-row { flex-direction: column; }
+    .note-panel.compact .review-panel { width: auto; height: 45%; border-left: none; border-top: 1px solid var(--border); }
+}
+.note-panel.compact .mode-label { display: none; }
 .rv-gdoc { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; padding: 0.3rem 0.4rem 0.3rem 0.6rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
 .rv-gdoc .spacer { flex: 1; }
 .rv-gdoc .text-button, .rv-gdoc-menu .text-button { display: inline-flex; align-items: center; gap: 0.3rem; background: none; border: none; color: var(--text); font-size: 0.85rem; padding: 0.25rem 0.5rem; min-height: 1.9rem; border-radius: var(--radius); cursor: pointer; text-decoration: none; }

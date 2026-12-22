@@ -19,6 +19,8 @@ import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { keepHeights } from './heights.js';
+import { rowKeys } from './rowkeys.js';
+import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
@@ -281,6 +283,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     // Above basicSetup's own keys (Ctrl+Alt+Up/Down add cursors there).
                     Prec.highest(keymap.of([
                         indentWithTab,
+                        ...rowKeys,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },
                         // Ctrl+Alt+1/2/3/4: heading 1-4, as on the desktop.
@@ -312,6 +315,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     blockHandles(),
                     clickBelowToContinue(),
                     keepHeights(),
+                    typeOver,
                     EditorView.domEventHandlers({
                         paste(e) {
                             const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
@@ -370,7 +374,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
         const view = viewRef?.current;
         if (!view) return;
         const doc = view.state.doc.toString();
-        if (doc === value) return;
+        // (Blank lines at the top are not kept in a note, but nor are they taken away while it is edited.)
+        if (doc === value || doc.replace(/^\n+/, '') === value.replace(/^\n+/, '')) return;
         let from = 0;
         while (from < doc.length && from < value.length && doc[from] === value[from]) ++from;
         let end = 0;

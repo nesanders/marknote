@@ -147,6 +147,40 @@ private Q_SLOTS:
         QCOMPARE(r->cursor, expected[u"cursor"_s].toInt());
     }
 
+    // Every kind of selection around markers replaced, as the web app does it (web/test/review-edits.js).
+    void editsAroundMarkers()
+    {
+        QFile file(QStringLiteral(REVIEW_EDITS));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject rec = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonArray cases = rec[u"cases"_s].toArray();
+        QVERIFY(cases.size() > 500);
+        for (const auto &v : cases) {
+            const QJsonArray c = v.toArray();
+            const QString body = rec[u"texts"_s].toArray().at(c.at(1).toInt()).toString();
+            const QString input = body + rec[u"data"_s].toString();
+            const bool forward = c.at(5).toString() == u"forward"_s;
+            QString text;
+            int cursor = -1;
+            if (c.at(0).toString() == u"suggest"_s) {
+                Review::SuggestOptions o;
+                o.author = u"Ann"_s;
+                o.time = u"t"_s;
+                o.id = u"sN"_s;
+                o.forward = forward;
+                if (const auto r = Review::suggestEdit(input, c.at(2).toInt(), c.at(3).toInt(), c.at(4).toString(), o)) {
+                    text = r->text;
+                    cursor = r->cursor;
+                }
+            } else if (const auto r = Review::directEdit(input, c.at(2).toInt(), c.at(3).toInt(), c.at(4).toString(), forward)) {
+                text = r->text;
+                cursor = r->cursor;
+            }
+            const QByteArray what = QJsonDocument(c).toJson(QJsonDocument::Compact) + " in " + body.toUtf8() + "\n gave " + text.toUtf8();
+            QVERIFY2(text == c.at(6).toString() && cursor == c.at(7).toInt(), what.constData());
+        }
+    }
+
     // Find in the block editor: matches in the text people see, replaced without cutting syntax.
     void findReplace_data()
     {

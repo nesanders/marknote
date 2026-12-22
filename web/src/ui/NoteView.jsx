@@ -475,6 +475,15 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const [panelWanted, setPanelWanted] = useState(false); // opened by hand on a note with nothing in it yet
     const [bubble, setBubble] = useState(null); // {x, y}: Comment/Suggest beside a selection in the rendered note
     const mainRef = useRef(null);
+    // How wide the note itself is, whatever the window: beside two panels it has no room for the comments next to the text.
+    const panelRef = useRef(null);
+    const [compact, setCompact] = useState(false);
+    useLayoutEffect(() => {
+        if (typeof ResizeObserver === 'undefined' || !panelRef.current) return undefined;
+        const seen = new ResizeObserver(() => setCompact(panelRef.current?.offsetWidth < 640));
+        seen.observe(panelRef.current);
+        return () => seen.disconnect();
+    }, []);
     const reviewCount = useMemo(() => openCount(reviewText), [reviewText]);
     const hasReview = useMemo(() => reviewText.includes('marknote-review') || Review.parseMarks(reviewText).length > 0, [reviewText]);
     const reviewOpen = text !== undefined && (Boolean(composer) || (showReview && (hasReview || panelWanted)));
@@ -830,7 +839,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const created = meta.created ?? item.created;
 
     return (
-        <section class="note-panel" aria-label={item.title} onKeyDown={onNoteKey}>
+        <section class={'note-panel' + (compact ? ' compact' : '')} ref={panelRef} aria-label={item.title} onKeyDown={onNoteKey}>
             <header class="toolbar">
                 {showBack && <button class="icon-button" onClick={onBack} aria-label="Back to notes"><Icon name="back" /></button>}
                 {panels && (!panels.sidebar || !panels.tree) && (

@@ -129,7 +129,8 @@ ecm_add_test(reviewtest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
-target_compile_definitions(reviewtest PRIVATE REVIEW_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/review.json")
+target_compile_definitions(reviewtest PRIVATE REVIEW_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/review.json"
+    REVIEW_EDITS="${CMAKE_CURRENT_SOURCE_DIR}/data/review-edits.json")
 
 ecm_add_test(listtest.cpp
     TEST_NAME listtest
