@@ -15,7 +15,8 @@
 // as its third part). Their steps: {drop: line} deletes a line of the note,
 // {file: [src, sum]} changes a picture's file; in the Doc, {picture: [index, src]}
 // adds one of someone else's, {cut: [from, to], suggest} deletes text,
-// {move: [n, index]} cuts and pastes the n-th picture, {wrap: n} wraps text around it.
+// {move: [n, text]} cuts the n-th picture and pastes it before a text, {copy: [n, index]}
+// copies it, {wrap: n} wraps text around it.
 
 import { pathToFileURL } from 'node:url';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
@@ -28,13 +29,34 @@ const now = () => '2026-11-30T12:00:00Z';
  * Pictures for a sync on the fake Docs API. Every "*.png" is a file, with its
  * name for a checksum unless `files` has another; its shape follows from its name.
  */
-export function fakePictures(api, { bad = [], missing = [], stale = [] } = {}) {
+export function fakePictures(api, { bad = [], missing = [], stale = [], unreadable = [] } = {}) {
     const files = new Map();
     const gone = new Set(missing);
     const refused = new Set();
     const uploads = [];
+    const received = [];
+    const closed = new Set();
+    const inDoc = (docId, id) => api.images.get(api.docs.get(docId).objects[id].uri).src;
     return {
         files,
+        received,
+        unreadable: (docId, id) => closed.has(id),
+        same: (docId, json, id, src) => inDoc(docId, id) === src,
+        receive: async (docId, json, ids, known) => {
+            const out = new Map();
+            const seen = new Map(known.map((id) => [inDoc(docId, id), id]).reverse());
+            for (const id of ids) {
+                const src = inDoc(docId, id);
+                if (unreadable.includes(src)) closed.add(id);
+                else if (seen.has(src)) out.set(id, { same: seen.get(src) });
+                else {
+                    seen.set(src, id);
+                    received.push(src);
+                    out.set(id, { src, md5: files.get(src) ?? src });
+                }
+            }
+            return out;
+        },
         missing: gone,
         uploads,
         info: (src) => (gone.has(src) || refused.has(src) || (files.has(src) && files.get(src) === undefined) ? null : { md5: files.get(src) ?? src }),
@@ -45,7 +67,7 @@ export function fakePictures(api, { bad = [], missing = [], stale = [] } = {}) {
                 if (refused.has(src)) continue;
                 uploads.push(src);
                 if (bad.includes(src)) refused.add(src);
-                else out.set(src, stale.includes(src) ? 'https://pics.example/stale' : api.addImage(`https://pics.example/${uploads.length}`, src, 40 + 20 * src.length, 60));
+                else out.set(src, { uri: stale.includes(src) ? 'https://pics.example/stale' : api.addImage(`https://pics.example/${uploads.length}`, src, 40 + 20 * src.length, 60), width: 40 + 20 * src.length, height: 60 });
             }
             return out;
         },
@@ -87,6 +109,8 @@ export async function replay({ note, steps, pictures: withPictures }, onSync, ap
             await inDoc({ deleteContentRange: { range: { startIndex: step.cut[0], endIndex: step.cut[1] } } }, step.suggest);
         } else if (step.move) {
             api.movePicture(docId, api.pictures(docId)[step.move[0]], step.move[1]);
+        } else if (step.copy) {
+            api.copyPicture(docId, api.pictures(docId)[step.copy[0]], step.copy[1]);
         } else if (step.wrap !== undefined) {
             api.wrapText(docId, api.pictures(docId)[step.wrap]);
         } else if (step.file) {
@@ -126,7 +150,8 @@ export function random(seed) {
 /** A random case with pictures: steps on both sides, then three syncs. */
 export async function pictureCase(seed, length = 8) {
     const rnd = random(seed * 104729);
-    const c = { pictures: true, note: '# Top\n\nAlpha ![](a.png) beta.\n\n- item\n- ![b](bb.png)\n\n![](ccc.png)\n\nOmega.\n', steps: [] };
+    const table = rnd(2) ? '| What | Look |\n| --- | --- |\n| x | ![](dddd.png) |\n\n' : '';
+    const c = { pictures: true, note: `# Top\n\nAlpha ![](a.png) beta.\n\n- item\n- ![b](bb.png)\n\n${table}![](ccc.png)\n\nOmega.\n`, steps: [] };
     const srcs = ['a.png', 'bb.png', 'ccc.png', 'dddd.png', 'eeeee.png'];
     let state = await replay(c, () => {});
     let ben = 0;
@@ -138,7 +163,7 @@ export async function pictureCase(seed, length = 8) {
         const src = srcs[rnd(srcs.length)];
         const shown = state.api.pictures(state.docId).length;
         const had = c.steps.length;
-        const kind = rnd(14);
+        const kind = rnd(15);
         if (kind < 3) c.steps.push({ doc: [at, [` ${w}`, `\n${w}`, `${w}\n`][rnd(3)]], ...(rnd(3) ? {} : { suggest: true }) });
         else if (kind < 5) c.steps.push({ line, append: ` ![${rnd(2) ? w : ''}](${src})` });
         else if (kind < 6) c.steps.push({ line, append: ` ${w}` });
@@ -151,6 +176,7 @@ export async function pictureCase(seed, length = 8) {
         } else if (kind < 11 && shown) c.steps.push({ move: [rnd(shown), ['Top', 'Omega', 'Alpha'][rnd(3)]] });
         else if (kind < 12 && shown) c.steps.push({ wrap: rnd(shown) });
         else if (kind < 13) c.steps.push({ file: [src, `${src} ${w}`] });
+        else if (kind < 14 && shown) c.steps.push({ copy: [rnd(shown), at] });
         else c.steps.push(rnd(2) ? { accept: 0 } : { reject: 0 });
         if (rnd(2)) c.steps.push({ sync: [] });
         try {

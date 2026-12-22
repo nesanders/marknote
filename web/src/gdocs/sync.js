@@ -100,7 +100,7 @@ export async function syncNote(text, api, opts = {}) {
         }
     };
     let doc = await fetch();
-    pics.find(json);
+    await pics.find(json);
     doc = read();
     let p;
     let pc;
@@ -190,6 +190,12 @@ export async function syncNote(text, api, opts = {}) {
             const theirs = theirsOnto(base, pc.text, doc.committed);
             if (theirs.length) {
                 body = noteEdits(body, p, pc, theirs, pics);
+            }
+            // Pictures added in the Doc. Those that do not come into the note stay there: from the start, without them.
+            const received = await pics.receive(json, body);
+            if (received === null) continue;
+            if (theirs.length) {
+                body = received;
                 p = project(body, pics.chars);
                 pc = committed(p);
                 doc = view(whole);
@@ -615,7 +621,7 @@ function toMarkdown(text, para, pics) {
         if (ch === '\n') out += '\n' + (para?.prefix ?? '\n');
         else if (ch === '\u000b') out += '\n' + (para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '');
         else if (ch === '\ufffc') continue;
-        else if (pics?.markdown(ch) !== undefined) out += code ? '' : pics.markdown(ch);
+        else if (pics?.markdown(ch) !== undefined) out += para?.kind === 'code' ? '' : pics.markdown(ch);
         else out += code ? ch : ch.replace(ESCAPE, '\\$&');
     }
     return out;

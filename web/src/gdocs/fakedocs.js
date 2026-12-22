@@ -206,7 +206,8 @@ export class FakeDocs {
             const image = this.images.get(r.insertInlineImage.uri);
             if (!image) throw bad('There was a problem retrieving the image. The provided image should be publicly accessible.');
             const objectId = 'kix.i' + (++uid);
-            d.objects[objectId] = { uri: r.insertInlineImage.uri, width: image.width, height: image.height };
+            const { width, height } = r.insertInlineImage.objectSize ?? {};
+            d.objects[objectId] = { uri: r.insertInlineImage.uri, width: width?.magnitude ?? image.width, height: height?.magnitude ?? image.height };
             const sid = suggest ? suggestionFor(i, i) : null;
             const c = d.char('\ufffc', {}, sid ? [sid] : null);
             c.object = objectId;
@@ -347,10 +348,14 @@ export class FakeDocs {
             const src = /<img src="([^"]*)"/.exec(content)?.[1];
             if (src === undefined) d.chars.push(...[...content].map((ch) => d.char(ch, {})));
             else if (/^(https?:|data:image\/(png|jpeg|gif);)/.test(src)) {
-                const uri = this.addImage(`https://images.example/${++uid}`, src);
+                // (A PNG file says how large it is.)
+                const head = /^data:image\/png;base64,(.{32})/.exec(src)?.[1];
+                const number = (at) => [...atob(head).slice(at, at + 4)].reduce((n, x) => n * 256 + x.charCodeAt(0), 0) * 0.75;
+                const [width, height] = head && atob(head).startsWith('\x89PNG') ? [number(16), number(20)] : [90, 60];
+                const uri = this.addImage(`https://images.example/${++uid}`, src, width, height);
                 const c = d.char('\ufffc', {});
                 c.object = 'i.' + uid;
-                d.objects[c.object] = { uri, width: 90, height: 60 };
+                d.objects[c.object] = { uri, width, height };
                 d.chars.push(c);
             }
             const end = d.char('\n', {});
@@ -360,6 +365,29 @@ export class FakeDocs {
         d.chars.push(last);
         this.docs.set(id, d);
         return id;
+    }
+
+    /** What Drive makes of a Doc as HTML: here only its text and pictures. Suggested insertions are not in it, as there. */
+    exportHtml(docId) {
+        const d = this.docs.get(docId);
+        if (!d) throw Object.assign(new Error('Google Drive: File not found'), { status: 404 });
+        const px = (pt) => ((pt * 4) / 3).toFixed(2);
+        const image = (id) => {
+            const o = d.objects[id];
+            const { src } = this.images.get(o.uri);
+            const data = src.startsWith('data:') ? src : `data:image/png;base64,${btoa(src)}`;
+            const size = `width: ${px(o.width)}px; height: ${px(o.height)}px;`;
+            return `<span style="overflow: hidden; display: inline-block; border: 0.00px solid #000000; ${size}"><img alt="" src="${data}" style="${size}" title=""></span>`;
+        };
+        let html = '';
+        let line = '';
+        for (const c of d.chars) {
+            if (c.ch === '\n') {
+                html += `<p>${(c.para?.positioned ?? []).map(image).join('')}${line}</p>`;
+                line = '';
+            } else if (!c.ins) line += c.object ? image(c.object) : c.ch.replace(/[&<]/g, (x) => (x === '&' ? '&amp;' : '&lt;'));
+        }
+        return `<html><body>${html}</body></html>`;
     }
 
     // ---- For tests and the demo: someone working in Google Docs ----
@@ -381,6 +409,17 @@ export class FakeDocs {
         d.objects[id] = d.objects[objectId];
         delete d.objects[objectId];
         d.chars.splice(this.indexOf(docId, find) - 1, 0, { ...c, object: id });
+        d.revision += 1;
+    }
+
+    /** Copies a picture and pastes it at an index: another object of the same picture. */
+    copyPicture(docId, objectId, index) {
+        const d = this.docs.get(docId);
+        const id = 'kix.i' + (++uid);
+        d.objects[id] = { ...d.objects[objectId] };
+        const c = d.char('\ufffc', {});
+        c.object = id;
+        d.chars.splice(index - 1, 0, c);
         d.revision += 1;
     }
 

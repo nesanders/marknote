@@ -122,7 +122,7 @@ QString toMarkdown(const QString &text, const Para &para, const Pictures &pics)
         } else if (ch == QChar(0xFFFC)) {
             continue;
         } else if (const QString picture = pics.markdown(ch); !picture.isNull()) {
-            out += para.code ? QString() : picture;
+            out += para.kind == u"code"_s ? QString() : picture;
         } else {
             out += para.code ? QString(ch) : escaped(QString(ch));
         }
@@ -1353,7 +1353,9 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     if (!fetch()) {
         return failed(err);
     }
-    pics.find(*json);
+    if (!pics.find(*json, &err)) {
+        return failed(err);
+    }
     doc = read();
 
     // 1. The outbox.
@@ -1455,6 +1457,16 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         const QList<Hunk> theirs = theirsOnto(base, pc.text, doc.committed);
         if (!theirs.isEmpty()) {
             body = noteEdits(body, p, pc, theirs, pics);
+        }
+        // Pictures added in the Doc. Those that do not come into the note stay there: from the start, without them.
+        const Pictures::Upload received = pics.receive(*json, body, &err);
+        if (received == Pictures::Upload::Failed) {
+            return failed(err);
+        }
+        if (received == Pictures::Upload::Missing) {
+            continue;
+        }
+        if (!theirs.isEmpty()) {
             p = project(body, pics.chars());
             pc = committed(p);
             doc = view(whole);

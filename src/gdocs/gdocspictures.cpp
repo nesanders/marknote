@@ -17,12 +17,15 @@ namespace
 constexpr ushort First = 0xE000;
 constexpr ushort Last = 0xF8FF;
 constexpr qint64 KeepMs = 10 * 60 * 1000; // a picture cut in the Doc can be pasted again this long
+constexpr double RowWidth = 150; // points: how large a picture in a table's row is put in the Doc at most
+constexpr double RowHeight = 75;
 
 using Shapes = QList<QPair<QString, double>>; ///< object id, its width by its height (0: not a picture)
 
 struct Objects {
     Shapes inText;
     Shapes around; ///< not in the running text
+    QSet<QString> suggested; ///< ids of those that are only suggested
     bool has(const QString &id) const
     {
         return isIn(inText, id) || isIn(around, id);
@@ -55,8 +58,10 @@ double shape(const QJsonObject &properties)
     return e.contains(u"imageProperties"_s) && w > 0 && h > 0 ? std::round(w / h * 100) / 100 : 0;
 }
 
-void walk(const QJsonArray &content, const QJsonObject &tab, Shapes &into, Shapes &around)
+void walk(const QJsonArray &content, const QJsonObject &tab, Objects &out, bool inTable = false)
 {
+    Shapes &into = inTable ? out.around : out.inText;
+    Shapes &around = out.around;
     const auto add = [](Shapes &shapes, const QString &id, double ratio) {
         if (!id.isEmpty() && !Objects::isIn(shapes, id)) {
             shapes << qMakePair(id, ratio);
@@ -66,7 +71,11 @@ void walk(const QJsonArray &content, const QJsonObject &tab, Shapes &into, Shape
         const QJsonObject se = sev.toObject();
         const QJsonObject p = se.value(u"paragraph"_s).toObject();
         for (const QJsonValue &ev : p.value(u"elements"_s).toArray()) {
-            const QString id = ev.toObject().value(u"inlineObjectElement"_s).toObject().value(u"inlineObjectId"_s).toString();
+            const QJsonObject e = ev.toObject().value(u"inlineObjectElement"_s).toObject();
+            const QString id = e.value(u"inlineObjectId"_s).toString();
+            if (!e.value(u"suggestedInsertionIds"_s).toArray().isEmpty()) {
+                out.suggested.insert(id);
+            }
             add(into, id, shape(tab.value(u"inlineObjects"_s).toObject().value(id).toObject().value(u"inlineObjectProperties"_s).toObject()));
         }
         for (const QJsonValue &iv : p.value(u"positionedObjectIds"_s).toArray()) {
@@ -75,7 +84,7 @@ void walk(const QJsonArray &content, const QJsonObject &tab, Shapes &into, Shape
         }
         for (const QJsonValue &row : se.value(u"table"_s).toObject().value(u"tableRows"_s).toArray()) {
             for (const QJsonValue &cell : row.toObject().value(u"tableCells"_s).toArray()) {
-                walk(cell.toObject().value(u"content"_s).toArray(), tab, around, around);
+                walk(cell.toObject().value(u"content"_s).toArray(), tab, out, true);
             }
         }
     }
@@ -86,8 +95,23 @@ Objects objectsOf(const QJsonObject &json)
     const QJsonObject first = json.value(u"tabs"_s).toArray().at(0).toObject();
     const QJsonObject tab = first.contains(u"documentTab"_s) ? first.value(u"documentTab"_s).toObject() : json;
     Objects out;
-    walk(tab.value(u"body"_s).toObject().value(u"content"_s).toArray(), tab, out.inText, out.around);
+    walk(tab.value(u"body"_s).toObject().value(u"content"_s).toArray(), tab, out);
     return out;
+}
+
+/// What a picture is described as in the Doc, as the alt text of an image.
+QString altOf(const QJsonObject &json, const QString &objectId)
+{
+    static const QRegularExpression syntax(u"[\\[\\]\\\\`*_<>{}|\\s]+"_s);
+    const QJsonObject first = json.value(u"tabs"_s).toArray().at(0).toObject();
+    const QJsonObject tab = first.contains(u"documentTab"_s) ? first.value(u"documentTab"_s).toObject() : json;
+    const QJsonObject e =
+        tab.value(u"inlineObjects"_s).toObject().value(objectId).toObject().value(u"inlineObjectProperties"_s).toObject().value(u"embeddedObject"_s).toObject();
+    QString description = e.value(u"description"_s).toString();
+    if (description.isEmpty()) {
+        description = e.value(u"title"_s).toString();
+    }
+    return description.replace(syntax, u" "_s).trimmed();
 }
 
 bool alike(double a, double b)
@@ -106,7 +130,8 @@ QStringList strings(const QJsonValue &v)
 }
 
 Pictures::Pictures(const QJsonObject &link, PictureSource *source, std::function<QString()> now)
-    : m_source(source)
+    : m_docId(link.value(u"docId"_s).toString())
+    , m_source(source)
     , m_now(std::move(now))
     , m_others(strings(link.value(u"otherImages"_s)))
 {
@@ -123,7 +148,8 @@ Pictures::Pictures(const QJsonObject &link, PictureSource *source, std::function
                                strings(e.value(u"md5"_s)),
                                strings(e.value(u"objects"_s)),
                                e.value(u"ratio"_s).toDouble(),
-                               e.value(u"gone"_s).toString()});
+                               e.value(u"gone"_s).toString(),
+                               false});
     }
 }
 
@@ -137,7 +163,7 @@ QChar Pictures::charOf(const QString &objectId) const
     return {};
 }
 
-void Pictures::find(const QJsonObject &doc)
+bool Pictures::find(const QJsonObject &doc, ApiError *error)
 {
     const Objects objects = objectsOf(doc);
     Shapes fresh;
@@ -147,8 +173,15 @@ void Pictures::find(const QJsonObject &doc)
         }
     }
     const QString now = m_now();
-    for (auto it = m_entries.begin(); it != m_entries.end();) {
-        Entry &e = *it;
+    // Those that are gone since this sync first, then the ones cut last.
+    QList<QChar> order = m_entries.keys();
+    std::stable_sort(order.begin(), order.end(), [this](QChar a, QChar b) {
+        const QString x = m_entries.value(a).gone;
+        const QString y = m_entries.value(b).gone;
+        return x.isEmpty() ? !y.isEmpty() : !y.isEmpty() && x > y;
+    });
+    for (const QChar ch : std::as_const(order)) {
+        Entry &e = m_entries[ch];
         QStringList here;
         for (const QString &id : std::as_const(e.objects)) {
             if (objects.has(id)) {
@@ -157,19 +190,25 @@ void Pictures::find(const QJsonObject &doc)
         }
         const bool old = !e.gone.isEmpty() && QDateTime::fromString(e.gone, Qt::ISODateWithMs).msecsTo(QDateTime::fromString(now, Qt::ISODateWithMs)) > KeepMs;
         for (int missing = old ? 0 : std::max(1, int(e.objects.size())) - int(here.size()); missing > 0; --missing) {
-            const auto same = std::find_if(fresh.begin(), fresh.end(), [&](const auto &s) {
-                return alike(s.second, e.ratio);
-            });
-            if (same != fresh.end()) {
-                here << same->first;
-                fresh.erase(same);
+            for (int i = 0; i < fresh.size(); ++i) {
+                if (!alike(fresh.at(i).second, e.ratio)) {
+                    continue;
+                }
+                std::optional<bool> same;
+                if (m_source && !m_source->compare(m_docId, doc, fresh.at(i).first, e.src, &same, error)) {
+                    return false;
+                }
+                if (same.value_or(true)) {
+                    here << fresh.takeAt(i).first;
+                    break;
+                }
             }
         }
         e.objects = here;
         if (!here.isEmpty()) {
             e.gone.clear();
         } else if (old) {
-            it = m_entries.erase(it);
+            m_entries.remove(ch);
             continue;
         } else if (e.gone.isEmpty()) {
             e.gone = now;
@@ -177,9 +216,8 @@ void Pictures::find(const QJsonObject &doc)
         if (!here.isEmpty() && std::none_of(here.begin(), here.end(), [&](const QString &id) {
                 return Objects::isIn(objects.inText, id);
             })) {
-            m_around.insert(it.key());
+            m_around.insert(ch);
         }
-        ++it;
     }
     m_others.removeIf([&](const QString &id) {
         return !objects.has(id);
@@ -187,6 +225,14 @@ void Pictures::find(const QJsonObject &doc)
     for (const auto &[id, ratio] : std::as_const(fresh)) {
         m_others << id;
     }
+    // In the running text, and no suggestion (any more): the note can have it.
+    m_fresh.clear();
+    for (const auto &[id, ratio] : objects.inText) {
+        if (ratio > 0 && m_source && m_source->canReceive() && m_others.contains(id) && !objects.suggested.contains(id) && !m_source->unreadable(m_docId, id)) {
+            m_fresh << id;
+        }
+    }
+    return true;
 }
 
 void Pictures::assign(const QString &body, const QStringList &texts)
@@ -194,10 +240,18 @@ void Pictures::assign(const QString &body, const QStringList &texts)
     m_chars.clear();
     QStringList found; // sources, in order
     QHash<QString, QString> alts;
-    for (const Image &image : project(body).images) {
+    const QList<Image> images = project(body).images;
+    m_rows.clear();
+    for (const Image &image : images) {
         if (!alts.contains(image.src)) {
             found << image.src;
             alts.insert(image.src, image.alt);
+        }
+        m_rows.insert(image.src);
+    }
+    for (const Image &image : images) {
+        if (!image.row) {
+            m_rows.remove(image.src);
         }
     }
     const auto newest = [this](const auto &test) {
@@ -230,7 +284,7 @@ void Pictures::assign(const QString &body, const QStringList &texts)
         const QStringList before = ch.isNull() ? QStringList() : m_entries.value(ch).md5;
         if (ch.isNull() || (!md5.isEmpty() && !before.isEmpty() && !before.contains(md5) && !m_around.contains(ch))) {
             ch = free(QStringList{body} + texts);
-            m_entries.insert(ch, Entry{src, {}, {}, {}, 0, {}});
+            m_entries.insert(ch, Entry{src, {}, {}, {}, 0, {}, false});
         }
         Entry &e = m_entries[ch];
         e.src = src;
@@ -239,6 +293,13 @@ void Pictures::assign(const QString &body, const QStringList &texts)
             e.md5 = before + QStringList{md5};
         }
         m_chars.insert(src, m_around.contains(ch) ? QString() : QString(ch));
+    }
+    // Those added in the Doc: files of the note once they are in its text (receive).
+    for (const QString &id : std::as_const(m_fresh)) {
+        if (charOf(id).isNull()) {
+            m_entries.insert(free(QStringList{body} + texts), Entry{u"marknote-picture:"_s + id, {}, {}, {id}, 0, {}, true});
+            m_others.removeAll(id);
+        }
     }
     // Those the note does not have now can come back from the Doc.
     const QList<QChar> all = m_entries.keys();
@@ -291,6 +352,59 @@ QString Pictures::markdown(QChar ch) const
     return u"!["_s + it->alt + u"]("_s + (it->src.contains(space) ? u'<' + it->src + u'>' : it->src) + u')';
 }
 
+Pictures::Upload Pictures::receive(const QJsonObject &doc, QString &body, ApiError *error)
+{
+    QList<QChar> fresh;
+    QStringList here;
+    QStringList known;
+    for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
+        if (it->fresh) {
+            fresh << it.key();
+            if (body.contains(markdown(it.key()))) {
+                here << it->objects.first();
+            }
+        } else if (!m_around.contains(it.key())) {
+            known << it->objects;
+        }
+    }
+    if (fresh.isEmpty()) {
+        return Upload::Ready;
+    }
+    QHash<QString, ReceivedPicture> got;
+    if (!here.isEmpty() && !m_source->receive(m_docId, doc, here, known, &got, error)) {
+        return Upload::Failed;
+    }
+    bool all = true;
+    for (const QChar ch : std::as_const(fresh)) {
+        const QString link = markdown(ch);
+        const Entry e = m_entries.take(ch);
+        const QString id = e.objects.first();
+        const ReceivedPicture file = got.value(id);
+        QChar same = file.same.isEmpty() ? QChar() : charOf(file.same);
+        if (file.same.isEmpty() && !file.src.isEmpty()) {
+            const auto twin = std::find_if(m_entries.cbegin(), m_entries.cend(), [&](const Entry &x) {
+                return x.src == file.src;
+            });
+            same = twin == m_entries.cend() ? QChar() : twin.key();
+        }
+        if (file.src.isEmpty() || !same.isNull()) {
+            if (same.isNull()) {
+                m_others << id;
+            } else {
+                m_entries[same].objects << id;
+            }
+            m_fresh.removeAll(id);
+            all = false;
+            continue;
+        }
+        m_entries.insert(ch, Entry{file.src, altOf(doc, id), file.md5.isEmpty() ? QStringList() : QStringList{file.md5}, {id}, 0, {}, false});
+        m_chars.remove(e.src);
+        m_chars.insert(file.src, QString(ch));
+        body.replace(link, markdown(ch));
+    }
+    return all ? Upload::Ready : Upload::Missing;
+}
+
 Pictures::Upload Pictures::upload(const QString &text, ApiError *error)
 {
     QList<QChar> want;
@@ -304,17 +418,17 @@ Pictures::Upload Pictures::upload(const QString &text, ApiError *error)
     if (want.isEmpty()) {
         return Upload::Ready;
     }
-    QHash<QString, QString> uris;
+    QHash<QString, PictureAddress> uris;
     if (m_source && !m_source->upload(srcs, &uris, error)) {
         return Upload::Failed;
     }
     QList<QChar> missing;
     for (const QChar ch : std::as_const(want)) {
-        const QString uri = uris.value(m_entries.value(ch).src);
-        if (uri.isEmpty()) {
+        const PictureAddress address = uris.value(m_entries.value(ch).src);
+        if (address.uri.isEmpty()) {
             missing << ch;
         } else {
-            m_uris.insert(ch, uri);
+            m_uris.insert(ch, address);
         }
     }
     fail(missing);
@@ -346,7 +460,11 @@ void Pictures::insert(QJsonArray &requests, int index, const QString &text) cons
             continue;
         }
         end();
-        pieces.prepend(QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, location}, {u"uri"_s, m_uris.value(ch)}}}});
+        QJsonObject image{{u"location"_s, location}, {u"uri"_s, m_uris.value(ch).uri}};
+        if (const QJsonObject size = sizeOf(ch); !size.isEmpty()) {
+            image.insert(u"objectSize"_s, size);
+        }
+        pieces.prepend(QJsonObject{{u"insertInlineImage"_s, image}});
     }
     end();
     for (const QJsonValue &piece : std::as_const(pieces)) {
@@ -354,10 +472,32 @@ void Pictures::insert(QJsonArray &requests, int index, const QString &text) cons
     }
 }
 
+/// The size to give a picture that is only in a table's row, when its own is larger.
+QJsonObject Pictures::sizeOf(QChar ch) const
+{
+    const PictureAddress address = m_uris.value(ch);
+    if (address.width <= 0 || address.height <= 0 || !m_rows.contains(m_entries.value(ch).src)) {
+        return {};
+    }
+    const double scale = std::min({1.0, RowWidth / address.width, RowHeight / address.height});
+    if (scale >= 1) {
+        return {};
+    }
+    const auto pt = [scale](double n) {
+        return QJsonObject{{u"magnitude"_s, std::round(n * scale * 100) / 100}, {u"unit"_s, u"PT"_s}};
+    };
+    return {{u"width"_s, pt(address.width)}, {u"height"_s, pt(address.height)}};
+}
+
 QChar Pictures::sentAs(const QJsonObject &request) const
 {
     const QString uri = request.value(u"insertInlineImage"_s).toObject().value(u"uri"_s).toString();
-    return uri.isEmpty() ? QChar() : m_uris.key(uri);
+    for (auto it = m_uris.cbegin(); it != m_uris.cend() && !uri.isEmpty(); ++it) {
+        if (it->uri == uri) {
+            return it.key();
+        }
+    }
+    return {};
 }
 
 void Pictures::sent(const QJsonArray &requests, const QJsonObject &answer)
@@ -393,8 +533,13 @@ void Pictures::keep(QJsonObject &link, const QJsonObject *doc) const
 {
     const Objects objects = doc ? objectsOf(*doc) : Objects();
     QJsonObject images;
+    QStringList others = m_others;
     for (auto it = m_entries.cbegin(); it != m_entries.cend(); ++it) {
         Entry e = *it;
+        if (e.fresh) { // the sync did not get as far as the text
+            others << e.objects.first();
+            continue;
+        }
         if (doc) {
             e.objects.removeIf([&](const QString &id) {
                 return !objects.has(id);
@@ -429,10 +574,10 @@ void Pictures::keep(QJsonObject &link, const QJsonObject *doc) const
     } else {
         link.insert(u"images"_s, images);
     }
-    if (m_others.isEmpty()) {
+    if (others.isEmpty()) {
         link.remove(u"otherImages"_s);
     } else {
-        link.insert(u"otherImages"_s, QJsonArray::fromStringList(m_others));
+        link.insert(u"otherImages"_s, QJsonArray::fromStringList(others));
     }
 }
 }

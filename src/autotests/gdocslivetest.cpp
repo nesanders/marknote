@@ -60,6 +60,10 @@ public:
         });
         return id ? std::optional(id->value(u"id"_s).toString()) : std::nullopt;
     }
+    std::optional<QByteArray> exportDoc(const QString &docId, ApiError *error) override
+    {
+        return NetworkApi(token).exportDoc(docId, error);
+    }
     QStringList oldFiles(const QJsonObject &marks, int seconds) override
     {
         return NetworkApi(token).oldFiles(marks, seconds);
@@ -260,7 +264,7 @@ private Q_SLOTS:
         QVERIFY(svg.open(QFile::WriteOnly));
         svg.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"60\"><rect width=\"60\" height=\"60\" fill=\"green\"/></svg>");
         svg.close();
-        PictureFiles files(m_api, dir.path());
+        PictureFiles files(m_api, dir.path(), u"Trip (2026)"_s);
         SyncOptions o;
         o.pictures = &files;
         const auto shown = [&](const QString &docId) {
@@ -302,16 +306,46 @@ private Q_SLOTS:
         };
         t = settled(edited(edited(t, u"![](wide.png)\n\n"_s, QString()), u" c."_s, u" ![](tall.jpg) c.\n\n![](wide.png)"_s));
         QCOMPARE(shown(docId), u"Trip\nA <1.0> <0.5> c.\n<4.0>\n"_s);
-        // One that is not the note's stays there.
-        QHash<QString, QString> uris;
+        // Another copy of one the note has, and a new one, which becomes a file next to the note.
+        QVERIFY(save(u"other.png"_s, 90, 60, "PNG"));
+        QHash<QString, PictureAddress> uris;
         ApiError e;
-        QVERIFY(files.upload({u"tall.jpg"_s}, &uris, &e));
-        const QJsonObject add{{u"location"_s, QJsonObject{{u"index"_s, 2}}}, {u"uri"_s, uris.value(u"tall.jpg"_s)}, {u"objectSize"_s, QJsonObject{{u"width"_s, QJsonObject{{u"magnitude"_s, 30}, {u"unit"_s, u"PT"_s}}}}}};
-        QVERIFY2(m_api.batchUpdate(docId, QJsonArray{QJsonObject{{u"insertInlineImage"_s, add}}}, {}, &e), qPrintable(e.message));
+        QVERIFY(files.upload({u"tall.jpg"_s, u"other.png"_s}, &uris, &e));
+        QVERIFY(QFile::remove(dir.filePath(u"other.png"_s)));
+        const auto add = [&](int index, const QString &name) {
+            const QJsonObject request{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, index}}}, {u"uri"_s, uris.value(name).uri}}}};
+            return m_api.batchUpdate(docId, QJsonArray{request}, {}, &e).has_value();
+        };
+        QVERIFY2(add(3, u"other.png"_s), qPrintable(e.message));
+        QVERIFY2(add(2, u"tall.jpg"_s), qPrintable(e.message));
         const QString body = Review::split(t).body;
         t = settled(edited(t, u" c."_s, u" d."_s));
-        QCOMPARE(shown(docId), u"T<0.5>rip\nA <1.0> <0.5> d.\n<4.0>\n"_s);
-        QCOMPARE(Review::split(t).body, QString(body).replace(u" c."_s, u" d."_s));
+        QCOMPARE(shown(docId), u"T<0.5>r<1.5>ip\nA <1.0> <0.5> d.\n<4.0>\n"_s);
+        const QStringList made = QDir(dir.path()).entryList({u"Trip (2026)_*.png"_s});
+        QCOMPARE(made.size(), 1);
+        const QString src = u"Trip%20%282026%29_"_s + made.first().section(u'_', 1);
+        QCOMPARE(Review::split(t).body, QString(body).replace(u" c."_s, u" d."_s).replace(u"# Trip"_s, u"# T![](tall.jpg)r![](%1)ip"_s.arg(src)));
+        QCOMPARE(QImage(dir.filePath(made.first())).size(), QSize(90, 60));
+        QCOMPARE(QImage(dir.filePath(made.first())).pixelColor(45, 30), QColor(Qt::darkGreen));
+        // Replaced in the Doc by another one of its shape: a new file, not the old picture moved.
+        QImage newer(90, 60, QImage::Format_RGB32);
+        newer.fill(Qt::darkBlue);
+        QVERIFY(newer.save(dir.filePath(u"newer.png"_s)));
+        QVERIFY(files.upload({u"newer.png"_s}, &uris, &e));
+        QVERIFY(QFile::remove(dir.filePath(u"newer.png"_s)));
+        QVERIFY(m_api.batchUpdate(docId, QJsonArray{QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, QJsonObject{{u"startIndex"_s, 4}, {u"endIndex"_s, 5}}}}}}}, {}, &e));
+        QVERIFY2(add(4, u"newer.png"_s), qPrintable(e.message));
+        t = settled(t);
+        QCOMPARE(QDir(dir.path()).entryList({u"Trip (2026)_*.png"_s}).size(), 2);
+        QVERIFY(!Review::split(t).body.contains(src));
+        // Moved (cut, and pasted at the end of the line): the same file.
+        const QString now = Review::split(t).body.section(u"]("_s, 2, 2).section(u')', 0, 0);
+        QVERIFY(m_api.batchUpdate(docId, QJsonArray{QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, QJsonObject{{u"startIndex"_s, 4}, {u"endIndex"_s, 5}}}}}}}, {}, &e));
+        QVERIFY(files.upload({now}, &uris, &e)); // (the addresses go with each sync's temporary Doc)
+        QVERIFY2(add(6, now), qPrintable(e.message));
+        t = settled(t);
+        QCOMPARE(QDir(dir.path()).entryList({u"Trip (2026)_*.png"_s}).size(), 2);
+        QVERIFY2(Review::split(t).body.startsWith(u"# T![](tall.jpg)rip![](%1)"_s.arg(now)), qPrintable(Review::split(t).body));
         files.done();
         QCOMPARE(m_api.oldFiles(QJsonObject{{u"marknote"_s, u"temporary-pictures"_s}}, 0), QStringList());
     }

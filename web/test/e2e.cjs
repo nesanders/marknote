@@ -1905,8 +1905,51 @@ async function demoGoogleDocPictures(browser, errors) {
         });
     }, docId);
     await page.click('.rv-gdoc [aria-label="Sync now"]');
-    await untilInNote(3);
     await until(['image/gif 1x1', 'image/png 100x50', 'image/png 60x30', 'image/jpeg 2000x1000']);
+    // His is a file of the notebook now, and the note shows it.
+    const files = () => page.evaluate(() => [...window.marknoteDemo.drive.nodes.values()].map((n) => n.name).filter((n) => /^Album_[0-9a-f]{10}\./.test(n)));
+    const untilFiles = async (n) => {
+        for (let i = 0; i < 80 && (await files()).length !== n; ++i) await page.waitForTimeout(100);
+        assert.equal((await files()).length, n, 'files made of pictures in the Doc');
+    };
+    await untilFiles(1);
+    assert.match((await files())[0], /\.gif$/);
+    await untilInNote(4);
+    const heading = page.locator('.cm-line', { has: page.locator('img') }).first();
+    assert.match(await heading.textContent(), /^A.*lbum$/);
+    await page.waitForFunction(() => document.querySelector('.cm-content .cm-rendered-image img')?.naturalWidth === 1);
+    // He replaces it with another one as large: a new file. Moving that one makes none.
+    const draw = (dark) => page.evaluate(async ([id, dark]) => {
+        const docs = window.marknoteDemo.docs;
+        const canvas = Object.assign(document.createElement('canvas'), { width: 30, height: 30 });
+        const g = canvas.getContext('2d');
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, 30, 30);
+        g.fillStyle = '#c33';
+        g.fillRect(dark ? 4 : 14, 4, 12, 20);
+        docs.addImage(`https://pics.example/ben${dark}`, canvas.toDataURL('image/png'), 10, 10);
+        await docs.as('Ben', async () => {
+            const at = docs.indexOf(id, '\ufffc');
+            await docs.batchUpdate(id, [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 1 } } }, { insertInlineImage: { location: { index: at }, uri: `https://pics.example/ben${dark}` } }]);
+        });
+    }, [docId, dark]);
+    await draw(true);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await untilFiles(2);
+    await draw(false);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await untilFiles(3);
+    await untilInNote(4);
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    await page.evaluate((id) => {
+        const { docs } = window.marknoteDemo;
+        docs.movePicture(id, docs.pictures(id)[0], 'Mine');
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    const noteText = () => page.evaluate(() => [...window.marknoteDemo.drive.nodes.values()].find((n) => n.name === 'Album.md').content);
+    for (let i = 0; i < 80 && !/\n!\[\]\(Album_[0-9a-f]{10}\.png\)Mine/.test(await noteText()); ++i) await page.waitForTimeout(100);
+    assert.match(await noteText(), /\n!\[\]\(Album_[0-9a-f]{10}\.png\)Mine/);
+    assert.equal((await files()).length, 3, 'moved: the same file');
     await ctx.close();
 }
 

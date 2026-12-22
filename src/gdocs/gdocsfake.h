@@ -8,6 +8,7 @@
 #include <QList>
 #include <QMap>
 #include <QMutex>
+#include <QSizeF>
 
 /// An in-memory Google Docs API, for tests (and, behind MARKNOTE_FAKE_GDOCS,
 /// for trying the UI without a Google account). A port of
@@ -25,6 +26,8 @@ public:
     std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) override;
     /// Only the HTML's pictures, each with the paragraph before it. PNG, JPEG, GIF and web addresses, as Drive takes them.
     std::optional<QString> importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error) override;
+    /// Only the Doc's text and pictures; suggested insertions are not in it, as there.
+    std::optional<QByteArray> exportDoc(const QString &docId, ApiError *error) override;
     bool deleteForever(const QString &id) override;
 
     /// Whose requests these are (suggestions and posts carry the name).
@@ -40,6 +43,10 @@ public:
 
     /// A picture that Docs can fetch at this address.
     void addImage(const QString &uri, const QString &src, double width = 90, double height = 60);
+    /// Copies a picture and pastes it at an index: another object of the same picture.
+    void copyPicture(const QString &docId, const QString &objectId, int index);
+    /// What a picture of a Doc was made from (addImage).
+    QString sourceOf(const QString &docId, const QString &objectId) const;
     /// The ids of the pictures in the text, in order.
     QStringList pictures(const QString &docId) const;
     /// The text, with its pictures as <file>.
@@ -66,6 +73,7 @@ private:
         double width = 0;
         double height = 0;
     };
+    QSizeF sizeOf(const Document &d, const QString &objectId) const;
     mutable QMutex m_mutex;
     QHash<QString, Picture> m_images; ///< address → the pictures Docs can fetch
     QMap<QString, Document *> m_docs;

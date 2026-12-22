@@ -51,7 +51,8 @@ export function isImageName(name) {
 
 /** A file name as a link target: every path segment URL-encoded. */
 export function encodeLinkPath(path) {
-    return path.split('/').map(encodeURIComponent).join('/');
+    // (Brackets too, which would end the link.)
+    return path.split('/').map((seg) => encodeURIComponent(seg).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
 }
 
 /** A link target back to a path, decoding each segment (also %23, %3F, %2F…). */
@@ -1135,7 +1136,34 @@ export class Library extends EventTarget {
             const { path } = this.resolveImage(noteId, src);
             const file = path && isImageName(path) ? this.files.get(path) : null;
             return file ? { md5: file.md5, blob: () => this.imageBlob(file) } : null;
-        });
+        }, undefined, (name, ext, blob) => this.addDocPicture(noteId, name, ext, blob));
+    }
+
+    /**
+     * Stores a picture added in a note's Google Doc next to the note, as
+     * "<Note>_<name>.<ext>". Another device may have done so already: it uses
+     * the same name. Returns {src (the relative link), md5}.
+     */
+    async addDocPicture(noteId, name, ext, blob) {
+        const note = this.items.get(noteId);
+        const file = `${note.title}_${name}.${ext}`.replaceAll('/', '-');
+        const path = note.parentId ? `${this.pathOf(note.parentId)}/${file}` : file;
+        let entry = this.files.get(path);
+        if (!entry) {
+            const made = await this.guard(async () => (await this.drive.findFile(note.driveParentId, file)) ?? this.drive.createFile(note.driveParentId, file, blob, blob.type));
+            entry = await this.fileAdded(note, file, made, blob);
+        }
+        return { src: encodeLinkPath(file), md5: entry.md5 };
+    }
+
+    /** Takes in an image that was put next to a note on Drive. */
+    async fileAdded(note, name, { id, md5Checksum, mimeType }, blob) {
+        const path = note.parentId ? `${this.pathOf(note.parentId)}/${name}` : name;
+        const entry = { id, name, path, parentId: note.driveParentId, md5: md5Checksum ?? '', mimeType };
+        this.files.set(path, entry);
+        await this.store.set('content', `blob:${id}`, { md5: entry.md5, blob });
+        this.emit('tree');
+        return entry;
     }
 
     /**
@@ -1153,11 +1181,7 @@ export class Library extends EventTarget {
         let name = `${note.title}_${Date.now()}.${ext}`.replaceAll('/', '-');
         while (names.has(dir ? `${dir}/${name}` : name)) name = `${note.title}_${Date.now() + 1}.${ext}`;
         const file = await this.guard(() => this.drive.createFile(note.driveParentId, name, blob, IMAGE_TYPES[ext] ?? blob.type));
-        const path = note.parentId ? `${this.pathOf(note.parentId)}/${name}` : name;
-        const entry = { id: file.id, name, path, parentId: note.driveParentId, md5: file.md5Checksum ?? '', mimeType: file.mimeType };
-        this.files.set(path, entry);
-        await this.store.set('content', `blob:${file.id}`, { md5: entry.md5, blob });
-        this.emit('tree');
+        await this.fileAdded(note, name, file, blob);
         return encodeLinkPath(name);
     }
 

@@ -42,6 +42,12 @@ std::optional<QString> Api::importDoc(const QString &, const QByteArray &, const
     return std::nullopt;
 }
 
+std::optional<QByteArray> Api::exportDoc(const QString &, ApiError *error)
+{
+    *error = ApiError{u"Google Drive: not available"_s, 403, false, false};
+    return std::nullopt;
+}
+
 QStringList Api::oldFiles(const QJsonObject &, int)
 {
     return {};
@@ -59,7 +65,14 @@ std::optional<QJsonObject> NetworkApi::send(const QByteArray &verb, const QStrin
 }
 
 std::optional<QJsonObject>
-NetworkApi::send(const QByteArray &verb, QUrl url, const QList<QPair<QString, QString>> &query, const QByteArray &payload, const QByteArray &type, ApiError *error)
+NetworkApi::send(const QByteArray &verb, const QUrl &url, const QList<QPair<QString, QString>> &query, const QByteArray &payload, const QByteArray &type, ApiError *error)
+{
+    const auto data = fetch(verb, url, query, payload, type, error);
+    return data ? std::optional(QJsonDocument::fromJson(*data).object()) : std::nullopt;
+}
+
+std::optional<QByteArray>
+NetworkApi::fetch(const QByteArray &verb, QUrl url, const QList<QPair<QString, QString>> &query, const QByteArray &payload, const QByteArray &type, ApiError *error)
 {
     if (!m_nam) {
         m_nam = std::make_unique<QNetworkAccessManager>();
@@ -106,20 +119,19 @@ NetworkApi::send(const QByteArray &verb, QUrl url, const QList<QPair<QString, QS
             QThread::msleep(800 * (attempt + 1));
             continue;
         }
-        const QJsonDocument doc = QJsonDocument::fromJson(data);
         if (status == 401) {
             *error = ApiError{u"Google sign-in expired"_s, status, false, true};
             return std::nullopt;
         }
         if (status < 200 || status >= 300) {
-            QString message = doc.object().value(u"error"_s).toObject().value(u"message"_s).toString();
+            QString message = QJsonDocument::fromJson(data).object().value(u"error"_s).toObject().value(u"message"_s).toString();
             if (message.isEmpty()) {
                 message = QString::number(status);
             }
             *error = ApiError{friendlyError(status, message), status, false, false};
             return std::nullopt;
         }
-        return doc.object();
+        return data;
     }
 }
 
@@ -156,6 +168,12 @@ std::optional<QString> NetworkApi::importDoc(const QString &name, const QByteArr
                         "multipart/related; boundary=" + boundary,
                         error);
     return r ? std::optional(r->value(u"id"_s).toString()) : std::nullopt;
+}
+
+std::optional<QByteArray> NetworkApi::exportDoc(const QString &docId, ApiError *error)
+{
+    const QUrl url(QString::fromLatin1(DriveBase) + u"/drive/v3/files/"_s + QString::fromLatin1(QUrl::toPercentEncoding(docId)) + u"/export"_s);
+    return fetch("GET", url, {{u"mimeType"_s, u"text/html"_s}}, {}, {}, error);
 }
 
 QStringList NetworkApi::oldFiles(const QJsonObject &marks, int seconds)

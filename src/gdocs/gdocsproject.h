@@ -65,6 +65,7 @@ struct Sugg {
 struct Image {
     QString src; ///< as written
     QString alt;
+    bool row = false; ///< in a row of a table
 };
 
 struct Projection {

@@ -33,7 +33,7 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  * - anchors: [{id, start, end}] comment anchors;
  * - wrappers: [{start, end, md: [[a, b], …]}]: syntax (emphasis, markers)
  *   to delete when all of its text [start, end) is deleted;
- * - images: [{src, alt}], as written.
+ * - images: [{src, alt, row}], as written (row: in one of a table).
  */
 export function project(body, pictures = null) {
     const out = { text: '', md0: [], md1: [], sugg: [], paras: [], spans: [], anchors: [], wrappers: [], images: [], pictures };
@@ -184,7 +184,7 @@ function blocksOf(body) {
     return blocks;
 }
 
-/** Projects Markdown inline content body[i, end) (raw: only review markers are syntax). */
+/** Projects Markdown inline content body[i, end) (raw: only review markers are syntax, and pictures that are sent). */
 function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
     const spanFrom = (start, st) => {
         const keys = Object.keys(st);
@@ -206,8 +206,19 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
         }
         const c = s[i];
         if (raw) {
-            emit(c, i, i + 1, sugg);
-            ++i;
+            const img = c === '!' && s[i + 1] === '[' && s[i - 1] !== '\\' ? linkAt(s, i + 1, end) : null;
+            const code = c === '`' ? /^(`+)(?!`).*?[^`]\1(?!`)/.exec(s.slice(i, end))?.[0].length : 0;
+            const to = i + (code || 1);
+            if (img) {
+                out.images.push({ src: img.url, alt: s.slice(i + 2, img.close), row: true });
+                const ch = out.pictures?.get(img.url);
+                if (ch !== undefined) {
+                    if (ch) emit(ch, i, img.end, sugg);
+                    i = img.end;
+                    continue;
+                }
+            }
+            for (; i < to; ++i) emit(s[i], i, i + 1, sugg);
             continue;
         }
         if (c === '\\' && i + 1 < end && PUNCT.test(s[i + 1])) {
@@ -241,28 +252,24 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
         }
         if ((c === '!' && s[i + 1] === '[') || c === '[') {
             const open = c === '!' ? i + 1 : i;
-            const close = matching(s, open, end);
-            if (close > 0 && s[close + 1] === '(') {
-                const angle = /^\s*<([^<>\n]*)>/.exec(s.slice(close + 2, end));
-                const paren = s.indexOf(')', close + 2 + (angle?.[0].length ?? 0));
-                if (paren > 0 && paren < end) {
-                    const url = angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0];
-                    const start = out.text.length;
-                    if (c === '!') {
-                        out.images.push({ src: url, alt: s.slice(open + 1, close) });
-                        const ch = out.pictures?.get(url);
-                        if (ch !== undefined) {
-                            if (ch) emit(ch, i, paren + 1, sugg);
-                            i = paren + 1;
-                            continue;
-                        }
+            const link = linkAt(s, open, end);
+            if (link) {
+                const { close, url } = link;
+                const start = out.text.length;
+                if (c === '!') {
+                    out.images.push({ src: url, alt: s.slice(open + 1, close), row: false });
+                    const ch = out.pictures?.get(url);
+                    if (ch !== undefined) {
+                        if (ch) emit(ch, i, link.end, sugg);
+                        i = link.end;
+                        continue;
                     }
-                    inline(s, open + 1, close, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
-                    if (c !== '!') spanFrom(start, { link: url });
-                    out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [close, paren + 1]] });
-                    i = paren + 1;
-                    continue;
                 }
+                inline(s, open + 1, close, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
+                if (c !== '!') spanFrom(start, { link: url });
+                out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [close, link.end]] });
+                i = link.end;
+                continue;
             }
         }
         if (c === '<') {
@@ -289,6 +296,26 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
         emit(c, i, i + 1, sugg);
         ++i;
     }
+}
+
+/** The link or image whose "[" is at open: {close (its "]"), url, end}, or null. */
+function linkAt(s, open, end) {
+    const close = matching(s, open, end);
+    if (close < 0 || s[close + 1] !== '(') return null;
+    const angle = /^\s*<([^<>\n]*)>/.exec(s.slice(close + 2, end));
+    const from = close + 2 + (angle?.[0].length ?? 0);
+    let paren = s.indexOf(')', from);
+    if (paren < 0 || paren >= end) return null;
+    // Brackets in the address, in pairs: "a_(b).png".
+    let depth = 0;
+    for (let k = from; k < end && !/\s/.test(s[k]); ++k) {
+        if (s[k] === '(') ++depth;
+        else if (s[k] === ')' && --depth < 0) {
+            paren = k;
+            break;
+        }
+    }
+    return { close, end: paren + 1, url: angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0] };
 }
 
 /** The "]" closing the "[" at open (nesting counted), or -1. */
