@@ -79,12 +79,8 @@ the app to tick items off.)
 ## Later
 
 ### Math blocks
-- [ ] Render LaTeX math (`$…$` inline, `$$…$$` block). md4qt already parses math
-      spans (`MD_FLAG_LATEXMATHSPANS`); nothing draws them yet.
-- [ ] Pick a Qt-native renderer so no TeX install is needed (candidates:
-      MicroTeX, JKQtMathText). Upstream's 2024 `work/mbruchert/latex` experiment
-      targets the removed rich-text editor and is not reusable as-is.
-- [ ] Add "Math" back to the slash menu once it renders.
+- [x] Render LaTeX math (`$…$` inline, `$$…$$` block): MathJax in a QJSEngine
+      (`src/math`), "Math" in the slash menu and *Insert*.
 
 ### Storage: encryption
 - [ ] Shared crypto format with libsodium (Argon2id key derivation +
@@ -123,7 +119,7 @@ the app to tick items off.)
 - [ ] Encrypted notebooks once the crypto format exists (libsodium.js).
 - [x] Desktop: relative image links (display, insert, sketches, moves, exports,
       *Make Image Links Relative*) — `feature/relative-links`.
-- [ ] Desktop: render math (the web app uses the same `$…$` / `$$…$$` syntax).
+- [x] Desktop: render math (the web app uses the same `$…$` / `$$…$$` syntax).
 
 ### Android app (native; the PWA may be enough)
 - [ ] Same codebase (Kirigami is convergent; upstream CI already builds Android).

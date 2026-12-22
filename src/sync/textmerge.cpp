@@ -6,6 +6,7 @@
 #include "../actionblock.h"
 #include "../reviewblock.h"
 
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -119,17 +120,60 @@ QStringList applyIn(const QStringList &base, int from, int to, const QList<Hunk>
     return out;
 }
 
-/// Whether a cluster is one pure insertion from each side at line @p at, in or at the end of a to-do list's open items.
-bool bothAppend(const QStringList &base, const QList<Hunk> &cluster, int at)
+/// A line that is a thing of its own: a list item (or a line of its notes), a row of a table.
+bool isRow(const QString &line)
 {
-    if (cluster.size() != 2 || cluster.at(0).side == cluster.at(1).side) {
-        return false;
-    }
+    static const QRegularExpression re(u"^\\s*(?:[-*+]|\\d{1,9}[.)])(?:\\s|$)|^\\s+\\S|^\\s*\\|.*\\|\\s*$"_s);
+    return re.match(line).hasMatch();
+}
+
+bool isNotes(const QString &line)
+{
+    static const QRegularExpression indented(u"^\\s+\\S"_s);
+    static const QRegularExpression item(u"^\\s*(?:[-*+]|\\d{1,9}[.)])\\s"_s);
+    return indented.match(line).hasMatch() && !item.match(line).hasMatch();
+}
+
+/// Hunks next to each other, put together: possible when they are about
+/// different items of a list or rows of a table (docs/sync.md): an item edited
+/// here and another added, edited or removed right beside it there. False when
+/// both sides changed the same line, or lines of a running text.
+bool rowByRow(const QStringList &base, const QList<Hunk> &cluster, int from, int to, QStringList *merged)
+{
+    QStringList out;
+    int at = from;
+    const Hunk *last = nullptr;
     for (const Hunk &h : cluster) {
-        if (h.from != at || h.to != at || h.lines.isEmpty() || !ActionBlock::isListAppend(base.join(QString()), at, h.lines)) {
+        const QStringList before = base.mid(h.from, h.to - h.from);
+        if (!std::all_of(before.cbegin(), before.cend(), isRow) || !std::all_of(h.lines.cbegin(), h.lines.cend(), isRow)) {
             return false;
         }
+        if (h.from < at) {
+            return false; // the same line
+        }
+        const bool adds = h.from == h.to;
+        if (adds && h.from < base.size() && isNotes(base.at(h.from))) {
+            return false; // between an item and its notes
+        }
+        if (last && last->side != h.side && adds && last->from == h.from && last->to == h.to) {
+            // Both added something at the same place: only in a to-do list (docs/todo.md), ours first.
+            const QString text = base.join(QString());
+            if (!ActionBlock::isListAppend(text, h.from, last->lines) || !ActionBlock::isListAppend(text, h.from, h.lines)) {
+                return false;
+            }
+        }
+        out += base.mid(at, h.from - at);
+        out += h.lines;
+        at = h.to;
+        last = &h;
     }
+    out += base.mid(at, to - at);
+    for (int i = 0; i + 1 < out.size(); ++i) {
+        if (!out.at(i).endsWith(u'\n')) {
+            out[i] += u'\n';
+        }
+    }
+    *merged = out;
     return true;
 }
 } // namespace
@@ -189,16 +233,12 @@ Result mergeLines(const QString &base, const QString &ours, const QString &their
             const QStringList o = applyIn(b, from, to, mine);
             if (o == applyIn(b, from, to, other)) {
                 out += o; // the same change on both sides
-            } else if (bothAppend(b, cluster, from)) {
-                // Both devices added rows at the same place in a to-do list (docs/todo.md): keep both, ours first.
-                QStringList first = mine.first().lines;
-                if (!first.last().endsWith(u'\n')) {
-                    first.last() += u'\n';
-                }
-                out += first;
-                out += other.first().lines;
             } else {
-                return {false, {}};
+                QStringList rows;
+                if (!rowByRow(b, cluster, from, to, &rows)) {
+                    return {false, {}};
+                }
+                out += rows;
             }
         }
         pos = to;

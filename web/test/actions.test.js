@@ -353,7 +353,8 @@ test('merge3: both sides append at the same place in an open list keeps both; ot
     // Not a task line, not a to-do block, one side also deletes: unchanged behaviour.
     assert.equal(merge3(base, base.replace('- [ ] b\n', '- [ ] b\nplain\n'), theirs), null);
     assert.equal(merge3('- [ ] a\n', '- [ ] a\n- [ ] o\n', '- [ ] a\n- [ ] t\n'), null);
-    assert.equal(merge3(base, base.replace('- [ ] b\n', '- [ ] ours\n'), theirs), null); // one side replaces the line the other adds after
+    // One side changes the item the other adds after: two items.
+    assert.equal(merge3(base, base.replace('- [ ] b\n', '- [ ] ours\n'), theirs), '<!-- marknote-todo -->\n- [ ] a\n- [ ] ours\n- [ ] theirs\n\ntext\n');
     assert.equal(merge3(base, ours.replace('- [ ] a\n', ''), theirs), '<!-- marknote-todo -->\n- [ ] b\n- [ ] ours\n- [ ] theirs\n\ntext\n'); // far enough apart
     // A last line without a line break is not glued to the other side's.
     const bare = '<!-- marknote-todo -->\n- [ ] a\n';

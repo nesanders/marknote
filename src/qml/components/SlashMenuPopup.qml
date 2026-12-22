@@ -31,6 +31,7 @@ Popup {
         { group: i18n("Blocks"), md: ">", name: i18n("Quote"), type: "blockquote", icon: "format-text-blockquote", description: i18n("Quote or callout block") },
         { group: i18n("Blocks"), md: "```", name: i18n("Code Block"), type: "code", icon: "code-context", description: i18n("Code snippet with syntax") },
         { group: i18n("Blocks"), md: "```mermaid", name: i18n("Mermaid Diagram"), type: "mermaid", icon: "view-preview", description: i18n("Flowchart, sequence, or architecture diagram") },
+        { group: i18n("Blocks"), md: "$$", name: i18n("Math"), type: "math", icon: "insert-math-expression", description: i18n("A formula written in LaTeX"), keywords: "latex formula equation tex" },
         { group: i18n("Blocks"), md: "---", name: i18n("Divider"), type: "divider", icon: "insert-horizontal-rule", description: i18n("Horizontal dividing line") },
         { group: i18n("Blocks"), md: "|", name: i18n("Table"), type: "table", icon: "insert-table", description: i18n("Tabular data grid") },
         { group: i18n("Blocks"), md: "database", name: i18n("Database"), type: "database", icon: "view-table-of-contents-ltr", description: i18n("Table with typed columns, filters, sorts and groups") },

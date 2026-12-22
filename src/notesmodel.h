@@ -132,9 +132,6 @@ public:
     /// @p path as an address. ("file://" + path is another file when a name has a "#", "?" or "%" in it.)
     Q_INVOKABLE static QUrl urlOf(const QString &path);
 
-    /// Every tag of the notes in the list: [{name, count}], sorted by name (NoteMetadata::tagsInNotebook without reading the disk).
-    Q_INVOKABLE QVariantList tagsInUse() const;
-
     QString path() const;
 
     /**
@@ -205,6 +202,7 @@ private:
     void forget(Node *node);
     void scheduleSync(const QString &folder);
     void processPending();
+    void retellAll();
     void announceChanges();
     const Node *details(const Node *node) const;
     Node *nodeFor(const QModelIndex &index) const;

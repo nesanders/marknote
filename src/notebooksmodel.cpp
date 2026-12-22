@@ -16,18 +16,21 @@
 #include <KLocalizedString>
 #include <KDesktopFile>
 #include <QFileSystemWatcher>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 
 using namespace Qt::StringLiterals;
 
 NoteBooksModel::NoteBooksModel(QObject *parent)
     : QAbstractListModel(parent)
 {
+    NoteMetadata::instance(); // (made here, not on the thread that counts)
     // The Inbox shows in the note count when something is put in it, and goes when it is empty again.
     connect(ActionNotes::instance(), &ActionNotes::inboxMayHaveChanged, this, [this](const QString &path) {
         if (!m_directory) {
             return;
         }
-        m_folders.remove(QFileInfo(path).absolutePath());
+        forget(QFileInfo(path).absolutePath());
         for (int i = 0; i < m_names.count(); ++i) {
             if (path.startsWith(pathOf(i) + u'/')) {
                 const auto idx = index(i, 0);
@@ -39,7 +42,7 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
 
     // Whether an encrypted notebook's Inbox is empty shows only while it is unlocked.
     connect(Vaults::instance(), &Vaults::changed, this, [this]() {
-        m_folders.clear();
+        forget();
         if (!m_names.isEmpty()) {
             Q_EMIT dataChanged(index(0, 0), index(int(m_names.count()) - 1, 0), {Role::NoteCount});
         }
@@ -68,7 +71,7 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
             return;
 
         QString cleanChangedPath = QDir::cleanPath(path);
-        m_folders.remove(cleanChangedPath); // counted again when next asked for
+        forget(cleanChangedPath); // counted again when next asked for
 
         // Dynamically watch any newly created subdirectories, and let go of what went
         // away (a renamed folder is still watched under its old name, with all in it).
@@ -87,7 +90,7 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
                 watched.insert(directory);
             } else {
                 gone << directory;
-                m_folders.remove(directory);
+                forget(directory);
             }
         }
         if (!gone.isEmpty()) {
@@ -169,14 +172,37 @@ QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
     return {};
 }
 
-int NoteBooksModel::notesIn(const QString &folder) const
+int NoteBooksModel::notesIn(const QString &notebook) const
 {
-    auto it = m_folders.constFind(folder);
-    if (it == m_folders.cend()) {
-        // Watched before it is read, so that what is remembered of it does not get old unnoticed.
-        m_watcher.addPath(folder);
+    int notes = 0;
+    QStringList folders{notebook};
+    while (!folders.isEmpty()) {
+        const auto it = m_folders.constFind(folders.takeLast());
+        if (it == m_folders.cend()) {
+            count(notebook);
+            return m_counts.value(notebook, -1); // the last known one meanwhile
+        }
+        notes += it->notes;
+        folders += it->folders;
+    }
+    m_counts.insert(notebook, notes);
+    return notes;
+}
+
+/// The folders of a notebook that are not in @p known. (On another thread.)
+QHash<QString, NoteBooksModel::Folder> NoteBooksModel::readFolders(const QString &notebook, const QHash<QString, Folder> &known)
+{
+    QHash<QString, Folder> out;
+    QStringList folders{notebook};
+    while (!folders.isEmpty()) {
+        const QString path = folders.takeLast();
+        if (const auto it = known.constFind(path); it != known.cend()) {
+            folders += it->folders;
+            continue;
+        }
         Folder found;
-        const QFileInfoList entries = QDir(folder).entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Unsorted);
+        found.modified = QFileInfo(path).lastModified();
+        const QFileInfoList entries = QDir(path).entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot, QDir::Unsorted);
         for (const QFileInfo &info : entries) {
             if (info.isDir()) {
                 if (!info.isSymLink()) {
@@ -186,14 +212,55 @@ int NoteBooksModel::notesIn(const QString &folder) const
                 ++found.notes; // (The notebook's Inbox does not count while it is empty, docs/todo.md.)
             }
         }
-        it = m_folders.insert(folder, found);
+        out.insert(path, found);
+        folders += found.folders;
     }
-    int notes = it->notes;
-    const QStringList folders = it->folders;
-    for (const QString &sub : folders) {
-        notes += notesIn(sub);
+    return out;
+}
+
+/// Looks at every note for an empty Inbox, which can take long for many of them: not on the thread that shows the window.
+void NoteBooksModel::count(const QString &notebook) const
+{
+    if (m_counting.contains(notebook)) {
+        return;
     }
-    return notes;
+    m_counting.insert(notebook);
+    auto *self = const_cast<NoteBooksModel *>(this);
+    auto *watcher = new QFutureWatcher<QHash<QString, Folder>>(self);
+    connect(watcher, &QFutureWatcherBase::finished, self, [self, watcher, notebook]() {
+        watcher->deleteLater();
+        const QHash<QString, Folder> read = watcher->result();
+        self->m_counting.remove(notebook);
+        for (auto it = read.cbegin(); it != read.cend(); ++it) {
+            self->m_watcher.addPath(it.key());
+            // Not what changed since it was read: that is counted again.
+            if (!self->m_forgotten.contains(it.key()) && !self->m_forgotten.contains(QString()) && QFileInfo(it.key()).lastModified() == it->modified) {
+                self->m_folders.insert(it.key(), *it);
+            }
+        }
+        if (self->m_counting.isEmpty()) {
+            self->m_forgotten.clear();
+        }
+        for (int i = 0; self->m_directory && i < self->m_names.count(); ++i) {
+            if (self->pathOf(i) == notebook) {
+                const auto idx = self->index(i, 0);
+                Q_EMIT self->dataChanged(idx, idx, {Role::NoteCount});
+            }
+        }
+    });
+    watcher->setFuture(QtConcurrent::run(&NoteBooksModel::readFolders, notebook, m_folders));
+}
+
+void NoteBooksModel::forget(const QString &folder)
+{
+    if (folder.isEmpty()) {
+        m_folders.clear();
+    } else {
+        m_folders.remove(folder);
+    }
+    if (!m_counting.isEmpty()) {
+        m_forgotten.insert(folder);
+    }
 }
 
 QHash<int, QByteArray> NoteBooksModel::roleNames() const
@@ -266,6 +333,7 @@ void NoteBooksModel::editNoteBook(const QString &path, const QString &name, cons
 
             m_watcher.removePath(path);
             m_watcher.addPath(QDir::cleanPath(m_directory->path() + u'/' + name));
+            m_counts.insert(pathOf(newIndex), m_counts.value(QDir::cleanPath(path), -1));
 
             const QModelIndex changedIdx = index(newIndex, 0);
             Q_EMIT dataChanged(changedIdx, changedIdx);
@@ -433,7 +501,8 @@ void NoteBooksModel::setStoragePath(const QString &storagePath)
     m_directory = QDir(m_storagePath);
     m_directory->mkpath(QStringLiteral("."));
     m_names = namesOnDisk();
-    m_folders.clear();
+    forget();
+    m_counts.clear();
     updateWatches();
     endResetModel();
     Q_EMIT storagePathChanged();

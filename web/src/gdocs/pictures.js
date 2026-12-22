@@ -11,9 +11,14 @@ import { project } from './project.js';
 const FIRST = 0xe000;
 const LAST = 0xf8ff;
 const KEEP_MS = 10 * 60 * 1000; // a picture cut in the Doc can be pasted again this long
+const IN_ROW = { width: 150, height: 75 }; // points: how large a picture in a table's row is put in the Doc at most
 const code = (ch) => ch.charCodeAt(0);
 
-/** The pictures in a Doc: {inline, around}, object id → its width by its height (0: not a picture). `around` are those that are not in the running text. */
+/**
+ * The pictures in a Doc: {inline, around}, object id → its width by its height
+ * (0: not a picture). `around` are those that are not in the running text,
+ * `suggested` the ids of those that are only suggested.
+ */
 function objectsOf(json) {
     const tab = json.tabs?.[0]?.documentTab ?? json;
     const shape = (properties) => {
@@ -23,10 +28,12 @@ function objectsOf(json) {
     };
     const inline = new Map();
     const around = new Map();
+    const suggested = new Set();
     const walk = (content, into) => {
         for (const se of content ?? []) {
             for (const el of se.paragraph?.elements ?? []) {
                 const id = el.inlineObjectElement?.inlineObjectId;
+                if (id && el.inlineObjectElement.suggestedInsertionIds?.length) suggested.add(id);
                 if (id) into.set(id, shape(tab.inlineObjects?.[id]?.inlineObjectProperties));
             }
             for (const id of se.paragraph?.positionedObjectIds ?? []) around.set(id, shape(tab.positionedObjects?.[id]?.positionedObjectProperties));
@@ -34,7 +41,13 @@ function objectsOf(json) {
         }
     };
     walk(tab.body?.content, inline);
-    return { inline, around };
+    return { inline, around, suggested };
+}
+
+/** What a picture is described as in the Doc, as the alt text of an image. */
+function altOf(json, objectId) {
+    const e = (json.tabs?.[0]?.documentTab ?? json).inlineObjects?.[objectId]?.inlineObjectProperties?.embeddedObject;
+    return (e?.description || e?.title || '').replace(/[\[\]\\`*_<>{}|\s]+/g, ' ').trim();
 }
 
 const alike = (a, b) => a > 0 && b > 0 && Math.abs(a / b - 1) < 0.03;
@@ -43,9 +56,12 @@ export class Pictures {
     /**
      * @param link the note's link; its `images` are {character: {src, alt, md5: [as sent, …], objects: [ids in the Doc], ratio, gone}},
      *        its `otherImages` the ids of pictures only the Doc has
-     * @param source where the files come from: {info(src) → {md5} or null, upload(srcs) → Map src → address, refused(src)}
+     * @param source where the files come from: {info(src) → {md5} or null, upload(srcs) → Map src → {uri, width, height}, refused(src),
+     *        receive(doc id, the Doc, object ids, object ids of the note's pictures) → Map id → {src, md5}, or {same: id} for another copy of one,
+     *        unreadable(doc id, object id), same(doc id, the Doc, object id, src) → whether that object shows this file, null when it cannot tell}
      */
     constructor(link, source, now) {
+        this.docId = link.docId;
         this.source = source;
         this.now = now;
         this.entries = new Map(Object.entries(link.images ?? {})
@@ -55,7 +71,10 @@ export class Pictures {
         this.others = new Set(link.otherImages ?? []);
         this.chars = new Map(); // what project() takes: destination in the note → its character ('': not in the running text of the Doc)
         this.around = new Set(); // characters of pictures the Doc has beside its text
+        this.fresh = []; // ids of pictures added in the Doc that can come into the note
         this.uris = new Map(); // character → where Google can get the picture, in this sync
+        this.sizes = new Map(); // character → {width, height} there, in points
+        this.rows = new Set(); // sources of pictures that are only in rows of tables
         this.failed = new Set(); // sources that could not be sent
     }
 
@@ -67,20 +86,26 @@ export class Pictures {
 
     /**
      * Finds the pictures in the Doc as it is at the start of a sync. One moved
-     * there (cut and pasted, or taken out of the text) is another object with
-     * the same shape: it stays the note's picture rather than being deleted.
+     * there (cut and pasted, or taken out of the text) is another object that
+     * looks the same: it stays the note's picture rather than being deleted.
      */
-    find(json) {
-        const { inline, around } = objectsOf(json);
+    async find(json) {
+        const { inline, around, suggested } = objectsOf(json);
         const has = (id) => inline.has(id) || around.has(id);
         const fresh = [...inline, ...around].filter(([id, ratio]) => ratio && this.charOf(id) === undefined && !this.others.has(id));
         const now = this.now();
-        for (const [ch, e] of this.entries) {
+        // Those that are gone since this sync first, then the ones cut last.
+        const cut = ([, e]) => e.gone ?? '~';
+        for (const [ch, e] of [...this.entries].sort((a, b) => (cut(a) < cut(b) ? 1 : cut(a) > cut(b) ? -1 : 0))) {
             const here = e.objects.filter(has);
             const old = e.gone && Date.parse(now) - Date.parse(e.gone) > KEEP_MS;
             for (let missing = old ? 0 : Math.max(1, e.objects.length) - here.length; missing > 0; --missing) {
-                const i = fresh.findIndex(([, ratio]) => alike(ratio, e.ratio));
-                if (i >= 0) here.push(fresh.splice(i, 1)[0][0]);
+                for (const [i, [id, ratio]] of fresh.entries()) {
+                    if (!alike(ratio, e.ratio) || (await this.source?.same?.(this.docId, json, id, e.src)) === false) continue;
+                    here.push(id);
+                    fresh.splice(i, 1);
+                    break;
+                }
             }
             e.objects = here;
             if (here.length) delete e.gone;
@@ -89,13 +114,18 @@ export class Pictures {
             if (here.length && !here.some((id) => inline.has(id))) this.around.add(ch);
         }
         this.others = new Set([...this.others].filter(has).concat(fresh.map(([id]) => id)));
+        // In the running text, and no suggestion (any more): the note can have it.
+        this.fresh = [...inline].filter(([id, ratio]) => ratio && this.source?.receive && this.others.has(id) && !suggested.has(id) && !this.source.unreadable?.(this.docId, id)).map(([id]) => id);
     }
 
     /** Gives the note's pictures their characters. A picture that changed since it was sent gets a new one: it replaces the old. */
     async assign(body, ...texts) {
         this.chars.clear();
         const found = new Map();
-        for (const { src, alt } of project(body).images) if (!found.has(src)) found.set(src, alt);
+        const { images } = project(body);
+        for (const { src, alt } of images) if (!found.has(src)) found.set(src, alt);
+        this.rows = new Set(images.map((x) => x.src));
+        for (const { src, row } of images) if (!row) this.rows.delete(src);
         const newest = (test) => [...this.entries].filter(([, e]) => test(e)).at(-1)?.[0];
         for (const [src, alt] of found) {
             if (this.failed.has(src)) continue;
@@ -115,6 +145,12 @@ export class Pictures {
             else delete e.alt;
             if (md5 && !e.md5?.includes(md5) && !this.around.has(ch)) e.md5 = [...sent, md5];
             this.chars.set(src, this.around.has(ch) ? '' : ch);
+        }
+        // Those added in the Doc: files of the note once they are in its text (receive).
+        for (const id of this.fresh) {
+            if (this.charOf(id) !== undefined) continue;
+            this.entries.set(this.free([body, ...texts]), { src: `marknote-picture:${id}`, objects: [id], fresh: true });
+            this.others.delete(id);
         }
         // Those the note does not have now can come back from the Doc.
         for (const [ch, e] of [...this.entries].reverse()) {
@@ -142,6 +178,41 @@ export class Pictures {
         return e && `![${e.alt ?? ''}](${/\s/.test(e.src) ? `<${e.src}>` : e.src})`;
     }
 
+    /**
+     * Makes files of the pictures that came into the note from the Doc, and
+     * gives the note's text with their links. Null when some are none: they
+     * stay in the Doc, or are another copy of one the note has, and the note's
+     * text is to be made anew.
+     */
+    async receive(json, body) {
+        const fresh = [...this.entries].filter(([, e]) => e.fresh);
+        if (!fresh.length) return body;
+        const here = fresh.filter(([ch]) => body.includes(this.markdown(ch))).map(([, e]) => e.objects[0]);
+        const known = [...this.entries].filter(([ch, e]) => !e.fresh && !this.around.has(ch)).flatMap(([, e]) => e.objects);
+        const got = here.length ? await this.source.receive(this.docId, json, here, known) : new Map();
+        let all = true;
+        for (const [ch, e] of fresh) {
+            const [id] = e.objects;
+            const file = got.get(id);
+            const link = this.markdown(ch);
+            this.entries.delete(ch);
+            const same = file?.same ? this.charOf(file.same) : [...this.entries].find(([, x]) => file && x.src === file.src)?.[0];
+            if (!file?.src || same !== undefined) {
+                if (same !== undefined) this.entries.get(same).objects.push(id);
+                else this.others.add(id);
+                this.fresh = this.fresh.filter((x) => x !== id);
+                all = false;
+                continue;
+            }
+            const alt = altOf(json, id);
+            this.entries.set(ch, { src: file.src, ...(alt ? { alt } : {}), objects: [id], ...(file.md5 ? { md5: [file.md5] } : {}) });
+            this.chars.delete(e.src);
+            this.chars.set(file.src, ch);
+            body = body.split(link).join(this.markdown(ch));
+        }
+        return all ? body : null;
+    }
+
     /** Has the pictures in a text ready to go into the Doc. False when one cannot: the note's text is then to be made anew, with its description. */
     async upload(text) {
         const want = [...new Set(text)].filter((ch) => this.entries.has(ch) && !this.uris.has(ch));
@@ -149,7 +220,12 @@ export class Pictures {
         const src = (ch) => this.entries.get(ch).src;
         const got = (await this.source?.upload(want.map(src))) ?? new Map();
         const missing = want.filter((ch) => !got.get(src(ch)));
-        for (const ch of want) if (got.get(src(ch))) this.uris.set(ch, got.get(src(ch)));
+        for (const ch of want) {
+            const { uri, width, height } = got.get(src(ch)) ?? {};
+            if (!uri) continue;
+            this.uris.set(ch, uri);
+            this.sizes.set(ch, { width, height });
+        }
         this.fail(missing);
         return !missing.length;
     }
@@ -175,10 +251,19 @@ export class Pictures {
                 continue;
             }
             end();
-            reqs.push({ insertInlineImage: { location: { index }, uri: this.uris.get(ch) } });
+            reqs.push({ insertInlineImage: { location: { index }, uri: this.uris.get(ch), ...this.sizeOf(ch) } });
         }
         end();
         return reqs.reverse();
+    }
+
+    /** The size to give a picture that is only in a table's row, when its own is larger. */
+    sizeOf(ch) {
+        const { width, height } = this.sizes.get(ch) ?? {};
+        if (!width || !height || !this.rows.has(this.entries.get(ch).src)) return {};
+        const scale = Math.min(1, IN_ROW.width / width, IN_ROW.height / height);
+        const pt = (n) => ({ magnitude: Math.round(n * scale * 100) / 100, unit: 'PT' });
+        return scale < 1 ? { objectSize: { width: pt(width), height: pt(height) } } : {};
     }
 
     /** Notes which objects the requests made. */
@@ -209,7 +294,12 @@ export class Pictures {
     kept(json) {
         const { inline, around } = json ? objectsOf(json) : { inline: new Map(), around: new Map() };
         const images = {};
+        const others = new Set(this.others);
         for (const [ch, entry] of this.entries) {
+            if (entry.fresh) { // the sync did not get as far as the text
+                others.add(entry.objects[0]);
+                continue;
+            }
             const e = { ...entry };
             if (json) {
                 e.objects = e.objects.filter((id) => inline.has(id) || around.has(id));
@@ -219,6 +309,6 @@ export class Pictures {
             } else if (!e.objects.length && !e.gone) continue;
             images[ch] = e;
         }
-        return { images, otherImages: [...this.others] };
+        return { images, otherImages: [...others] };
     }
 }

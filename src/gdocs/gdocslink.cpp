@@ -392,8 +392,8 @@ void GoogleDocLink::start(bool publishing)
     const QString input = m_input;
     const QString title = m_title;
     const QString notePath = m_model->rootItem() ? TreeItem::notePath(m_model->rootItem()->doc()) : QString();
-    const QString folder = QFileInfo(m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath).absolutePath();
-    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing, notePath, folder]() {
+    const QFileInfo note(m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath);
+    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing, notePath, note]() {
         // A network client lives on the thread that uses it.
         std::unique_ptr<GDocs::NetworkApi> network;
         GDocs::Api *api = shared;
@@ -402,7 +402,7 @@ void GoogleDocLink::start(bool publishing)
             api = network.get();
         }
         Outcome out;
-        GDocs::PictureFiles pictures(*api, folder);
+        GDocs::PictureFiles pictures(*api, note.absolutePath(), note.completeBaseName());
         GDocs::SyncOptions options;
         options.pictures = &pictures;
         out.result = publishing ? GDocs::publish(input, title, *api, options) : GDocs::syncNote(input, *api, options);

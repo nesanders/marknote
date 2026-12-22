@@ -18,19 +18,41 @@ function lineHunks(a, b) {
     return myers(a, b).map((h) => ({ from: h.from, to: h.to, lines: b.slice(h.bFrom, h.bTo) }));
 }
 
+/** A line that is a thing of its own: a list item (or a line of its notes), a row of a table. */
+const isRow = (line) => /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)|^\s+\S|^\s*\|.*\|\s*$/.test(line);
+const isNotes = (line) => /^\s+\S/.test(line ?? '') && !/^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(line);
+
 /**
- * Whether a group of overlapping hunks is one pure insertion from each side at
- * the same place, inside or at the end of a to-do list's open items (docs/todo.md).
+ * A group of hunks next to each other, put together: possible when they are
+ * about different items of a list or rows of a table (docs/sync.md): an item
+ * edited here and another added, edited or removed right beside it there. Null
+ * when both sides changed the same line, or lines of a running text.
  */
-function bothAppend(base, group, at) {
-    if (group.length !== 2 || group[0].side === group[1].side) return false;
-    if (!group.every((g) => g.from === at && g.to === at)) return false;
-    return group.every((g) => isListAppend(base, at, g.lines));
+function rowByRow(base, B, group, lo, hi) {
+    const out = [];
+    let at = lo;
+    let last = null;
+    for (const h of group) {
+        if (!B.slice(h.from, h.to).every(isRow) || !h.lines.every(isRow)) return null;
+        if (h.from < at) return null; // the same line
+        const adds = h.from === h.to;
+        if (adds && isNotes(B[h.from])) return null; // between an item and its notes
+        if (last && last.side !== h.side && adds && last.from === h.from && last.to === h.to) {
+            // Both added something at the same place: only in a to-do list (docs/todo.md), ours first.
+            if (![last, h].every((g) => isListAppend(base, h.from, g.lines))) return null;
+        }
+        out.push(...B.slice(at, h.from), ...h.lines);
+        at = h.to;
+        last = h;
+    }
+    out.push(...B.slice(at, hi));
+    return out.map((l, i) => (i < out.length - 1 && !l.endsWith('\n') ? l + '\n' : l));
 }
 
 /**
  * Line-based three-way merge. Returns the merged text, or null when both
- * sides changed the same lines (or lines next to each other) differently.
+ * sides changed the same lines differently (or lines next to each other,
+ * except for items of a list and rows of a table: rowByRow).
  */
 export function merge3(base, ours, theirs) {
     if (ours === theirs || theirs === base) return ours;
@@ -69,13 +91,10 @@ export function merge3(base, ours, theirs) {
             const t = region(group, 1, lo, hi);
             if (o.join('') === t.join('')) {
                 out.push(...o);
-            } else if (bothAppend(base, group, lo)) {
-                // Both devices added rows at the same place in a to-do list: keep both, ours first.
-                const ours = [...group.find((g) => g.side === 0).lines];
-                if (!ours[ours.length - 1].endsWith('\n')) ours[ours.length - 1] += '\n';
-                out.push(...ours, ...group.find((g) => g.side === 1).lines);
             } else {
-                return null;
+                const rows = rowByRow(base, B, group, lo, hi);
+                if (!rows) return null;
+                out.push(...rows);
             }
         }
         at = hi;

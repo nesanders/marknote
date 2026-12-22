@@ -70,6 +70,10 @@ NotesModel::NotesModel(QObject *parent)
         }
     });
 
+    // A notebook locked or unlocked: what its notes say of themselves (tags, icons, dates, an
+    // empty Inbox) goes from the list or comes back. (Later: NoteMetadata forgets it first.)
+    connect(Vaults::instance(), &Vaults::changed, this, &NotesModel::retellAll, Qt::QueuedConnection);
+
     connect(NoteMetadata::instance(), &NoteMetadata::metadataChanged, this, [this](const QString &path) {
         const QModelIndex idx = indexForPath(path);
         if (idx.isValid()) {
@@ -349,6 +353,27 @@ void NotesModel::announceChanges()
     } else if (!notes.isEmpty()) {
         ActionNotes::instance()->notesChanged(notes);
     }
+}
+
+void NotesModel::retellAll()
+{
+    if (!m_root || !Vaults::instance()->isEncrypted(m_path)) {
+        return;
+    }
+    std::function<void(Node *)> tell = [&](Node *node) {
+        if (node->children.isEmpty()) {
+            return;
+        }
+        for (Node *child : std::as_const(node->children)) {
+            child->detailsUntold = false; // told now
+            tell(child);
+        }
+        Q_EMIT dataChanged(indexFor(node->children.first()),
+                           indexFor(node->children.last()),
+                           {Role::Icon, Role::IconIsEmoji, Role::Tags, Role::Created, Role::CreatedText, Role::CreatedShort});
+    };
+    tell(m_root);
+    refresh();
 }
 
 void NotesModel::refresh()
@@ -1126,29 +1151,6 @@ int NotesModel::totalNotesCount() const
 int NotesModel::totalFoldersCount() const
 {
     return m_totalFoldersCount;
-}
-
-QVariantList NotesModel::tagsInUse() const
-{
-    QMap<QString, int> counts;
-    std::function<void(const Node *)> count = [&](const Node *node) {
-        for (const Node *child : node->children) {
-            if (!child->isDir) {
-                for (const QString &tag : std::as_const(details(child)->tags)) {
-                    ++counts[tag];
-                }
-            }
-            count(child);
-        }
-    };
-    if (m_root) {
-        count(m_root);
-    }
-    QVariantList tags;
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
-        tags << QVariantMap{{u"name"_s, it.key()}, {u"count"_s, it.value()}};
-    }
-    return tags;
 }
 
 void NotesModel::updateTotalNotesCount()

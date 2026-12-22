@@ -60,10 +60,13 @@ md5 on Drive:
    - Three-way merge, line by line, using the base text. The base comes from
      the cache, from `bases`, or from a snapshot with that md5. Changes to
      different lines merge. Changes to the same lines, or to lines next to each
-     other, overlap. This is the same rule git uses. One exception: if both
-     sides only insert lines at the same place in the open list of a to-do
-     block (two devices adding actions or items), both insertions are kept,
-     this device's first (docs/todo.md, "Merging appended rows").
+     other, overlap. This is the same rule git uses. Items of a list and rows of
+     a table are things of their own, though: an item edited on one device and
+     the one next to it edited, added or removed on the other merge. (Not when
+     both changed the same item, nor when one would come between an item and
+     its notes.) If both sides insert lines at the same place in the open list
+     of a to-do block (two devices adding actions or items), both insertions
+     are kept, this device's first (docs/todo.md, "Merging appended rows").
    - If only the review data line (docs/review.md) clashes, for example because
      two devices with the same Google Docs link open both recorded a sync, the
      bodies are merged as text and the data is merged by its content. Added

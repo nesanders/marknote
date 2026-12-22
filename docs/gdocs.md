@@ -61,7 +61,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | `-`, `*`, `+` and `1.` list items (nesting by indent) | bulleted and numbered lists |
 | `- [ ]` items | checkbox list |
 | `>` quote | indented paragraph |
-| fenced code, table rows | monospace paragraphs, one per line, as written |
+| fenced code, table rows | monospace paragraphs, one per line, as written (pictures in table rows are pictures) |
 | `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
 | `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |
 | soft line break inside a paragraph | line break (U+000B) |
@@ -113,9 +113,11 @@ sides. `images` in the link says which character is which picture:
   back.) A file with a known checksum under another name was renamed.
 - `ratio` is the width by the height of the picture in the Doc. Moving a picture
   in Google Docs makes another object of it. When an object is gone and a new one
-  has the same shape, it is taken to be the same picture. This holds for ten
-  minutes, counted from `gone`, so that a picture can be cut and pasted while
-  syncs go on.
+  has the same shape, the two are compared: scaled down to 32 by 32 pixels, no
+  colour of a pixel may differ by 24 or more (Google saves pictures anew, so the
+  files differ). If they look the same, or cannot be compared, it is the same
+  picture. This holds for ten minutes, counted from `gone`, so that a picture can
+  be cut and pasted while syncs go on.
 
 A new picture gets the character after the highest one in use.
 
@@ -123,10 +125,22 @@ A new picture gets the character after the highest one in use.
 the note where it is. Until it is back in the text, both sides are compared
 without it.
 
-**What the note cannot hold stays in the Doc.** Pictures that others add there
-(`otherImages` lists them, so that they are not taken for a moved one), people,
-dates, equations and so on are left out of the comparison, like the Doc's own
-blank lines.
+**Pictures added in the Doc come into the note.** Each gets a character and is
+merged like text. Then the ones that are in the note's text are fetched: Drive gives
+the Doc as one HTML file with its pictures in it (`files.export`). The HTML names
+no objects, but has the pictures in the Doc's order and in their size, by which
+they are told apart. Each becomes a file next to the note,
+`<note>_<10 hex digits>.<type>`. The digits are the start of the SHA-256 of the Doc's
+id, a space and the object's id, so that two devices that sync at once make the same
+file and the same link. Its description in the Doc is the alt text. A further
+copy of a picture the note has is that picture again, not another file.
+
+**What the note cannot hold stays in the Doc**: pictures beside the text or in the
+Doc's own tables, in code, only suggested so far, or that cannot be fetched
+(the Doc is over Drive's 10 MB for an export; two of one size cannot be told
+apart). `otherImages` lists them, so that they are not taken for a moved one.
+People, dates, equations and so on stay there too. All of these are left out of the
+comparison, like the Doc's own blank lines.
 
 **Sending.** The Docs API takes no files, only an address that Google can open,
 and a notebook's files are private. So the pictures of a sync go to Drive in a
@@ -143,7 +157,8 @@ large). Pictures on the web go by their address. A picture that cannot be sent
 (the file is missing, Google does not take it) goes as its alt text. It is
 tried again when the app is started anew or the file changes.
 
-Images in table rows and in code are text, as everything there.
+In a row of a table, a picture is made at most 150 by 75 points large, unless the
+note also has it in its text. Images in code are text, as everything there.
 
 ## A sync
 
@@ -201,8 +216,9 @@ starts with what the Doc has at that place counts as sent.
   as a space. Whole suggested paragraphs are shown as they are.
 - A comment on text the note shows differently, such as across a table row or
   inside code, is kept as a thread whose text is "removed" (docs/review.md).
-- Images, tables and drawings added in the Doc are not brought into the note.
-  They stay in the Doc.
+- Tables and drawings added in the Doc are not brought into the note, nor are the
+  pictures the note cannot hold (see Pictures). They stay in the Doc.
+- A picture cropped in the Doc comes into the note whole.
 - An image's alt text does not reach the Doc: the API cannot set it.
 - Formatting changed in the Doc does not come back. The next edit to that
   paragraph in Marknote sets it again.

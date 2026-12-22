@@ -91,6 +91,17 @@ export class DriveApi {
         return out;
     }
 
+    /** The file of this name in a folder, or null. */
+    async findFile(parentId, name) {
+        const r = await this.request('GET', '/drive/v3/files', {
+            query: {
+                q: `'${DriveApi.escape(parentId)}' in parents and name = '${DriveApi.escape(name)}' and mimeType != '${FOLDER}' and trashed = false`,
+                fields: `files(${FIELDS})`, pageSize: '1', spaces: 'drive',
+            },
+        });
+        return r.files?.[0] ?? null;
+    }
+
     async findFolder(parentId, name) {
         const r = await this.request('GET', '/drive/v3/files', {
             query: {
@@ -219,6 +230,12 @@ export class DriveApi {
             headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
         });
         return r.id;
+    }
+
+    /** A Google Doc as one HTML file, with its pictures in it (Drive makes up to 10 MB). */
+    async exportDoc(docId) {
+        const res = await this.request('GET', `/drive/v3/files/${encodeURIComponent(docId)}/export`, { query: { mimeType: 'text/html' }, raw: true });
+        return whole(res.text());
     }
 
     /** Ids of this app's files with these properties, made more than this many seconds ago. */

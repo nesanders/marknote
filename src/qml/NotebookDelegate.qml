@@ -197,7 +197,7 @@ Delegates.RoundedItemDelegate {
             visible: Config.expandedSidebar && !menuButton.enabled
             opacity: visible ? 1 : 0
 
-            text: root.noteCount
+            text: root.noteCount < 0 ? "" : root.noteCount // (not counted yet)
             font.pixelSize: Kirigami.Units.gridUnit / 1.5
             color: Kirigami.Theme.textColor
 

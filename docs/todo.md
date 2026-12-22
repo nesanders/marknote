@@ -242,12 +242,12 @@ When several of these are the same note, it is written once.
 ### Merging appended rows (see docs/sync.md)
 
 The line-based three-way merge treats edits to neighbouring lines as an
-overlap. One case is merged instead: **both sides only insert lines at the same
-place**, the place is inside or at the end of the **open list** of a to-do block
+overlap, except in lists and tables (an item edited here and the next one there
+merge). Lines inserted by both sides at the same place are merged in one case:
+the place is inside or at the end of the **open list** of a to-do block
 (or right after the marker of an empty one), and the inserted lines are task
 items (with their notes). Both insertions are kept, **ours first, then
-theirs**. Anything else (text lines, insertions in Done, a side that also
-changes or deletes a neighbouring line) conflicts as before.
+theirs**. Anything else (text lines, insertions in Done) conflicts.
 
 ### Performance
 

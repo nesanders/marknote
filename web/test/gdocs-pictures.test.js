@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { FakeDrive } from '../src/fakedrive.js';
 import { publish, syncNote, linkOf } from '../src/gdocs/sync.js';
-import { PictureFiles, addressesIn } from '../src/gdocs/picturefiles.js';
+import { PictureFiles, addressesIn, picturesIn } from '../src/gdocs/picturefiles.js';
 import { readFileSync } from 'node:fs';
 import { fakePictures, described, pictureCase, replay } from './gdocs-cases.js';
 import * as Review from '../src/review.js';
@@ -85,25 +85,166 @@ test('a picture deleted in the Doc goes from the note', async () => {
     await settled(t, back.text);
 });
 
-test('what others put in the Doc and a note cannot hold stays there', async () => {
+/** Ben adds a picture before a text of the Doc. */
+const ben = (t, before, name = 'ben.png', mode = undefined) => {
+    t.api.addImage(`https://pics.example/${name}`, name, 200, 200);
+    return by(t.api, t.docId, 'Ben', [{ insertInlineImage: { location: { index: t.api.indexOf(t.docId, before) }, uri: `https://pics.example/${name}` } }], mode);
+};
+
+test('pictures added in the Doc come into the note', async () => {
     const t = await setup();
-    t.api.addImage('https://pics.example/ben', 'ben.png', 200, 200);
-    const add = (index) => ({ insertInlineImage: { location: { index }, uri: 'https://pics.example/ben' } });
     // In a line, and in a paragraph of its own.
-    await by(t.api, t.docId, 'Ben', [add(t.api.indexOf(t.docId, 'words')), { insertText: { location: { index: t.api.indexOf(t.docId, 'Last') }, text: '\n' } }]);
-    await by(t.api, t.docId, 'Ben', [add(t.api.indexOf(t.docId, '\nLast'))]);
-    const doc = 'Trip\nThe beach:\n<beach.png>\n<ben.png>\nLast <ben.png>words.\n';
-    assert.equal(t.doc(), doc);
+    await ben(t, 'words');
+    await by(t.api, t.docId, 'Ben', [{ insertText: { location: { index: t.api.indexOf(t.docId, 'Last') }, text: '\n' } }]);
+    await ben(t, '\nLast', 'boat.png');
+    let r = await t.sync(t.text);
+    assert.equal(r.docChanged, false);
+    assert.equal(bodyOf(r.text), '# Trip\n\nThe beach:\n\n![](beach.png)\n\n![](boat.png)\n\nLast ![](ben.png)words.\n');
+    assert.deepEqual(t.pictures.received, ['boat.png', 'ben.png']);
+    const { images, otherImages } = linkOf(r.text);
+    assert.deepEqual(Object.values(images).map((e) => [e.src, e.md5, e.fresh]), [['beach.png', ['beach.png'], undefined], ['boat.png', ['boat.png'], undefined], ['ben.png', ['ben.png'], undefined]]);
+    assert.equal(otherImages, undefined);
+    let text = await settled(t, r.text);
+    // From now on they are the note's: moved, and deleted there.
+    r = await t.sync(text.replace('![](ben.png)', '').replace('The beach', 'The ![](boat.png)beach').replace('\n\n![](boat.png)\n', '\n'));
+    assert.equal(t.doc(), 'Trip\nThe <boat.png>beach:\n<beach.png>\nLast words.\n');
+    text = await settled(t, r.text);
+    assert.deepEqual(t.pictures.received, ['boat.png', 'ben.png'], 'fetched once');
+});
+
+test('a picture from the Doc has its description there as alt text', async () => {
+    const t = await setup();
+    await ben(t, 'words');
+    const api = { ...t.api, batchUpdate: (...a) => t.api.batchUpdate(...a), get: async (id) => {
+        const json = await t.api.get(id);
+        const objects = json.tabs[0].documentTab.inlineObjects;
+        for (const o of Object.values(objects)) if (o.inlineObjectProperties.embeddedObject.size.width.magnitude === 200) o.inlineObjectProperties.embeddedObject.description = ' A [red]\n boat*';
+        return json;
+    } };
+    const r = await syncNote(t.text, api, { now, pictures: t.pictures });
+    assert.match(bodyOf(r.text), /Last !\[A red boat\]\(ben\.png\)words/);
+});
+
+test('pictures that cannot be fetched stay in the Doc', async () => {
+    const t = await setup();
+    t.pictures = fakePictures(t.api, { unreadable: ['ben.png'] });
+    t.sync = (text) => syncNote(text, t.api, { now, pictures: t.pictures });
+    await ben(t, 'words');
+    await ben(t, 'Last', 'boat.png');
+    const doc = 'Trip\nThe beach:\n<beach.png>\n<boat.png>Last <ben.png>words.\n';
     let r = await t.sync(t.text);
     assert.equal(t.doc(), doc);
-    assert.equal(bodyOf(r.text), NOTE);
+    assert.equal(bodyOf(r.text), NOTE.replace('Last', '![](boat.png)Last'));
+    assert.equal(linkOf(r.text).otherImages.length, 1);
     let text = await settled(t, r.text);
     // Also when the text around it changes, on either side.
     await by(t.api, t.docId, 'Ben', [{ insertText: { location: { index: t.api.indexOf(t.docId, 'words') }, text: 'few ' } }]);
     r = await t.sync(text.replace('Last words', 'My last words').replace('The beach', 'The sunny beach'));
-    assert.equal(t.doc(), 'Trip\nThe sunny beach:\n<beach.png>\n<ben.png>\nMy last <ben.png>few words.\n');
     text = await settled(t, r.text);
-    assert.match(bodyOf(text), /My last few words/);
+    assert.equal(t.doc(), 'Trip\nThe sunny beach:\n<beach.png>\n<boat.png>My last <ben.png>few words.\n');
+    // Without a way to get any (another device), they stay too.
+    r = await syncNote(text, t.api, { now });
+    assert.equal(r.docChanged, false);
+    assert.equal(r.noteChanged, false);
+});
+
+test('those that only the Doc had before come into the note now', async () => {
+    const t = await setup();
+    await ben(t, 'words');
+    const old = { ...t.pictures, receive: undefined };
+    let r = await t.sync(t.text, { pictures: old });
+    assert.equal(bodyOf(r.text), NOTE);
+    assert.equal(linkOf(r.text).otherImages.length, 1);
+    r = await t.sync(r.text);
+    assert.match(bodyOf(r.text), /Last !\[\]\(ben\.png\)words/);
+    assert.equal(linkOf(r.text).otherImages, undefined);
+    await settled(t, r.text);
+});
+
+test('a suggested picture comes into the note once it is accepted', async () => {
+    const t = await setup();
+    const r1 = await ben(t, 'words', 'ben.png', { writeMode: 'SUGGEST' });
+    let r = await t.sync(t.text);
+    assert.equal(bodyOf(r.text), NOTE);
+    const text = await settled(t, r.text);
+    await by(t.api, t.docId, 'Ben', [{ acceptSuggestion: { suggestionId: r1.suggestionResponses[0].createdSuggestionIds[0] } }]);
+    r = await t.sync(text);
+    assert.match(bodyOf(r.text), /Last !\[\]\(ben\.png\)words/);
+    await settled(t, r.text);
+});
+
+test('another picture of the same shape is not the one that was deleted', async () => {
+    const t = await setup();
+    await ben(t, 'words');
+    let text = await settled(t, (await t.sync(t.text)).text);
+    // Ben replaces his picture with a newer one, as large.
+    const at = t.api.indexOf(t.docId, '\ufffcwords');
+    await by(t.api, t.docId, 'Ben', [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 1 } } }]);
+    await ben(t, 'words', 'newer.png');
+    const r = await t.sync(text);
+    assert.equal(bodyOf(r.text), NOTE.replace('words', '![](newer.png)words'));
+    text = await settled(t, r.text);
+    // When it cannot be told, one of the same shape is the same.
+    await by(t.api, t.docId, 'Ben', [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 1 } } }]);
+    await ben(t, 'words', 'newest.png');
+    assert.equal((await t.sync(text, { pictures: { ...t.pictures, same: () => null } })).text.match(/Last !\[\]\((.*?)\)/)[1], 'newer.png');
+});
+
+test('a copy made in the Doc is the same picture', async () => {
+    const t = await setup();
+    t.api.copyPicture(t.docId, t.api.pictures(t.docId)[0], t.api.indexOf(t.docId, 'words'));
+    let r = await t.sync(t.text);
+    assert.equal(bodyOf(r.text), NOTE.replace('words', '![](beach.png)words'));
+    assert.deepEqual(t.pictures.received, []);
+    assert.equal(Object.values(linkOf(r.text).images)[0].objects.length, 2);
+    let text = await settled(t, r.text);
+    // Two copies of a new one: one file.
+    await ben(t, 'Trip');
+    t.api.copyPicture(t.docId, t.api.pictures(t.docId)[0], t.api.indexOf(t.docId, 'Last'));
+    r = await t.sync(text);
+    assert.equal(bodyOf(r.text), '# ![](ben.png)Trip\n\nThe beach:\n\n![](beach.png)\n\n![](ben.png)Last ![](beach.png)words.\n');
+    assert.deepEqual(t.pictures.received, ['ben.png']);
+    await settled(t, r.text);
+});
+
+test('pictures in rows of a table', async () => {
+    const note = 'Before.\n\n| What | Look |\n| --- | --- |\n| Sea | ![the sea](sea.png) |\n| Code | `![](a.png)` |\n| Gone | ![x](gone.png) |\n\nAfter.\n';
+    const t = await setup(note);
+    t.pictures.missing.add('gone.png');
+    let r = await t.sync(t.text);
+    const rows = (sea) => `Before.\n| What | Look |\n| --- | --- |\n| Sea | ${sea} |\n| Code | \`![](a.png)\` |\n`;
+    assert.ok(t.doc().startsWith(rows('<sea.png>')), t.doc());
+    assert.equal(bodyOf(r.text), note);
+    let text = await settled(t, r.text);
+    // Small enough for a row; in the text it has its own size.
+    const size = (id) => {
+        const { width, height } = t.api.docs.get(t.docId).objects[id];
+        return [width, height];
+    };
+    assert.deepEqual(size(t.api.pictures(t.docId)[0]), [150, 50]);
+    r = await t.sync(text.replace('After.', 'After ![](sunset.png).'));
+    assert.deepEqual(size(t.api.pictures(t.docId).at(-1)), [240, 60]);
+    text = await settled(t, r.text);
+    // Taken out in the Doc, and one put in there.
+    const at = t.api.indexOf(t.docId, '\ufffc');
+    await by(t.api, t.docId, 'Ben', [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 1 } } }]);
+    r = await t.sync(text);
+    assert.match(bodyOf(r.text), /\n\| Sea \| {2}\|\n/);
+    text = await settled(t, r.text);
+    await ben(t, ' |\n| Code');
+    r = await t.sync(text);
+    assert.match(bodyOf(r.text), /\n\| Sea \| !\[\]\(ben\.png\) \|\n/);
+    await settled(t, r.text);
+});
+
+test('a picture put into a code block of the Doc stays there', async () => {
+    const t = await setup('Before.\n\n```\nlet a;\nlet b;\n```\n\nAfter.\n');
+    await ben(t, 'b;');
+    let r = await t.sync(t.text);
+    assert.equal(t.doc(), 'Before.\nlet a;\nlet <ben.png>b;\nAfter.\n');
+    assert.equal(bodyOf(r.text), 'Before.\n\n```\nlet a;\nlet b;\n```\n\nAfter.\n');
+    assert.deepEqual(t.pictures.received, [], 'no file is made of it');
+    await settled(t, r.text);
 });
 
 test('a picture moved in the Doc moves in the note, also when pasted later', async () => {
@@ -285,8 +426,9 @@ test('getting pictures to Google: one temporary Doc, deleted afterwards', async 
     assert.deepEqual(at.info('https://example.com/a.png'), { md5: '' });
     const got = await at.upload(['a.png', 'broken.png', 'odd.svg', 'https://example.com/a.png?x="1"&y=2']);
     assert.deepEqual([...got.keys()], ['a.png', 'https://example.com/a.png?x="1"&y=2']);
-    assert.equal(docs.images.get(got.get('a.png')).src, png);
-    assert.equal(docs.images.get([...got.values()][1]).src, 'https://example.com/a.png?x=&quot;1&quot;&amp;y=2');
+    assert.equal(docs.images.get(got.get('a.png').uri).src, png);
+    assert.deepEqual([got.get('a.png').width, got.get('a.png').height], [90, 60]);
+    assert.equal(docs.images.get([...got.values()][1].uri).src, 'https://example.com/a.png?x=&quot;1&quot;&amp;y=2');
     assert.equal(drive.imported.length, 1);
     assert.equal(docs.docs.size, 1);
     await at.done();
@@ -324,7 +466,68 @@ test('a picture Google could not read has no size', () => {
     const e = (id, width) => [id, { inlineObjectProperties: { embeddedObject: { imageProperties: { contentUri: `https://x/${id}` }, size: { width: { unit: 'PT', ...(width ? { magnitude: width } : {}) }, height: {} } } } }];
     const p = (...elements) => ({ paragraph: { elements } });
     const json = { body: { content: [p({ textRun: { content: 'picture 0\n' } }), p({ inlineObjectElement: { inlineObjectId: 'a' } }), p({ textRun: { content: 'picture 1\n' } }), p({ inlineObjectElement: { inlineObjectId: 'b' } })] }, inlineObjects: Object.fromEntries([e('a', 0), e('b', 10)]) };
-    assert.deepEqual([...addressesIn(json)], [[1, 'https://x/b']]);
+    assert.deepEqual([...addressesIn(json)], [[1, { uri: 'https://x/b', width: 10, height: 0 }]]);
+});
+
+test('making files of a Doc\'s pictures', async () => {
+    const docs = new FakeDocs();
+    const drive = new FakeDrive();
+    drive.docs = docs;
+    const { documentId: id } = await docs.create('T');
+    const add = (index, src, width, height, mode) => docs.batchUpdate(id, [{ insertInlineImage: { location: { index }, uri: docs.addImage(`https://x/${src}-${index}`, `data:${src}`, width, height) } }], mode);
+    await add(1, 'image/png;base64,AAAA', 100, 50);
+    await add(2, 'image/jpeg;base64,BBBB', 100, 50);
+    await add(3, 'image/png;base64,AAAA', 33.3, 7);
+    await add(4, 'image/svg+xml;base64,CCCC', 10, 10);
+    await add(4, 'image/gif;base64,DDDD', 100, 50, { writeMode: 'SUGGEST' });
+    const json = await docs.get(id);
+    const ids = docs.pictures(id);
+    const html = await drive.exportDoc(id);
+    const base = (map) => ids.map((x) => map.get(x)?.data);
+    assert.deepEqual(base(picturesIn(json, html)), ['AAAA', 'BBBB', 'AAAA', undefined, 'CCCC'], 'by their size and order; no suggested ones');
+    // One of the same size too many (in a header, say): only what is certain.
+    const extra = `<img src="data:image/png;base64,EEEE" style="width: 133.33px; height: 66.67px;">`;
+    assert.deepEqual(base(picturesIn(json, html.replace('<body>', `<body>${extra}`))), [undefined, undefined, 'AAAA', undefined, 'CCCC']);
+
+    const saved = [];
+    const files = new PictureFiles(drive, docs);
+    const at = files.for(() => null, undefined, async (name, ext, blob) => {
+        saved.push([name, ext, blob.type, blob.size]);
+        return { src: `${name}.${ext}`, md5: 'm' };
+    });
+    const got = await at.receive(id, json, [ids[1], ids[2], ids[4]], [ids[0]]);
+    assert.deepEqual(got.get(ids[2]), { same: ids[0] });
+    assert.deepEqual(saved.map(([, ...x]) => x), [['jpg', 'image/jpeg', 3]]);
+    assert.match(saved[0][0], /^[0-9a-f]{10}$/);
+    assert.deepEqual(got.get(ids[1]), { src: `${saved[0][0]}.jpg`, md5: 'm' });
+    assert.deepEqual(ids.map((x) => at.unreadable(id, x)), [false, false, false, false, true]);
+    // Whether it shows a file of the notebook; the Doc is fetched once.
+    const compared = [];
+    const { exportDoc } = drive;
+    let fetched = 0;
+    drive.exportDoc = (x) => (++fetched, exportDoc.call(drive, x));
+    const with_ = files.for((src) => (src === 'none.png' ? null : { md5: '', blob: async () => src }), undefined, null, async (a, b) => (compared.push([a, b.type, b.size]), a === 'a.png'));
+    assert.equal(with_.receive, null);
+    assert.equal(await with_.same(id, json, ids[1], 'a.png'), true);
+    assert.equal(await with_.same(id, json, ids[1], 'b.png'), false);
+    assert.equal(await with_.same(id, json, ids[1], 'none.png'), null);
+    assert.equal(await with_.same(id, json, ids[3], 'a.png'), null, 'a suggested one');
+    assert.deepEqual(compared, [['a.png', 'image/jpeg', 3], ['b.png', 'image/jpeg', 3]]);
+    assert.equal(fetched, 1);
+    // The same name on every device, and in the desktop app (src/autotests/gdocstest.cpp).
+    drive.exportDoc = async () => '<img src="data:image/png;base64,AAAA" style="width: 4px; height: 4px">';
+    const small = { inlineObjects: { 'kix.é': { inlineObjectProperties: { embeddedObject: { size: { width: { magnitude: 3 }, height: { magnitude: 3 } } } } } }, body: { content: [{ paragraph: { elements: [{ inlineObjectElement: { inlineObjectId: 'kix.é' } }] } }] } };
+    await new PictureFiles(drive, docs).for(() => null, undefined, async (name) => (assert.equal(name, '01ec83bc7b'), { src: 'x' })).receive('doc1', small, ['kix.é'], []);
+    drive.exportDoc = exportDoc;
+    await new PictureFiles(drive, docs).for(() => null, undefined, async (name) => (assert.equal(name, saved[0][0]), { src: 'x' })).receive(id, json, [ids[1]], []);
+    // Too large for Drive: they stay in the Doc. No connection: tried again.
+    drive.exportDoc = async () => { throw Object.assign(new Error('Google Drive: This file is too large to be exported.'), { status: 403 }); };
+    const next = () => files.for(() => null, undefined, async () => ({ src: 'x' }));
+    assert.equal((await next().receive(id, json, [ids[2]], [])).size, 0);
+    assert.equal(at.unreadable(id, ids[2]), true);
+    drive.exportDoc = async () => { throw new Error('offline'); };
+    await assert.rejects(next().receive(id, json, [ids[0]], []), /offline/);
+    assert.equal(at.unreadable(id, ids[0]), false);
 });
 
 test('random work with pictures on both sides settles, and loses nobody\'s', async () => {
@@ -340,12 +543,16 @@ test('random work with pictures on both sides settles, and loses nobody\'s', asy
         // The same pictures in the same order; those of others are still there unless they took them out.
         const { objects, chars } = end.api.docs.get(end.docId);
         const wrapped = chars.flatMap((ch) => ch.para?.positioned ?? []).map((id) => end.api.images.get(objects[id].uri).src);
-        const inDoc = [...end.doc.matchAll(/<([a-e]+\.png)>/g)].map((m) => m[1]);
-        const inNote = [...end.note.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
-        const running = inNote.filter((src) => inDoc.includes(src));
-        assert.deepEqual(running, inDoc, `pictures: ${where}\n${end.note}\n${end.doc}`);
+        const srcOf = (c) => end.api.images.get(objects[c.object].uri).src;
+        const inDoc = chars.filter((c) => c.object).map(srcOf);
+        const sources = (md) => [...md.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
+        const inNote = sources(end.note);
+        assert.deepEqual(inNote.filter((src) => inDoc.includes(src)).sort(), [...inDoc].sort(), `pictures: ${where}\n${end.note}\n${end.doc}`);
+        // (Text typed next to a suggestion can stand on its other side in the note.)
+        const agreed = chars.filter((c) => c.object && !c.ins).map(srcOf);
+        assert.deepEqual(sources(end.note.replace(/\{\+\+.*?\+\+\}/g, '')).filter((src) => agreed.includes(src)), agreed, `their order: ${where}\n${end.note}\n${end.doc}`);
         for (const src of inNote) assert.ok(inDoc.includes(src) || wrapped.includes(src), `${src} is in the Doc: ${where}\n${end.note}\n${end.doc}`);
-        if (!c.steps.some((s) => s.cut)) for (const s of c.steps) if (s.picture) assert.ok(end.doc.includes(`<${s.picture[1]}>`) || wrapped.includes(s.picture[1]), `${s.picture[1]}: ${where}`);
+        if (!c.steps.some((s) => s.cut || s.drop !== undefined)) for (const s of c.steps) if (s.picture) assert.ok(end.doc.includes(`<${s.picture[1]}>`) || wrapped.includes(s.picture[1]), `${s.picture[1]}: ${where}`);
     }
 });
 

@@ -116,7 +116,11 @@ private Q_SLOTS:
         const auto count = [&model]() {
             return model.data(model.index(0, 0), NoteBooksModel::Role::NoteCount).toInt();
         };
-        QCOMPARE(count(), 2);
+        QCOMPARE(count(), -1); // counted in the background
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy counted(&model, &QAbstractItemModel::dataChanged);
+        QTRY_COMPARE(count(), 2);
+        QCOMPARE(counted.size(), 1);
         touch(u"Book/Deep/Deeper/Three.md"_s);
         QTRY_COMPARE(count(), 3);
         // Folders made at once, one in the other, then a note in the inner one.

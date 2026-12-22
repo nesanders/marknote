@@ -138,7 +138,8 @@ StatetfulApp.StatefulWindow {
 
     Timer {
         interval: 500 // the list of notes first
-        running: root.spareWanted && !root.sparePage && !root.spareIncubator
+        // (While the page's types are read, nothing else can be made.)
+        running: root.spareWanted && !root.sparePage && !root.spareIncubator && (!root.inWindowMenuBar || root.menuBar.status === Loader.Ready)
         onTriggered: root.makeSpare()
     }
 
@@ -286,15 +287,48 @@ StatetfulApp.StatefulWindow {
         fromQAction: App.action('open_about_page')
     }
 
+    Binding {
+        target: NotebookTags
+        property: "notebook"
+        value: NavigationController.notebookPath
+    }
+
+    // (NotesPage and WelcomePage use these too.)
+    Kirigami.Action {
+        id: newNotebookAction
+        fromQAction: App.action('add_notebook')
+    }
+
+    Kirigami.Action {
+        id: newNoteAction
+        fromQAction: App.action('add_note')
+    }
+
+    function toggleSidebar(): void {
+        Config.expandedSidebar = !Config.expandedSidebar;
+        Config.save();
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+S"
+        onActivated: root.toggleSidebar()
+    }
+
     readonly property bool inWindowMenuBar: !Kirigami.Settings.isMobile && Qt.platform.os !== "osx" && Config.showMenubar
 
     property AppActions appActions: AppActions {
         window: root
     }
 
+    // Its hundred entries are made once the window is there, in the room kept for them.
     menuBar: Loader {
         active: root.inWindowMenuBar
         visible: active
+        asynchronous: true
+        height: item ? item.implicitHeight : Math.max(Kirigami.Units.gridUnit, Math.ceil(menuTitle.height)) + Kirigami.Units.smallSpacing * 2
+        FontMetrics {
+            id: menuTitle
+        }
         sourceComponent: AppMenuBar {
             actions: root.appActions
             window: root
@@ -660,9 +694,12 @@ StatetfulApp.StatefulWindow {
                         text: i18nc("@action:button", "Show Menu")
                         icon.name: "application-menu-symbolic"
                         anchors.verticalCenter: parent.verticalCenter
-                        down: pressed || menuItem.visible
+                        down: pressed || (menuItem?.visible ?? false)
 
                         function openMenu(): void {
+                            if (!menuItem) {
+                                menuItem = optionMenu.createObject(menuButton) as Controls.Menu;
+                            }
                             if (!menuItem.visible) {
                                 menuItem.open();
                             } else {
@@ -670,13 +707,14 @@ StatetfulApp.StatefulWindow {
                             }
                         }
 
-                        onPressed: openMenu()
+                        // (Opened when it was pressed, it closed again when it was let go.)
+                        onClicked: openMenu()
                         Keys.onReturnPressed: openMenu()
                         Keys.onEnterPressed: openMenu()
                         Accessible.role: Accessible.ButtonMenu
                         Accessible.onPressAction: openMenu()
 
-                        Controls.ToolTip.visible: hovered && !menuItem.visible
+                        Controls.ToolTip.visible: hovered && !down
                         Controls.ToolTip.text: text
                         Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
 
@@ -687,88 +725,77 @@ StatetfulApp.StatefulWindow {
                             }
                         }
 
-                        property Controls.Menu menuItem: Controls.Menu {
-                            id: optionPopup
-                            y: menuButton.height
-                            onClosed: menuButton.toggle()
+                        property Controls.Menu menuItem: null // made when it is first opened
 
-                            Kirigami.Action {
-                                id: newNotebookAction
-                                fromQAction: App.action('add_notebook')
-                            }
-
-                            Kirigami.Action {
-                                id: newNoteAction
-                                fromQAction: App.action('add_note')
-                            }
-
+                        Component {
+                            id: optionMenu
                             Controls.Menu {
-                                title: i18nc("@title:menu", "Import")
-                                icon.name: "kontact-import-wizard"
-                                Kirigami.Action { fromQAction: App.action('import_maildir') }
-                                Kirigami.Action { fromQAction: App.action('import_knotes') }
-                            }
+                                y: menuButton.height
+                                closePolicy: Controls.Popup.CloseOnEscape | Controls.Popup.CloseOnPressOutsideParent
 
-                            Controls.MenuSeparator {}
+                                Kirigami.Action { fromQAction: App.action('add_notebook') }
+                                Kirigami.Action { fromQAction: App.action('add_note') }
 
-                            Controls.Menu {
-                                title: i18nc("@title:menu", "Sort Notes List")
-                                icon.name: "view-sort"
-
-                                Controls.MenuItem {
-                                    id: sortName
-                                    checkable: true
-                                    text: i18n("by Name")
-                                    icon.name: "sort-name"
-                                    autoExclusive: true
-                                    onClicked: {
-                                        Config.sortBehaviour = "sort-name";
-                                        Config.save();
-                                    }
-                                    checked: Config.sortBehaviour == "sort-name"
+                                Controls.Menu {
+                                    title: i18nc("@title:menu", "Import")
+                                    icon.name: "kontact-import-wizard"
+                                    Kirigami.Action { fromQAction: App.action('import_maildir') }
+                                    Kirigami.Action { fromQAction: App.action('import_knotes') }
                                 }
 
-                                Controls.MenuItem {
-                                    id: sortDate
-                                    checkable: true
-                                    text: i18n("by Date")
-                                    icon.name: "view-sort-descending"
-                                    autoExclusive: true
-                                    onClicked: {
-                                        Config.sortBehaviour = "sort-date";
-                                        Config.save();
-                                    }
-                                    checked: Config.sortBehaviour == "sort-date"
-                                }
+                                Controls.MenuSeparator {}
 
-                                Controls.MenuItem {
-                                    checkable: true
-                                    text: i18n("Manually (drag to arrange)")
+                                Controls.Menu {
+                                    title: i18nc("@title:menu", "Sort Notes List")
                                     icon.name: "view-sort"
-                                    autoExclusive: true
-                                    onClicked: {
-                                        Config.sortBehaviour = "sort-manual";
-                                        Config.save();
+
+                                    Controls.MenuItem {
+                                        id: sortName
+                                        checkable: true
+                                        text: i18n("by Name")
+                                        icon.name: "sort-name"
+                                        autoExclusive: true
+                                        onClicked: {
+                                            Config.sortBehaviour = "sort-name";
+                                            Config.save();
+                                        }
+                                        checked: Config.sortBehaviour == "sort-name"
                                     }
-                                    checked: Config.sortBehaviour == "sort-manual"
-                                }
-                            }
 
-                            Kirigami.Action { fromQAction: App.action('open_kcommand_bar') }
-                            Kirigami.Action { fromQAction: App.action('options_configure') }
-                            Controls.MenuSeparator {}
+                                    Controls.MenuItem {
+                                        id: sortDate
+                                        checkable: true
+                                        text: i18n("by Date")
+                                        icon.name: "view-sort-descending"
+                                        autoExclusive: true
+                                        onClicked: {
+                                            Config.sortBehaviour = "sort-date";
+                                            Config.save();
+                                        }
+                                        checked: Config.sortBehaviour == "sort-date"
+                                    }
 
-                            Controls.MenuItem {
-                                id: expandSidebar
-                                text: Config.expandedSidebar ? i18n("Collapse Sidebar") : i18n("Expand Sidebar")
-                                icon.name: Config.expandedSidebar ? "sidebar-collapse-left" : "sidebar-expand-left"
-                                onClicked: {
-                                    Config.expandedSidebar = !Config.expandedSidebar;
-                                    Config.save();
+                                    Controls.MenuItem {
+                                        checkable: true
+                                        text: i18n("Manually (drag to arrange)")
+                                        icon.name: "view-sort"
+                                        autoExclusive: true
+                                        onClicked: {
+                                            Config.sortBehaviour = "sort-manual";
+                                            Config.save();
+                                        }
+                                        checked: Config.sortBehaviour == "sort-manual"
+                                    }
                                 }
-                                Shortcut {
-                                    sequence: "Ctrl+Shift+S"
-                                    onActivated: expandSidebar.clicked()
+
+                                Kirigami.Action { fromQAction: App.action('open_kcommand_bar') }
+                                Kirigami.Action { fromQAction: App.action('options_configure') }
+                                Controls.MenuSeparator {}
+
+                                Controls.MenuItem {
+                                    text: Config.expandedSidebar ? i18n("Collapse Sidebar") : i18n("Expand Sidebar")
+                                    icon.name: Config.expandedSidebar ? "sidebar-collapse-left" : "sidebar-expand-left"
+                                    onClicked: root.toggleSidebar()
                                 }
                             }
                         }
@@ -790,7 +817,7 @@ StatetfulApp.StatefulWindow {
 
                     Controls.ToolButton {
                         icon.name: "sidebar-collapse-left"
-                        onClicked: expandSidebar.clicked()
+                        onClicked: root.toggleSidebar()
                         x: drawer.width - width - Kirigami.Units.smallSpacing
                         anchors.verticalCenter: parent.verticalCenter
                         opacity: Config.expandedSidebar ? 1 : 0
@@ -941,11 +968,7 @@ StatetfulApp.StatefulWindow {
             // Tags of the current notebook; clicking one filters the notes list.
             ColumnLayout {
                 id: sidebarTags
-                readonly property var tags: {
-                    NoteMetadata.revision;
-                    return NavigationController.notebookPath.length > 0
-                        ? NoteMetadata.tagsInNotebook(NavigationController.notebookPath) : [];
-                }
+                readonly property var tags: NotebookTags.tags
                 visible: Config.expandedSidebar && tags.length > 0
                 Layout.fillWidth: true
                 Layout.maximumHeight: drawer.height * 0.45

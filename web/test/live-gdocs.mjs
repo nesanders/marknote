@@ -208,7 +208,32 @@ try {
     // Pictures: each file has its own shape, by which it is known in the Doc.
     const SHAPES = { 'wide.png': [1600, 400], 'tall.png': [100, 200], 'square.png': [64, 64], 'other.png': [90, 60] };
     const files = new PictureFiles(drive, api);
-    const album = (sums = {}) => files.for((src) => (SHAPES[src] ? { md5: sums[src] ?? src, blob: async () => png(...SHAPES[src]) } : null), async (b) => `data:image/png;base64,${b.toString('base64')}`);
+    /** The note's files; those made of pictures from the Doc are called after their size: "from-90x60.png". */
+    const album = (sums = {}) => {
+        const saved = new Map();
+        const find = (src) => (saved.has(src) ? { md5: src, blob: async () => saved.get(src) } : SHAPES[src] ? { md5: sums[src] ?? src, blob: async () => png(...SHAPES[src]) } : null);
+        const save = async (name, ext, blob) => {
+            const bytes = Buffer.from(await blob.arrayBuffer());
+            const src = ext === 'png' ? `from-${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}.png` : `${name}.${ext}`;
+            saved.set(src, bytes);
+            return { src, md5: src };
+        };
+        return files.for(find, async (b) => `data:image/png;base64,${b.toString('base64')}`, save, async () => null);
+    };
+    /** Someone puts one of the SHAPES into the Doc. */
+    const other = async (docId, index, name = 'other.png', mode = undefined) => {
+        const others = album();
+        const { uri } = (await others.upload([name])).get(name);
+        const r = await api.batchUpdate(docId, [{ insertInlineImage: { location: { index }, uri } }], mode);
+        await others.done();
+        return r;
+    };
+    const indexIn = async (docId, find) => {
+        for (const c of (await api.get(docId)).tabs[0].documentTab.body.content) {
+            for (const e of c.paragraph?.elements ?? []) if (e.textRun?.content.includes(find)) return e.startIndex + e.textRun.content.indexOf(find);
+        }
+        throw new Error(`"${find}" is not in the Doc`);
+    };
     const inDoc = async (docId) => {
         const tab = (await api.get(docId)).tabs[0].documentTab;
         const name = (id) => {
@@ -254,14 +279,48 @@ try {
         text = await settled(text, pictures, ' after pasting');
         same(bodyOf(text), 'One.\n\n![](tall.png)\n\nLast words.![](wide.png)\n', 'the note after pasting');
         // Someone else's.
-        const others = album();
-        const uri = (await others.upload(['other.png'])).get('other.png');
-        await api.batchUpdate(docId, [{ insertInlineImage: { location: { index: 2 }, uri } }]);
-        await others.done();
-        const before = bodyOf(text);
+        await other(docId, 2);
         text = await settled(text.replace('Last words', 'Very last words'), pictures, ' with a picture of someone else');
         await shows(docId, 'O<other.png>ne.\n<tall.png>\nVery last words.<wide.png>\n', 'the Doc');
-        same(bodyOf(text), before.replace('Last words', 'Very last words'), 'the note');
+        same(bodyOf(text), 'O![](from-90x60.png)ne.\n\n![](tall.png)\n\nVery last words.![](wide.png)\n', 'the note');
+    });
+    if (!fake) step('pictures: added in the Doc, several of one size, next to a table', async () => {
+        const pictures = album();
+        let { text, docId } = await start('One.\n\nTwo.\n\nThree.\n', pictures);
+        await api.batchUpdate(docId, [{ insertTable: { rows: 1, columns: 1, location: { index: await indexIn(docId, 'Three') } } }]);
+        const cell = (await api.get(docId)).tabs[0].documentTab.body.content.find((c) => c.table).table.tableRows[0].tableCells[0].content[0].startIndex;
+        await other(docId, cell, 'square.png');
+        await other(docId, await indexIn(docId, 'wo.'), 'square.png');
+        await other(docId, await indexIn(docId, 'ne.'), 'tall.png');
+        await other(docId, await indexIn(docId, 'hree.'), 'wide.png');
+        text = await settled(text, pictures);
+        same(bodyOf(text), 'O![](from-100x200.png)ne.\n\nT![](from-64x64.png)wo.\n\nT![](from-1600x400.png)hree.\n', 'the note');
+        // The note's from now on.
+        text = await settled(text.replace('![](from-100x200.png)', ''), pictures, ' after deleting one');
+        await shows(docId, 'One.\nT<square.png>wo.\n\nT<wide.png>hree.\n', 'the Doc after deleting one'); // (a blank line above a table)
+    });
+    step('pictures: suggested in the Doc, and accepted there later', async () => {
+        const pictures = album();
+        let { text, docId } = await start('One.\n\nTwo.\n', pictures);
+        const r = await other(docId, await indexIn(docId, 'wo.'), 'other.png', { writeMode: 'SUGGEST' });
+        text = await settled(text, pictures);
+        same(bodyOf(text), 'One.\n\nTwo.\n', 'the note before');
+        await api.batchUpdate(docId, [{ acceptSuggestion: { suggestionId: r.suggestionResponses[0].createdSuggestionIds[0] } }]);
+        text = await settled(text, pictures, ' after accepting');
+        same(bodyOf(text), 'One.\n\nT![](from-90x60.png)wo.\n', 'the note');
+    });
+    step('pictures: in rows of a table', async () => {
+        const pictures = album();
+        const note = 'One.\n\n| What | Look |\n| --- | --- |\n| Sea | ![the sea](wide.png) |\n| Tree |  |\n\nTwo.\n';
+        let { text, docId } = await start(note, pictures);
+        text = await settled(text, pictures);
+        same(bodyOf(text), note, 'the note');
+        await shows(docId, 'One.\n| What | Look |\n| --- | --- |\n| Sea | <wide.png> |\n| Tree |  |\nTwo.\n', 'the Doc');
+        const [o] = Object.values((await api.get(docId)).tabs[0].documentTab.inlineObjects);
+        same(Math.round(o.inlineObjectProperties.embeddedObject.size.width.magnitude), 150, 'its width in points');
+        await other(docId, (await indexIn(docId, '| Tree |')) + 9, 'tall.png');
+        text = await settled(text, pictures, ' after adding one in the Doc');
+        same(bodyOf(text), note.replace('| Tree |  |', '| Tree | ![](from-100x200.png) |'), 'the note after adding one in the Doc');
     });
     for (const type of ['accept', 'reject']) {
         step(`pictures: suggested in Marknote, ${type}ed in the Doc`, async () => {

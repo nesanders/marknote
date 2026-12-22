@@ -67,6 +67,12 @@ export class FakeDrive {
         return [...this.nodes.values()].filter((n) => !n.trashed && n.parents.includes(folderId)).map((n) => this.view(n));
     }
 
+    async findFile(parentId, name) {
+        await this.tick();
+        const n = [...this.nodes.values()].find((x) => !x.trashed && x.parents.includes(parentId) && x.name === name && x.mimeType !== FOLDER);
+        return n ? this.view(n) : null;
+    }
+
     async findFolder(parentId, name) {
         await this.tick();
         const n = [...this.nodes.values()].find((x) => !x.trashed && x.parents.includes(parentId) && x.name === name && x.mimeType === FOLDER);
@@ -143,6 +149,11 @@ export class FakeDrive {
         const id = this.docs.importHtml(name, html);
         this.imported = [...(this.imported ?? []), { id, marks }];
         return id;
+    }
+
+    async exportDoc(docId) {
+        await this.tick();
+        return this.docs.exportHtml(docId);
     }
 
     async oldFiles() {

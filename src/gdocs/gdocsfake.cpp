@@ -9,6 +9,7 @@
 #include <QMutexLocker>
 #include <QRegularExpression>
 #include <QSet>
+#include <QtEndian>
 
 using namespace Qt::Literals::StringLiterals;
 
@@ -55,6 +56,7 @@ struct FakeApi::Document {
     QList<QPair<QString, FSuggestion>> suggestions;
     QJsonObject lists;
     QMap<QString, QString> objects; ///< pictures: id → address
+    QMap<QString, QSizeF> sizes; ///< of pictures put in with another size than their own
 
     FSuggestion *suggestion(const QString &id)
     {
@@ -306,13 +308,13 @@ QJsonObject FakeApi::toJson(const Document &d) const
     QJsonObject inlineObjects;
     QJsonObject positionedObjects;
     for (auto it = d.objects.begin(); it != d.objects.end(); ++it) {
-        const Picture picture = m_images.value(it.value());
+        const QSizeF size = sizeOf(d, it.key());
         const auto pt = [](double magnitude) {
             return QJsonObject{{u"magnitude"_s, magnitude}, {u"unit"_s, u"PT"_s}};
         };
         const QJsonObject properties{{u"embeddedObject"_s,
                                       QJsonObject{{u"imageProperties"_s, QJsonObject{{u"contentUri"_s, it.value()}, {u"sourceUri"_s, it.value()}}},
-                                                  {u"size"_s, QJsonObject{{u"width"_s, pt(picture.width)}, {u"height"_s, pt(picture.height)}}}}}};
+                                                  {u"size"_s, QJsonObject{{u"width"_s, pt(size.width())}, {u"height"_s, pt(size.height())}}}}}};
         if (inText.contains(it.key())) {
             inlineObjects.insert(it.key(), QJsonObject{{u"objectId"_s, it.key()}, {u"inlineObjectProperties"_s, properties}});
         } else {
@@ -470,6 +472,12 @@ std::optional<QJsonObject> FakeApi::apply(Document &d, const QJsonObject &r, boo
             c.ins = {suggestionFor(i, i)};
         }
         d.objects.insert(c.object, uri);
+        if (const QJsonObject size = it.value(u"objectSize"_s).toObject(); !size.isEmpty()) {
+            const Picture own = m_images.value(uri);
+            d.sizes.insert(c.object,
+                           QSizeF(size.value(u"width"_s).toObject().value(u"magnitude"_s).toDouble(own.width),
+                                  size.value(u"height"_s).toObject().value(u"magnitude"_s).toDouble(own.height)));
+        }
         d.chars.insert(i, c);
         return QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"objectId"_s, c.object}}}};
     }
@@ -733,7 +741,13 @@ std::optional<QString> FakeApi::importDoc(const QString &name, const QByteArray 
             }
         } else if (taken.match(img.captured(1)).hasMatch()) {
             const QString uri = u"https://images.example/%1"_s.arg(++m_uid);
-            m_images.insert(uri, Picture{img.captured(1), 90, 60});
+            // (A PNG file says how large it is.)
+            const QByteArray data = QByteArray::fromBase64(img.captured(1).section(u"base64,"_s, 1).left(32).toLatin1());
+            const bool png = data.startsWith("\x89PNG") && data.size() == 24;
+            const auto side = [&](int at) {
+                return qFromBigEndian<quint32>(data.constData() + at) * 0.75;
+            };
+            m_images.insert(uri, Picture{img.captured(1), png ? side(16) : 90, png ? side(20) : 60});
             FChar c;
             c.ch = QChar(0xFFFC);
             c.uid = ++m_uid;
@@ -747,6 +761,67 @@ std::optional<QString> FakeApi::importDoc(const QString &name, const QByteArray 
     }
     d.chars << last;
     return id;
+}
+
+QSizeF FakeApi::sizeOf(const Document &d, const QString &objectId) const
+{
+    const Picture picture = m_images.value(d.objects.value(objectId));
+    return d.sizes.value(objectId, QSizeF(picture.width, picture.height));
+}
+
+std::optional<QByteArray> FakeApi::exportDoc(const QString &docId, ApiError *error)
+{
+    QMutexLocker lock(&m_mutex);
+    const Document *d = m_docs.value(docId);
+    if (!d) {
+        *error = ApiError{u"Google Drive: File not found"_s, 404, false, false};
+        return std::nullopt;
+    }
+    const auto image = [&](const QString &id) {
+        const QString src = m_images.value(d->objects.value(id)).src;
+        const QString data = src.startsWith(u"data:"_s) ? src : u"data:image/png;base64,"_s + QString::fromLatin1(src.toUtf8().toBase64());
+        const QSizeF size = sizeOf(*d, id) * 4 / 3;
+        const QString style = u"width: %1px; height: %2px;"_s.arg(size.width(), 0, 'f', 2).arg(size.height(), 0, 'f', 2);
+        return u"<span style=\"overflow: hidden; display: inline-block; border: 0.00px solid #000000; %1\"><img alt=\"\" src=\"%2\" style=\"%1\" title=\"\"></span>"_s.arg(style, data);
+    };
+    QString html;
+    QString line;
+    for (const FChar &c : d->chars) {
+        if (c.ch == u'\n') {
+            html += u"<p>"_s;
+            for (const QString &id : c.para.positioned) {
+                html += image(id);
+            }
+            html += line + u"</p>"_s;
+            line.clear();
+        } else if (c.ins.isEmpty()) {
+            line += c.object.isEmpty() ? QString(c.ch).toHtmlEscaped() : image(c.object);
+        }
+    }
+    return QString(u"<html><body>"_s + html + u"</body></html>"_s).toUtf8();
+}
+
+void FakeApi::copyPicture(const QString &docId, const QString &objectId, int index)
+{
+    QMutexLocker lock(&m_mutex);
+    Document &d = *m_docs.value(docId);
+    FChar c;
+    c.ch = QChar(0xFFFC);
+    c.uid = ++m_uid;
+    c.object = u"kix.i%1"_s.arg(++m_uid);
+    d.objects.insert(c.object, d.objects.value(objectId));
+    if (d.sizes.contains(objectId)) {
+        d.sizes.insert(c.object, d.sizes.value(objectId));
+    }
+    d.chars.insert(index - 1, c);
+    d.revision += 1;
+}
+
+QString FakeApi::sourceOf(const QString &docId, const QString &objectId) const
+{
+    QMutexLocker lock(&m_mutex);
+    const Document *d = m_docs.value(docId);
+    return d ? m_images.value(d->objects.value(objectId)).src : QString();
 }
 
 bool FakeApi::deleteForever(const QString &id)
@@ -815,6 +890,9 @@ void FakeApi::movePicture(const QString &docId, const QString &objectId, const Q
     Document &d = *m_docs.value(docId);
     c.object = u"kix.i%1"_s.arg(++m_uid);
     d.objects.insert(c.object, d.objects.take(objectId));
+    if (d.sizes.contains(objectId)) {
+        d.sizes.insert(c.object, d.sizes.take(objectId));
+    }
     d.chars.insert(at - 1, c);
     d.revision += 1;
 }

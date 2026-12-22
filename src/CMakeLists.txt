@@ -27,6 +27,7 @@ target_include_directories(marknote_static PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/commands
     ${CMAKE_CURRENT_SOURCE_DIR}/mdinlineparser
     ${CMAKE_CURRENT_SOURCE_DIR}/mermaid
+    ${CMAKE_CURRENT_SOURCE_DIR}/math
     ${CMAKE_CURRENT_SOURCE_DIR}/sync
     ${CMAKE_CURRENT_SOURCE_DIR}/crypto
     ${CMAKE_CURRENT_SOURCE_DIR}/gdocs
@@ -143,9 +144,13 @@ ecm_add_qml_module(marknote_static
         mermaid/mermaidimageprovider.h mermaid/mermaidimageprovider.cpp
         mermaid/mermaidhelper.h mermaid/mermaidhelper.cpp
         mermaid/pele.qrc
+        math/mathrenderer.h math/mathrenderer.cpp
+        math/mathhelper.h math/mathhelper.cpp
+        math/math.qrc
         asyncdocbuilder/asyncdocbuilder.h asyncdocbuilder/asyncdocbuilder.cpp
         notemetadata/frontmatter.h notemetadata/frontmatter.cpp
         notemetadata/notemetadata.h notemetadata/notemetadata.cpp
+        notemetadata/notebooktags.h notemetadata/notebooktags.cpp
         notemetadata/imagelinks.h notemetadata/imagelinks.cpp
         crypto/vaultcrypto.h crypto/vaultcrypto.cpp
         crypto/vaults.h crypto/vaults.cpp

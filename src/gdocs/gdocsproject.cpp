@@ -187,6 +187,40 @@ struct Projector {
         return -1;
     }
 
+    struct Link {
+        int close; ///< its "]"
+        int end;
+        QString url;
+    };
+
+    /// The link or image whose "[" is at open.
+    std::optional<Link> linkAt(int open, int end) const
+    {
+        static const QRegularExpression angleRe(u"^\\s*<([^<>\\n]*)>"_s);
+        static const QRegularExpression spaces(u"\\s+"_s);
+        const int close = matching(open, end);
+        if (close < 0 || at(s, close + 1) != u'(') {
+            return std::nullopt;
+        }
+        const auto angle = angleRe.match(s.mid(close + 2, end - close - 2));
+        const int from = close + 2 + int(angle.capturedLength(0));
+        int paren = s.indexOf(u')', from);
+        if (paren < 0 || paren >= end) {
+            return std::nullopt;
+        }
+        // Brackets in the address, in pairs: "a_(b).png".
+        int depth = 0;
+        for (int k = from; k < end && !isSpace(s.at(k)); ++k) {
+            if (s.at(k) == u'(') {
+                ++depth;
+            } else if (s.at(k) == u')' && --depth < 0) {
+                paren = k;
+                break;
+            }
+        }
+        return Link{close, paren + 1, angle.hasMatch() ? angle.captured(1) : s.mid(close + 2, paren - close - 2).trimmed().split(spaces).value(0)};
+    }
+
     struct Emph {
         int from, to, end;
         Style style;
@@ -267,8 +301,22 @@ struct Projector {
             }
             const QChar c = s.at(i);
             if (raw) {
-                emit(c, i, i + 1, sugg);
-                ++i;
+                static const QRegularExpression codeRe(u"^(`+)(?!`).*?[^`]\\1(?!`)"_s);
+                const auto img = c == u'!' && at(s, i + 1) == u'[' && at(s, i - 1) != u'\\' ? linkAt(i + 1, end) : std::nullopt;
+                if (img) {
+                    out.images << Image{img->url, s.mid(i + 2, img->close - i - 2), true};
+                    if (const auto picture = pictures.constFind(img->url); picture != pictures.cend()) {
+                        if (!picture->isEmpty()) {
+                            emit(picture->at(0), i, img->end, sugg);
+                        }
+                        i = img->end;
+                        continue;
+                    }
+                }
+                const int code = c == u'`' ? int(codeRe.match(s.mid(i, end - i)).capturedLength(0)) : 0;
+                for (const int to = i + std::max(code, 1); i < to; ++i) {
+                    emit(s.at(i), i, i + 1, sugg);
+                }
                 continue;
             }
             if (c == u'\\' && i + 1 < end && punct(s.at(i + 1))) {
@@ -312,39 +360,31 @@ struct Projector {
             }
             if ((c == u'!' && at(s, i + 1) == u'[') || c == u'[') {
                 const int open = c == u'!' ? i + 1 : i;
-                const int close = matching(open, end);
-                if (close > 0 && at(s, close + 1) == u'(') {
-                    static const QRegularExpression angleRe(u"^\\s*<([^<>\\n]*)>"_s);
-                    static const QRegularExpression spaces(u"\\s+"_s);
-                    const auto angle = angleRe.match(s.mid(close + 2, end - close - 2));
-                    const int paren = s.indexOf(u')', close + 2 + int(angle.capturedLength(0)));
-                    if (paren > 0 && paren < end) {
-                        const QString url = angle.hasMatch() ? angle.captured(1) : s.mid(close + 2, paren - close - 2).trimmed().split(spaces).value(0);
-                        const int start = out.text.size();
-                        if (c == u'!') {
-                            out.images << Image{url, s.mid(open + 1, close - open - 1)};
-                            if (const auto picture = pictures.constFind(url); picture != pictures.cend()) {
-                                if (!picture->isEmpty()) {
-                                    emit(picture->at(0), i, paren + 1, sugg);
-                                }
-                                i = paren + 1;
-                                continue;
+                if (const auto link = linkAt(open, end)) {
+                    const int start = out.text.size();
+                    if (c == u'!') {
+                        out.images << Image{link->url, s.mid(open + 1, link->close - open - 1)};
+                        if (const auto picture = pictures.constFind(link->url); picture != pictures.cend()) {
+                            if (!picture->isEmpty()) {
+                                emit(picture->at(0), i, link->end, sugg);
                             }
+                            i = link->end;
+                            continue;
                         }
-                        Style st = style;
-                        if (c != u'!') {
-                            st.link = url;
-                        }
-                        inline_(open + 1, close, st, raw, sugg);
-                        if (c != u'!') {
-                            Style ls;
-                            ls.link = url;
-                            spanFrom(start, ls);
-                        }
-                        out.wrappers << Wrapper{start, int(out.text.size()), {{i, open + 1}, {close, paren + 1}}};
-                        i = paren + 1;
-                        continue;
                     }
+                    Style st = style;
+                    if (c != u'!') {
+                        st.link = link->url;
+                    }
+                    inline_(open + 1, link->close, st, raw, sugg);
+                    if (c != u'!') {
+                        Style ls;
+                        ls.link = link->url;
+                        spanFrom(start, ls);
+                    }
+                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, open + 1}, {link->close, link->end}}};
+                    i = link->end;
+                    continue;
                 }
             }
             if (c == u'<') {

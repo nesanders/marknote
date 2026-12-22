@@ -58,14 +58,22 @@ private:
     void checkNames();
     QStringList m_names; ///< the rows
     std::optional<QDir> m_directory;
-    /// The notes in a folder and all under it. A folder is read again only after it changed
-    /// (an autosave does not count the whole notebook again).
-    int notesIn(const QString &folder) const;
+    /// The notes in a notebook and its folders (-1: not counted yet). A folder is read again only
+    /// after it changed (an autosave does not count the whole notebook again).
+    int notesIn(const QString &notebook) const;
     struct Folder {
         int notes = 0; ///< directly in it
         QStringList folders;
+        QDateTime modified; ///< when it was read
     };
+    static QHash<QString, Folder> readFolders(const QString &notebook, const QHash<QString, Folder> &known);
+    void count(const QString &notebook) const;
+    /// What is known of a folder (empty: of all) is not true any more.
+    void forget(const QString &folder = {});
     mutable QHash<QString, Folder> m_folders;
+    mutable QHash<QString, int> m_counts; ///< as last counted
+    mutable QSet<QString> m_counting; ///< notebooks
+    QSet<QString> m_forgotten; ///< while something was being counted
     mutable QFileSystemWatcher m_watcher;
     QTimer m_countTimer;
     QSet<QString> m_changed;

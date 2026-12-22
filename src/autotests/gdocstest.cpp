@@ -11,6 +11,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QImage>
+#include <QCryptographicHash>
+#include <QBuffer>
+#include <QPainter>
 #include <QTemporaryDir>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -58,6 +61,8 @@ public:
     QStringList uploads;
     QStringList stale; ///< the Docs API refuses their address
     QSet<QString> bad;
+    QStringList received;
+    QSet<QString> closed; ///< pictures of the Doc that cannot be fetched
     bool offline = false;
     int over = 0;
 
@@ -65,7 +70,41 @@ public:
     {
         return bad.contains(src) ? std::nullopt : std::optional(files.value(src, src));
     }
-    bool upload(const QStringList &srcs, QHash<QString, QString> *uris, ApiError *error) override
+    bool canReceive() const override
+    {
+        return true;
+    }
+    bool unreadable(const QString &docId, const QString &objectId) override
+    {
+        return closed.contains(api.sourceOf(docId, objectId));
+    }
+    bool receive(const QString &docId, const QJsonObject &, const QStringList &ids, const QStringList &known, QHash<QString, ReceivedPicture> *got, ApiError *) override
+    {
+        QHash<QString, QString> seen;
+        for (const QString &id : known) {
+            seen.insert(api.sourceOf(docId, id), id);
+        }
+        for (const QString &id : ids) {
+            const QString src = api.sourceOf(docId, id);
+            if (closed.contains(src)) {
+                continue;
+            }
+            if (seen.contains(src)) {
+                got->insert(id, ReceivedPicture{{}, {}, seen.value(src)});
+                continue;
+            }
+            seen.insert(src, id);
+            received << src;
+            got->insert(id, ReceivedPicture{src, files.value(src, src), {}});
+        }
+        return true;
+    }
+    bool compare(const QString &docId, const QJsonObject &, const QString &objectId, const QString &src, std::optional<bool> *same, ApiError *) override
+    {
+        *same = api.sourceOf(docId, objectId) == src;
+        return true;
+    }
+    bool upload(const QStringList &srcs, QHash<QString, PictureAddress> *uris, ApiError *error) override
     {
         if (offline) {
             *error = ApiError{u"offline"_s, 0, true, false};
@@ -80,7 +119,7 @@ public:
             if (!stale.contains(src)) {
                 api.addImage(uri, src, 40 + 20 * src.size(), 60);
             }
-            uris->insert(src, uri);
+            uris->insert(src, PictureAddress{uri, 40.0 + 20 * src.size(), 60});
         }
         return true;
     }
@@ -738,6 +777,9 @@ private Q_SLOTS:
                 } else if (step.contains(u"move"_s)) {
                     const QJsonArray m = step.value(u"move"_s).toArray();
                     s.api->movePicture(s.docId, s.api->pictures(s.docId).at(m.at(0).toInt()), m.at(1).toString());
+                } else if (step.contains(u"copy"_s)) {
+                    const QJsonArray m = step.value(u"copy"_s).toArray();
+                    s.api->copyPicture(s.docId, s.api->pictures(s.docId).at(m.at(0).toInt()), m.at(1).toInt());
                 } else if (step.contains(u"wrap"_s)) {
                     s.api->wrapText(s.docId, s.api->pictures(s.docId).at(step.value(u"wrap"_s).toInt()));
                 } else if (step.contains(u"file"_s)) {
@@ -811,7 +853,8 @@ private Q_SLOTS:
         };
         QVERIFY(settled(r.text));
         QCOMPARE(pictures.uploads.size(), 2);
-        // Deleted in the Doc; someone else's stays.
+        // Deleted in the Doc; someone else's stays there when it cannot be fetched.
+        pictures.closed = {u"ben.png"_s};
         api.addImage(u"https://pics.example/ben"_s, u"ben.png"_s, 100, 100);
         const int at = api.indexOf(docId, QString(QChar(0xFFFC)));
         QVERIFY(api.batchUpdateAs(u"Ben"_s,
@@ -839,6 +882,31 @@ private Q_SLOTS:
         QVERIFY(settled(r.text));
         // Without the files (another device's notebook is not here yet) nothing changes.
         QVERIFY(!syncNote(r.text, api, with(nullptr)).docChanged);
+    }
+
+    // (More cases, the same for both apps, are in gdocs-pictures.json.)
+    void picturesAddedInTheDoc()
+    {
+        FakeApi api;
+        FakePictures pictures(api);
+        const SyncOptions o = with(&pictures);
+        SyncResult r = publish(u"# Trip\n\n| What | Look |\n| --- | --- |\n| Sea | ![](sea.png) |\n\nLast words.\n"_s, u"Trip"_s, api, o);
+        const QString docId = linkOf(r.text).value(u"docId"_s).toString();
+        QCOMPARE(api.described(docId), u"Trip\n| What | Look |\n| --- | --- |\n| Sea | <sea.png> |\nLast words.\n"_s);
+        api.addImage(u"https://pics.example/ben"_s, u"ben.png"_s, 100, 100);
+        const auto add = [&](const QString &before) {
+            const QJsonObject at{{u"index"_s, api.indexOf(docId, before)}};
+            return api.batchUpdateAs(u"Ben"_s, docId, QJsonArray{QJsonObject{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, at}, {u"uri"_s, u"https://pics.example/ben"_s}}}}}).has_value();
+        };
+        QVERIFY(add(u"words"_s));
+        QVERIFY(add(u" |\nLast"_s));
+        r = syncNote(r.text, api, o);
+        QCOMPARE(bodyOf(r.text), u"# Trip\n\n| What | Look |\n| --- | --- |\n| Sea | ![](sea.png)![](ben.png) |\n\nLast ![](ben.png)words.\n"_s);
+        QCOMPARE(pictures.received, QStringList{u"ben.png"_s});
+        QVERIFY(!r.docChanged);
+        QVERIFY(!linkOf(r.text).contains(u"otherImages"_s));
+        const SyncResult again = syncNote(r.text, api, o);
+        QVERIFY(!again.docChanged && !again.noteChanged);
     }
 
     void pictureFiles()
@@ -888,12 +956,14 @@ private Q_SLOTS:
         for (const QString &none : {u"missing.png"_s, u"data:image/png;base64,AAAA"_s, u"mailto:x"_s, u"../"_s}) {
             QVERIFY2(!files.info(none), qPrintable(none));
         }
-        QHash<QString, QString> uris;
+        QHash<QString, PictureAddress> uris;
         ApiError error;
         const QStringList srcs{u"a%20b.png"_s, u"broken.png"_s, u"https://example.com/a.png?x=1&y=2"_s, u"drawing.svg"_s};
         QVERIFY(files.upload(srcs, &uris, &error));
         QCOMPARE(uris.size(), 3);
         QVERIFY(!uris.contains(u"broken.png"_s));
+        QCOMPARE(uris.value(u"a%20b.png"_s).width, 30); // (points)
+        QCOMPARE(uris.value(u"a%20b.png"_s).height, 15);
         QVERIFY(!files.info(u"broken.png"_s)); // not tried again
         QCOMPARE(api.docIds().size(), 1);
         files.done();
@@ -911,6 +981,87 @@ private Q_SLOTS:
         QVERIFY(files.upload({u"photo.jpg"_s}, &uris, &error));
         QVERIFY(!uris.contains(u"photo.jpg"_s));
         QVERIFY(!files.info(u"photo.jpg"_s));
+    }
+
+    void filesOfTheDocsPictures()
+    {
+        QTemporaryDir dir;
+        PictureFiles::forgetRefused();
+        const auto draw = [](int w, int h, int x, const char *format, Qt::GlobalColor colour = Qt::red) {
+            QImage image(w, h, QImage::Format_RGB32);
+            image.fill(Qt::white);
+            QPainter(&image).fillRect(x, h / 8, w / 3, h / 2, colour);
+            QBuffer out;
+            out.open(QIODevice::WriteOnly);
+            image.save(&out, format, 90);
+            return out.data();
+        };
+        // What a picture shows, whatever it is saved as.
+        QCOMPARE(PictureFiles::looksSame(draw(300, 200, 10, "PNG"), draw(300, 200, 10, "JPEG")), std::optional(true));
+        QCOMPARE(PictureFiles::looksSame(draw(900, 600, 30, "PNG"), draw(300, 200, 10, "PNG")), std::optional(true));
+        QCOMPARE(PictureFiles::looksSame(draw(300, 200, 10, "PNG"), draw(300, 200, 40, "PNG")), std::optional(false));
+        QCOMPARE(PictureFiles::looksSame(draw(300, 200, 10, "PNG"), draw(300, 200, 10, "PNG", Qt::blue)), std::optional(false));
+        QVERIFY(!PictureFiles::looksSame(draw(30, 20, 1, "PNG"), "no picture"));
+
+        FakeApi api;
+        ApiError error;
+        const QString id = api.create(u"T"_s, &error)->value(u"documentId"_s).toString();
+        const auto add = [&](int index, const QByteArray &type, const QByteArray &data, double w, double h, bool suggest = false) {
+            const QString uri = u"https://x/%1"_s.arg(QString::fromLatin1(QCryptographicHash::hash(QByteArray(data + QByteArray::number(index)), QCryptographicHash::Md5).toHex()));
+            api.addImage(uri, QString::fromLatin1("data:" + type + ";base64," + data.toBase64()), w, h);
+            const QJsonObject request{{u"insertInlineImage"_s, QJsonObject{{u"location"_s, QJsonObject{{u"index"_s, index}}}, {u"uri"_s, uri}}}};
+            return api.batchUpdate(id, QJsonArray{request}, suggest ? QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}} : QJsonObject(), &error).has_value();
+        };
+        const QByteArray one = draw(100, 50, 5, "PNG");
+        const QByteArray two = draw(100, 50, 50, "JPEG");
+        QVERIFY(add(1, "image/png", one, 100, 50));
+        QVERIFY(add(2, "image/jpeg", two, 100, 50));
+        QVERIFY(add(3, "image/png", one, 33.3, 7));
+        QVERIFY(add(4, "image/svg+xml", "<svg/>", 10, 10));
+        QVERIFY(add(4, "image/gif", "GIF", 100, 50, true));
+        const QJsonObject doc = *api.get(id, &error);
+        const QStringList ids = api.pictures(id);
+        const QByteArray html = *api.exportDoc(id, &error);
+        const auto found = [&](const QByteArray &from) {
+            QStringList out;
+            const auto pictures = PictureFiles::picturesIn(doc, from);
+            for (const QString &x : ids) {
+                const QByteArray data = QByteArray::fromBase64(pictures.value(x).data);
+                out << (data == one ? u"one"_s : data == two ? u"two"_s : QString::fromLatin1(data));
+            }
+            return out;
+        };
+        QCOMPARE(found(html), (QStringList{u"one"_s, u"two"_s, u"one"_s, QString(), u"<svg/>"_s})); // by their size and order; no suggested ones
+        // One of the same size too many (in a header, say): only what is certain.
+        const QByteArray extra = "<body><img src=\"data:image/png;base64,EEEE\" style=\"width: 133.33px; height: 66.67px;\">";
+        QCOMPARE(found(QByteArray(html).replace("<body>", extra)), (QStringList{QString(), QString(), u"one"_s, QString(), u"<svg/>"_s}));
+
+        PictureFiles files(api, dir.path(), u"My (first) note"_s);
+        QVERIFY(files.canReceive());
+        QVERIFY(!PictureFiles(api, dir.path()).canReceive());
+        QHash<QString, ReceivedPicture> got;
+        QVERIFY(files.receive(id, doc, {ids.at(1), ids.at(2), ids.at(4)}, {ids.at(0)}, &got, &error));
+        QCOMPARE(got.size(), 2);
+        QCOMPARE(got.value(ids.at(2)).same, ids.at(0));
+        const QString src = got.value(ids.at(1)).src;
+        QCOMPARE(src, u"My%20%28first%29%20note_"_s + PictureFiles::nameOf(id, ids.at(1)) + u".jpg"_s);
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files).size(), 1);
+        QCOMPARE(files.info(src), got.value(ids.at(1)).md5);
+        QCOMPARE(got.value(ids.at(1)).md5, QString::fromLatin1(QCryptographicHash::hash(two, QCryptographicHash::Md5).toHex()));
+        QVERIFY(files.unreadable(id, ids.at(4)));
+        QVERIFY(!files.unreadable(id, ids.at(1)));
+        // (As the web app calls it: web/test/gdocs-pictures.test.js.)
+        QCOMPARE(PictureFiles::nameOf(u"doc1"_s, u"kix.é"_s), u"01ec83bc7b"_s);
+        // Whether an object shows a file.
+        std::optional<bool> same;
+        QVERIFY(files.compare(id, doc, ids.at(1), src, &same, &error));
+        QCOMPARE(same, std::optional(true));
+        QVERIFY(files.compare(id, doc, ids.at(0), src, &same, &error));
+        QCOMPARE(same, std::optional(false));
+        same.reset();
+        QVERIFY(files.compare(id, doc, ids.at(3), src, &same, &error)); // a suggested one
+        QVERIFY(files.compare(id, doc, ids.at(0), u"missing.png"_s, &same, &error));
+        QVERIFY(!same);
     }
 
     void randomEditsConverge()

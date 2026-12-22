@@ -37,6 +37,7 @@
 #include <marknotesettings.h>
 
 #include "commands/commandmanager.h"
+#include "math/mathhelper.h"
 #include "mdtreemodel/treeitem.h"
 #include "mermaid/jsenginemermaidrenderer.h"
 #include "mermaid/mermaidimageprovider.h"
@@ -152,6 +153,7 @@ int main(int argc, char *argv[])
                        KAboutLicense::MIT);
 
     about.addComponent(u"Pele"_s, i18n("Diagram rendering library"), u"1.13.0"_s, u"https://github.com/obsidianmd/pele"_s, KAboutLicense::MIT);
+    about.addComponent(u"MathJax"_s, i18n("Formula rendering library"), u"3.2.2"_s, u"https://www.mathjax.org"_s, KAboutLicense::Apache_V2);
 
     about.setDesktopFileName(appId);
     KAboutData::setApplicationData(about);
@@ -175,6 +177,7 @@ int main(int argc, char *argv[])
     KLocalization::setupLocalizedContext(&engine);
     JsEngineMermaidRenderer::instance();
     engine.addImageProvider(u"mermaid"_s, new MermaidImageProvider());
+    engine.addImageProvider(u"math"_s, new MathImageProvider());
 
     qRegisterMetaType<Stroke>("Stroke");
     qmlRegisterUncreatableType<TreeItem>("org.kde.marknote", 1, 0, "TreeItem", u"TreeItem should not be created in QML"_s);

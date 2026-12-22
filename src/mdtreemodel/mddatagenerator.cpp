@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "mddatagenerator.h"
+#include "math/mathhelper.h"
 #include "mdoptions/mdoptions.h"
 #include <QDir>
 #include <QFileInfo>
@@ -123,13 +124,28 @@ QString resolveImageLinks(const QString &html, const QString &noteDir)
     return resolveImageSources(html, noteDir);
 }
 
+/// The usual HTML, with formulas marked: "$" alone does not tell one from a price.
+class HtmlWithMath : public MD::details::HtmlVisitor
+{
+protected:
+    void onMath(MD::Math *math) override
+    {
+        const QString dollars = math->isInline() ? u"$"_s : u"$$"_s;
+        const QString tex = math->expr();
+        const QString html = dollars + tex.toHtmlEscaped() + dollars;
+        // "From $5 to $6" is no formula: as in the web app, one has no space just inside its dollars.
+        const bool price = math->isInline() && (tex.isEmpty() || tex.front().isSpace() || tex.back().isSpace());
+        m_html += price ? html : MathHelper::mark(html, !math->isInline());
+    }
+};
+
 QString toHtml(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc)
 {
     auto doc = QSharedPointer<MD::Document>::create();
     doc->appendItem(item);
     applyIntermediateData(doc, fullDoc);
 
-    return capImageWidth(resolveImageSources(MD::toHtml(doc, false, {}, false), noteDirectory(fullDoc)));
+    return capImageWidth(resolveImageSources(MD::toHtml<HtmlWithMath>(doc, false, {}, false), noteDirectory(fullDoc)));
 }
 
 QString toMd(const QSharedPointer<MD::Item> &item)
@@ -150,6 +166,23 @@ QString toMd(const QSharedPointer<MD::Item> &item)
     return md;
 }
 
+/// A heading as it is edited: "## Title", also one written with a line of "---"
+/// or "===" under it (which would be edited along with the title, and lost).
+QString headingMd(const QString &md, int level)
+{
+    const QString text = md.trimmed();
+    static const QRegularExpression underline(u"\\n[ \\t]*(=+|-+)[ \\t]*$"_s);
+    const auto match = underline.match(text);
+    if (text.startsWith(u'#') || !match.hasMatch()) {
+        return md;
+    }
+    QStringList lines = text.left(match.capturedStart()).split(u'\n');
+    for (QString &line : lines) {
+        line = line.trimmed();
+    }
+    return QString(level, u'#') + u' ' + lines.join(u' ');
+}
+
 QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc)
 {
     QVariantMap map;
@@ -159,7 +192,7 @@ QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, QSharedPointer<MD:
     map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Heading);
     map[u"level"_s] = heading->level();
     map[u"html"_s] = toHtml(item, fullDoc);
-    map[u"md"_s] = toMd(item);
+    map[u"md"_s] = headingMd(toMd(item), heading->level());
 
     return map;
 }

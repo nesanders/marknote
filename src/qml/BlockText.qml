@@ -137,8 +137,11 @@ Item {
         : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
     /// Height of the lines of its text, in percent of the font's own (a heading's are close already).
     readonly property int lineSpacing: root.isHeading() ? 100 : EditorActions.lineSpacing
+    // Formulas as pictures, once they are drawn (src/math).
+    readonly property string mathHtml: MathHelper.hasMath(root.chippedHtml) && MathHelper.revision >= 0
+        ? MathHelper.renderHtml(root.chippedHtml, root.fontFamily, root.getFontPointSize(), root.color, Screen.devicePixelRatio) : root.chippedHtml
     // Headings in the rendered text: the same type scale and weight as while editing.
-    readonly property string styledHtml: root.chippedHtml.replace(/<p(?=[ >])([^>]*?)(?: style="([^"]*)")?([^>]*)>/g, (m, before, style, after) => "<p" + before + " style=\"" + (style ? style.replace(/;?$/, "; ") : "") + "line-height:" + root.lineSpacing + "%;\"" + after + ">")
+    readonly property string styledHtml: root.mathHtml.replace(/<p(?=[ >])([^>]*?)(?: style="([^"]*)")?([^>]*)>/g, (m, before, style, after) => "<p" + before + " style=\"" + (style ? style.replace(/;?$/, "; ") : "") + "line-height:" + root.lineSpacing + "%;\"" + after + ">")
         .replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
         // (A paragraph: Qt's own heading sizes win over any size given to a heading;
         // the block's margins, not the heading's, space it.)
@@ -812,12 +815,25 @@ Item {
                     return;
                 }
 
+                // Inside a formula over several lines: a new line of it.
+                if ((textEdit.text.slice(0, textEdit.selectionStart).match(/\$\$/g) ?? []).length % 2 === 1) {
+                    if (textEdit.selectedText.length > 0) {
+                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                    }
+                    textEdit.insert(textEdit.cursorPosition, "\n");
+                    event.accepted = true;
+                    return;
+                }
+
                 // A line break never splits a review marker (markers are one line,
                 // docs/review.md): one it falls inside is closed before it and
                 // reopened after it, or the break moves just outside it.
                 if (event.modifiers & Qt.ShiftModifier) {
+                    // Two spaces before it: a line break alone is none in Markdown (the lines
+                    // are shown as one). A heading is one line.
+                    const lineBreak = root.isHeading() ? "\n" : "  \n";
                     if (textEdit.hasMarkers && !EditorActions.suggesting) {
-                        textEdit.directReplace(textEdit.selectionStart, textEdit.selectionEnd, "\n", false);
+                        textEdit.directReplace(textEdit.selectionStart, textEdit.selectionEnd, lineBreak, false);
                         event.accepted = true;
                         return;
                     }
@@ -828,11 +844,15 @@ Item {
                     }
                     const soft = ReviewHelper.lineBreakAt(textEdit.text, textEdit.cursorPosition);
                     if (textEdit.selectedText.length > 0 || (soft.text === textEdit.text && soft.at === textEdit.cursorPosition)) {
-                        event.accepted = false;
+                        if (textEdit.selectedText.length > 0) {
+                            textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                        }
+                        textEdit.insert(textEdit.cursorPosition, lineBreak);
+                        event.accepted = true;
                         return;
                     }
-                    textEdit.text = soft.text.slice(0, soft.at) + "\n" + soft.text.slice(soft.at);
-                    textEdit.cursorPosition = soft.at + 1;
+                    textEdit.text = soft.text.slice(0, soft.at) + lineBreak + soft.text.slice(soft.at);
+                    textEdit.cursorPosition = soft.at + lineBreak.length;
                     event.accepted = true;
                     return;
                 }
