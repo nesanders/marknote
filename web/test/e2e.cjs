@@ -2153,7 +2153,7 @@ async function demoAttachments(browser, errors) {
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.waitForSelector('.cm-source');
     const text = (await page.locator('.cm-line').allTextContents()).join('\n');
-    assert.match(text, /Tram 28 goes up to the castle\.\n\n\[📎 Packing list \(2\)\.txt\]\(<Packing%20list%20\(2\)\.txt>\)\n\n\[📎 Packing list\.txt\]\(Packing%20list\.txt\)/);
+    assert.match(text, /Tram 28 goes up to the castle\.\n\n\[📎 Packing list \(2\)\.txt\]\(Packing%20list%20%282%29\.txt\)\n\n\[📎 Packing list\.txt\]\(Packing%20list\.txt\)/);
     await page.getByRole('button', { name: 'Source', exact: true }).click();
     await page.waitForSelector('.cm-live');
     await page.locator('.cm-rendered-attachment').first().scrollIntoViewIfNeeded();
