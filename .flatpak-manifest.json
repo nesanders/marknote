@@ -27,10 +27,15 @@
             "name": "md4qt",
             "buildsystem": "cmake-ninja",
             "builddir": true,
+            "config-opts": [
+                "-DBUILD_MD4QT_TESTS=OFF"
+            ],
             "sources": [
                 {
                     "type": "git",
-                    "url": "https://invent.kde.org/libraries/md4qt"
+                    "url": "https://github.com/KDE/md4qt",
+                    "tag": "v5.5.0",
+                    "commit": "439939520b45b088cd159cb71237ccd241d85562"
                 }
             ]
         },
@@ -57,6 +62,9 @@
             "name": "marknote",
             "buildsystem": "cmake-ninja",
             "builddir": true,
+            "config-opts": [
+                "-DBUILD_TESTING=OFF"
+            ],
             "sources": [
                 {
                     "type": "dir",

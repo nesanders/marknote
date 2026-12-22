@@ -7,7 +7,20 @@ on:
       - ci/flatpak-build
       - ci/flatpak-master
       - 'feature/**'
+    # Not in the desktop app. (The web app's workflow publishes the last build's repository again.)
+    paths-ignore:
+      - 'web/**'
+      - 'docs/**'
+      - 'screenshots/**'
+      - '**.md'
+      - '.github/workflows/web-pages.yml'
+      - '.github/workflows/secret-guard.yml'
   workflow_dispatch: {}
+
+# A newer push replaces a build that is still running.
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -48,12 +61,45 @@ jobs:
           done
           exit 1
 
+      # The libraries as built before (until the manifest or the SDK changes),
+      # and what the compiler made of files that are still the same. A cache is
+      # never changed: each run saves its own, and starts from the newest one.
+      - name: Get what earlier runs compiled
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .flatpak-builder/cache
+            .flatpak-builder/ccache
+            .flatpak-builder/checksums
+            .flatpak-builder/downloads
+            .flatpak-builder/git
+          key: flatpak-${{ hashFiles('.flatpak-manifest.json') }}-${{ github.run_id }}
+          restore-keys: |
+            flatpak-${{ hashFiles('.flatpak-manifest.json') }}-
+            flatpak-
+
       - name: Build with flatpak-builder and export to repo
         run: |
-          flatpak-builder --user --force-clean \
+          mkdir -p .flatpak-builder/ccache
+          echo 'max_size = 400M' > .flatpak-builder/ccache/ccache.conf
+          flatpak-builder --user --force-clean --ccache \
             --state-dir=.flatpak-builder \
             --repo=flatpak-repo \
             build-dir .flatpak-manifest.json
+
+      # Also when the build failed: what did compile need not be compiled again.
+      - name: Keep what was compiled
+        if: always() && steps.cache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .flatpak-builder/cache
+            .flatpak-builder/ccache
+            .flatpak-builder/checksums
+            .flatpak-builder/downloads
+            .flatpak-builder/git
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Build single-file bundle
         run: |
