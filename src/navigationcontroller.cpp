@@ -70,6 +70,7 @@ void NavigationController::setNotebookPath(const QString &notebookPath)
         Q_EMIT notePathChanged();
     }
     Q_EMIT notebookPathChanged();
+    Q_EMIT notebookColorChanged(); // the editor's page is made before its notebook is known (Main.sparePage)
 
     if (m_mobileMode) {
         return;

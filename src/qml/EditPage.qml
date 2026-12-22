@@ -197,6 +197,12 @@ Kirigami.Page {
         root.oldPath = root.noteFullPath;
     }
 
+    /// The page was made ahead of time (Main.sparePage) and is shown now, for the open note.
+    function shown(): void {
+        root.loadNote();
+        root.updateSyncBanner(null);
+    }
+
     Layout.fillWidth: true
 
     Kirigami.Theme.colorSet: Kirigami.Theme.View
