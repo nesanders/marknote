@@ -6,12 +6,17 @@
 #include "gdocsfake.h"
 #include "mdtreemodel.h"
 #include "notehistory.h"
+#include "notemetadata/frontmatter.h"
+#include "notemetadata/notemetadata.h"
 #include "reviewblock.h"
 #include "sync/googleauth.h"
 #include "sync/syncmanager.h"
 #include "vaults.h"
 
 #include <KLocalizedString>
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 using namespace Qt::Literals::StringLiterals;
@@ -57,9 +62,52 @@ void GoogleDocLink::authChanged()
 
 GoogleDocLink::~GoogleDocLink()
 {
-    // The sync goes on by itself (waiting here for Google's answers froze the window).
-    if (m_busy && !m_syncingDoc.isEmpty()) {
+    writeDeferred();
+    if (!m_busy) {
+        return;
+    }
+    // The sync goes on by itself (waiting here for Google's answers froze the window), and its
+    // result goes into the note's file: without it, the next sync takes what was sent for the Doc's own.
+    if (!m_syncingDoc.isEmpty()) {
         s_leftRunning.insert(m_syncingDoc, m_watcher.future());
+    }
+    auto *watcher = new QFutureWatcher<Outcome>(QCoreApplication::instance());
+    connect(watcher, &QFutureWatcher<Outcome>::finished, watcher, [watcher, path = m_syncingPath, input = m_input, doc = m_syncingDoc]() {
+        const GDocs::SyncResult r = watcher->result().result;
+        if (r.ok && r.noteChanged) {
+            writeResult(path, input, r.text);
+        }
+        s_leftRunning.remove(doc);
+        watcher->deleteLater();
+    });
+    watcher->setFuture(m_watcher.future());
+}
+
+void GoogleDocLink::writeResult(const QString &notePath, const QString &input, const QString &result)
+{
+    const QString path = notePath.startsWith(u"file:"_s) ? QUrl(notePath).toLocalFile() : notePath;
+    QString disk;
+    if (path.isEmpty() || result.isEmpty() || NoteIO::read(path, &disk) != NoteIO::Status::Ok) {
+        return;
+    }
+    const FrontMatter::Split parts = FrontMatter::split(disk);
+    if (GDocs::linkOf(parts.body).value(u"docId"_s) != GDocs::linkOf(input).value(u"docId"_s)) {
+        return; // unlinked, or linked to another Doc, meanwhile
+    }
+    if (Review::split(parts.body).body != Review::split(result).body) {
+        NoteHistory::Options options;
+        options.reason = QString::fromLatin1(NoteHistory::Reason::GoogleDocs);
+        NoteHistory::snapshotFile(path, options);
+    }
+    if (NoteIO::write(path, FrontMatter::join(parts.raw, GDocs::rebaseResult(input, result, parts.body)))) {
+        Q_EMIT NoteMetadata::instance()->notesRewritten({QUrl::fromLocalFile(path)}); // an editor that has it shows it
+    }
+}
+
+void GoogleDocLink::writeDeferred()
+{
+    if (!m_deferredResult.isEmpty()) {
+        writeResult(m_notePath, std::exchange(m_deferredInput, {}), std::exchange(m_deferredResult, {}));
     }
 }
 
@@ -124,8 +172,16 @@ void GoogleDocLink::setNotePath(const QString &path)
     if (m_notePath == path) {
         return;
     }
+    const auto local = [](const QString &p) {
+        return p.startsWith(u"file:"_s) ? QUrl(p).toLocalFile() : p;
+    };
+    const bool renamed = !m_notePath.isEmpty() && !QFileInfo::exists(local(m_notePath)) && QFileInfo::exists(local(path));
+    if (!renamed) {
+        writeDeferred(); // another note
+    } else if (m_syncingPath == m_notePath) {
+        m_syncingPath = path;
+    }
     m_notePath = path;
-    m_deferredResult.clear();
     m_publishWhenLoaded = false;
     m_status = u"idle"_s;
     m_error.clear();
@@ -324,6 +380,7 @@ void GoogleDocLink::start(bool publishing)
     m_busy = true;
     m_publishing = publishing;
     m_input = noteText();
+    m_syncingPath = m_notePath;
     m_syncingDoc = publishing ? QString() : m_docId;
     setState(u"syncing"_s, {});
     GDocs::Api *shared = s_override ? s_override : fakeFromEnvironment();
@@ -425,6 +482,19 @@ void GoogleDocLink::finished()
     m_busy = false;
     const Outcome outcome = m_watcher.result();
     const GDocs::SyncResult &r = outcome.result;
+    if (m_notePath != m_syncingPath) {
+        // Another note was opened meanwhile: the result belongs to the first one, in its file.
+        m_publishing = false;
+        if (r.ok && r.noteChanged) {
+            writeResult(m_syncingPath, m_input, r.text);
+        }
+        setState(u"idle"_s, {});
+        refresh();
+        if (m_linked) {
+            m_soon.start(0);
+        }
+        return;
+    }
     if (!r.ok && r.error.status == 429) {
         setState(u"pending"_s, {});
         m_soon.start(20000);

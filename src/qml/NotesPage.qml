@@ -420,6 +420,8 @@ Kirigami.ScrollablePage {
                 pageNotesModel.deleteFolder(fileUrl);
 
                 if (isInsideFolder(activePath)) {
+                    const page = root._window.findPage("RichEditPage") ?? root._window.findPage("RawEditPage");
+                    if (page) page.discard = true;
                     NavigationController.notePath = '';
                 }
             } else {
@@ -432,6 +434,8 @@ Kirigami.ScrollablePage {
                 pageNotesModel.deleteNote(fileUrl);
 
                 if (isCurrentNote) {
+                    const page = root._window.findPage("RichEditPage") ?? root._window.findPage("RawEditPage");
+                    if (page) page.discard = true;
                     NavigationController.notePath = '';
                 }
             }

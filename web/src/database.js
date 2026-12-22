@@ -150,7 +150,12 @@ function parseBlockAt(lines, i) {
     const rows = [];
     while (end < lines.length && ROW_RE.test(lines[end])) {
         const cells = splitRow(lines[end]);
-        rows.push(columns.map((c, k) => normalizeCell(c.type, cells[k] ?? '')));
+        const row = columns.map((c, k) => normalizeCell(c.type, cells[k] ?? ''));
+        // More cells than columns (a "|" typed by hand, not written "\\|"): they stay, in the last text column.
+        const more = cells.slice(columns.length).filter(Boolean);
+        const last = columns.findLastIndex((c) => c.type === 'text');
+        if (more.length && last >= 0) row[last] = [row[last], ...more].filter(Boolean).join(' | ');
+        rows.push(row);
         end += 1;
     }
     const extra = {};

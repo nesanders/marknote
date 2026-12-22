@@ -99,6 +99,9 @@ private:
     /// Puts a sync's result on top of the note as it is now (rebased if it changed since @p input).
     CommandManager::ReplaceResult applyResult(const QString &input, const QString &result, const QSharedPointer<MD::Document> &parsed, bool &rebased);
     void applyDeferred();
+    /// Puts a result into a note's file, when the note is not open here any more.
+    static void writeResult(const QString &notePath, const QString &input, const QString &result);
+    void writeDeferred();
     void writeTrace(const GDocs::SyncResult &r, const QString &status, bool rebased);
     void setState(const QString &status, const QString &error);
     QString noteText() const;
@@ -131,6 +134,7 @@ private:
         QSharedPointer<MD::Document> parsed;
     };
     QFutureWatcher<Outcome> m_watcher;
+    QString m_syncingPath; ///< the note the running sync is for
     QString m_syncingDoc; ///< the Doc the running sync is for
     /// Syncs still running when their link (its editor) was closed, by Doc: closing does
     /// not wait for Google, but no other sync of that Doc starts until it is through.

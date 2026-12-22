@@ -58,6 +58,46 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount({}), 0);
     }
 
+    // Notebooks made and removed by something else (a sync, a file manager).
+    void testChangesFromOutside()
+    {
+        NoteBooksModel model;
+        model.setStoragePath(dir);
+        auto tester = new QAbstractItemModelTester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        tester->setUseFetchMore(false);
+        model.addNoteBook(u"B"_s, u"none"_s, u"#3f3f3f"_s);
+        const auto names = [&model]() {
+            QStringList out;
+            for (int i = 0; i < model.rowCount({}); ++i) {
+                out << model.data(model.index(i, 0), NoteBooksModel::Role::Name).toString();
+            }
+            return out;
+        };
+        QCOMPARE(names(), QStringList{u"B"_s});
+        QVERIFY(QDir(dir).mkdir(u"A"_s) && QDir(dir).mkdir(u"C"_s));
+        QCOMPARE(names(), QStringList{u"B"_s}); // no row without a signal
+        QTRY_COMPARE(names(), (QStringList{u"A"_s, u"B"_s, u"C"_s}));
+        // One added here right after another one outside.
+        QVERIFY(QDir(dir).mkdir(u"D"_s));
+        model.addNoteBook(u"E"_s, u"none"_s, u"#3f3f3f"_s);
+        QCOMPARE(names(), (QStringList{u"A"_s, u"B"_s, u"C"_s, u"D"_s, u"E"_s}));
+        QVERIFY(QDir(dir + u"/A"_s).removeRecursively());
+        QVERIFY(!model.data(model.index(0, 0), NoteBooksModel::Role::Name).isNull());
+        QTRY_COMPARE(names(), (QStringList{u"B"_s, u"C"_s, u"D"_s, u"E"_s}));
+        // The number of notes, counted once for all that is written.
+        QSignalSpy counted(&model, &QAbstractItemModel::dataChanged);
+        for (int i = 0; i < 20; ++i) {
+            QFile f(dir + u"/B/Note %1.md"_s.arg(i));
+            QVERIFY(f.open(QFile::WriteOnly));
+            QTest::qWait(5);
+        }
+        QTRY_COMPARE(model.data(model.index(0, 0), NoteBooksModel::Role::NoteCount).toInt(), 20);
+        QTRY_VERIFY(!counted.isEmpty());
+        QTest::qWait(1200);
+        QVERIFY(counted.size() <= 2);
+        QDir(dir).removeRecursively();
+    }
+
 private:
     QString dir;
 };

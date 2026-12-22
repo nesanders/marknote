@@ -572,8 +572,13 @@ QString plain(const QString &s)
 Data readData(const QString &text)
 {
     const QList<Line> ls = lines(text);
+    int last = int(ls.size()) - 1;
+    while (last >= 0 && ls.at(last).text.trimmed().isEmpty()) {
+        --last;
+    }
     for (int i = ls.size() - 1; i >= 0; --i) {
-        if (ls.at(i).code) {
+        // The last line is the data line also below a code fence that is not closed.
+        if (ls.at(i).code && i != last) {
             continue;
         }
         const auto m = dataRe().match(ls.at(i).text);

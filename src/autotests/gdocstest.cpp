@@ -7,6 +7,7 @@
 #include "../gdocs/gdocssync.h"
 #include "../reviewblock.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -162,6 +163,41 @@ class GDocsTest : public QObject
     }
 
 private Q_SLOTS:
+    // Very different long texts: in seconds, with little memory, and still by parts.
+    // (The trace of all steps took gigabytes: a few pages deleted from a linked note.)
+    void diffOfVeryDifferentTexts()
+    {
+        const auto para = [](int n, const QString &what) {
+            return u"Paragraph %1 %2 "_s.arg(n).arg(what).repeated(6) + u'\n';
+        };
+        QStringList was;
+        QStringList is;
+        for (int n = 0; n < 300; ++n) {
+            was << para(n, u"as it was"_s);
+            is << (n % 50 == 0 ? para(n, u"as it was"_s) : para(n * 7, u"written anew, in other words"_s));
+        }
+        const QString old = was.join(u'\n');
+        const QString now = is.join(u'\n');
+        QString reversed = old;
+        std::reverse(reversed.begin(), reversed.end());
+        QElapsedTimer timer;
+        timer.start();
+        for (const auto &[a, b] : {std::pair(old, now), std::pair(old, u"hello\n"_s), std::pair(u"hello\n"_s, old), std::pair(old, reversed)}) {
+            for (const bool words : {false, true}) {
+                const QList<Hunk> h = diff(a, b, words);
+                QCOMPARE(patch(a, h), b);
+                for (int i = 1; i < h.size(); ++i) {
+                    QVERIFY(h.at(i - 1).to < h.at(i).from);
+                }
+            }
+        }
+        QVERIFY2(timer.elapsed() < 30000, qPrintable(QString::number(timer.elapsed())));
+        const int at = int(old.indexOf(para(100, u"as it was"_s)));
+        for (const Hunk &h : diff(old, now)) {
+            QVERIFY(h.to <= at + 5 || h.from >= at + 40);
+        }
+    }
+
     void diffRoundTrips()
     {
         const QList<QPair<QString, QString>> pairs{{u""_s, u""_s},

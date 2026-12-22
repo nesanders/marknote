@@ -34,6 +34,8 @@ Kirigami.Page {
     // unlock form instead of the (empty) editor.
     readonly property bool noteLocked: Vaults.revision >= 0 && root.noteFullPath.toString().length > 0 && Vaults.isLocked(root.noteFullPath)
     property bool saved: true
+    /// The note was deleted: what the editor still holds goes with it.
+    property bool discard: false
     property bool canFitToolbar: true
 
     readonly property alias copyMessage: copyMessage
@@ -124,29 +126,71 @@ Kirigami.Page {
         }
     }
 
+    /// Why the note could not be written, while that is so. Tried again until it works.
+    property string saveError: ""
+    /// When the first edit not saved yet was made.
+    property double unsavedSince: 0
+
     /// Write the open note now, including text still being typed.
-    function saveNow(): void {
+    function saveNow(): bool {
         const area = root["activeTextArea"];
         if (area && typeof area.flushTimer === "function") {
             area.flushTimer();
         }
+        autosave.stop();
+        // (To the file it was loaded from: the page can outlive the note it edits.)
         if (root.document && root.document.fileUrl.toString().length > 0) {
-            root.document.saveAs(root.document.fileUrl);
-            root.saved = true;
+            root.saved = root.document.saveAs(root.document.fileUrl);
         }
+        root.unsavedSince = 0;
+        if (root.saved) {
+            root.saveError = "";
+        }
+        return root.saved;
+    }
+
+    /// The note was changed: save it once there is a pause, or after a while without one.
+    function edited(): void {
+        root.saved = false;
+        const now = Date.now();
+        if (root.unsavedSince === 0) {
+            root.unsavedSince = now;
+        }
+        autosave.interval = Math.max(1, Math.min(1000, root.unsavedSince + 10000 - now));
+        autosave.restart();
+    }
+
+    /// The page goes, or shows another note: nothing of this one is left behind.
+    function leaveNote(): void {
+        if (!root.discard && !root.saveNow() && typeof root.document.keepUnsaved === "function") {
+            root.document.keepUnsaved();
+        }
+        root.saveError = "";
+    }
+
+    Timer {
+        id: autosave
+        interval: 1000
+        onTriggered: root.saveNow()
+    }
+
+    Timer {
+        interval: 5000
+        repeat: true
+        running: root.saveError.length > 0
+        onTriggered: root.saveNow()
     }
 
     function loadNote(): void {
         if (!root.visible){
             return;
         }
-        if (root.oldPath.length > 0 && !saved) {
-            root.document.saveAs(root.oldPath);
+        if (root.oldPath.length > 0) {
+            root.leaveNote();
         }
         if (root.noteFullPath.toString().length > 0) {
-
             root.document.load(root.noteFullPath);
-
+            root.discard = false;
             root.saved = true;
         }
 
@@ -180,8 +224,7 @@ Kirigami.Page {
     function openReplace(): void {
         if (!NavigationController.sourceMode && !root.replacesInPlace) {
             root.forceActiveFocus();
-            root.document.saveAs(root.noteFullPath);
-            root.saved = true;
+            root.saveNow();
             NavigationController.openReplaceOnSourceMode = true;
             if (searchField && searchField.text.length > 0) {
                 NavigationController.initialSearchText = searchField.text;
@@ -448,7 +491,7 @@ Kirigami.Page {
                 display: AbstractButton.IconOnly
 
                 onClicked: {
-                    root.document.saveAs(root.noteFullPath)
+                    root.saveNow();
                     NavigationController.sourceMode = !NavigationController.sourceMode
                 }
             }
@@ -846,6 +889,14 @@ Kirigami.Page {
     contentItem: ColumnLayout {
         spacing: 0
         Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.smallSpacing
+            Layout.rightMargin: root.supportsToc ? Kirigami.Units.gridUnit * 2.5 : Kirigami.Units.smallSpacing
+            visible: root.saveError.length > 0 && !root.noteLocked
+            type: Kirigami.MessageType.Error
+            text: KI18n.i18nc("@info %1 the reason", "This note is not saved: %1 Trying again every few seconds; your text stays here meanwhile.", root.saveError)
+        }
+        Kirigami.InlineMessage {
             id: syncBanner
             Layout.fillWidth: true
             Layout.margins: Kirigami.Units.smallSpacing
@@ -1033,10 +1084,7 @@ Kirigami.Page {
         target: SyncManager
         // Sync reads files from disk: write pending edits first…
         function onAboutToSync(notebookPath: string): void {
-            if (!root.saved && root.document && root.noteFullPath.toString().length > 0) {
-                root.document.saveAs(root.noteFullPath);
-                root.saved = true;
-            }
+            root.saveNow(); // with the text still being typed
         }
         // …and show what it brought in (merged with edits typed meanwhile).
         function onFilesChanged(fileUrls: list<url>, filePaths: list<string>): void {
@@ -1049,6 +1097,9 @@ Kirigami.Page {
     Connections {
         target: root.document
         ignoreUnknownSignals: true
+        function onError(message: string): void {
+            root.saveError = message.length > 0 ? message : KI18n.i18nc("@info", "The file could not be written.");
+        }
         function onExternalChangesMerged(conflictCopy: string): void {
             if (conflictCopy.length > 0) {
                 const name = conflictCopy.split("/").pop().replace(/\.md$/, "");
@@ -1064,10 +1115,7 @@ Kirigami.Page {
     Connections {
         target: NoteMetadata
         function onAboutToRewriteNotes(): void {
-            if (!root.saved && root.document && root.noteFullPath.toString().length > 0) {
-                root.document.saveAs(root.noteFullPath);
-                root.saved = true;
-            }
+            root.saveNow(); // with the text still being typed
         }
         function onNotesRewritten(notes: list<url>): void {
             root.rewrittenNotes = notes.map(u => u.toString());

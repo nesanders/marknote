@@ -145,6 +145,17 @@ follows the same rules:
 - If a sync changes the open note while it has typing that is not saved yet,
   the changes are merged into the editor as one undo step. If they overlap,
   the typing stays and the version on disk is saved as a separate note.
+- The editor knows what the note's file held when it last read or wrote it. If a
+  save finds something else there (a sync still running, another program), it
+  merges first, by the same rules. It never writes over it. A note opened again
+  after its file changed is read again.
+- Typing is saved after a pause of a second, or after 10 seconds without one,
+  and at once when the note, the notebook or the app is left. If the file cannot
+  be written, the note says so and tries again every 5 seconds. If it is left
+  before that works, its text goes into Version History.
+- A Google Doc sync whose note was closed or left before it finished writes its
+  result into that note's file. Without it, the next sync would take what was
+  sent for the Doc's own text and add it again.
 - A Google Docs link rewrites the note only when its text or link data changes,
   not when only the Doc's revision or sync time does.
 

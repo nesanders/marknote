@@ -543,7 +543,28 @@ QVariantMap TreeItem::data() const
 
 MDOptions::ElementType TreeItem::type() const
 {
-    return data()[u"type"_s].value<MDOptions::ElementType>();
+    // Not data(): that renders the block to HTML and Markdown, and stats the note's folder.
+    if (!m_item) {
+        return MDOptions::ElementType(0);
+    }
+    switch (m_item->type()) {
+    case MD::ItemType::Heading:
+        return MDOptions::ElementType::Heading;
+    case MD::ItemType::Paragraph:
+        return MDOptions::ElementType::Paragraph;
+    case MD::ItemType::Blockquote:
+        return MDOptions::ElementType::Blockquote;
+    case MD::ItemType::ListItem:
+        return MDOptions::ElementType::ListItem;
+    case MD::ItemType::List:
+        return MDOptions::ElementType::List;
+    case MD::ItemType::Code:
+        return MDOptions::ElementType::Code;
+    case MD::ItemType::Table:
+        return MDOptions::ElementType::Table;
+    default:
+        return data()[u"type"_s].value<MDOptions::ElementType>();
+    }
 }
 
 TreeItem *TreeItem::parent()

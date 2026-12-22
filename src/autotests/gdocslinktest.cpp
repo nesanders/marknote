@@ -6,6 +6,7 @@
 #include "../gdocs/gdocslink.h"
 #include "../gdocs/gdocssync.h"
 #include "../mdtreemodel/mdtreemodel.h"
+#include "../notehistory.h"
 #include "../reviewblock.h"
 
 #include <QElapsedTimer>
@@ -25,13 +26,14 @@ public:
     std::atomic<int> gets = 0;
     std::atomic<int> threads = 0;
     std::atomic<bool> overlapped = false;
+    int delay = 800; ///< ms
     std::optional<QJsonObject> get(const QString &docId, GDocs::ApiError *error) override
     {
         if (++threads > 1) {
             overlapped = true;
         }
         ++gets;
-        QThread::msleep(800);
+        QThread::msleep(delay);
         --threads;
         return FakeApi::get(docId, error);
     }
@@ -348,6 +350,82 @@ private Q_SLOTS:
         QCOMPARE(api.text(docId), u"Plan\nOne and more.\n"_s);
         QVERIFY(Review::split(n.model.toMarkdown()).body.contains(u"One and more."_s));
         link->setActive(false);
+        link.reset();
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
+    // Another note opened while the sync runs, or the note closed: the result goes into the note it
+    // is for (its file). Never into the one that is open, and never nowhere: the next sync would
+    // take what was sent for the Doc's own text, and add it again.
+    void resultGoesToItsNote_data()
+    {
+        QTest::addColumn<bool>("close");
+        QTest::addColumn<bool>("publish");
+        QTest::newRow("publish, other note opened") << false << true;
+        QTest::newRow("publish, closed") << true << true;
+        QTest::newRow("sync, other note opened") << false << false;
+        QTest::newRow("sync, closed") << true << false;
+    }
+
+    void resultGoesToItsNote()
+    {
+        QFETCH(bool, close);
+        QFETCH(bool, publish);
+        SlowApi api;
+        api.delay = 150;
+        GoogleDocLink::setApiOverride(&api);
+        QTemporaryDir dir;
+        NoteHistory::setStoreRoot(dir.filePath(u"history"_s));
+        const QString path = dir.filePath(u"plan.md"_s);
+        const QString other = dir.filePath(u"other.md"_s);
+        QString md = u"# Plan\n\nOne.\n"_s;
+        if (!publish) {
+            md = published(md, api);
+            md.replace(md.indexOf(u"One."_s), 4, u"One and more."_s);
+        }
+        const QString before = GDocs::linkOf(md).value(u"revision"_s).toString();
+        const auto write = [](const QString &file, const QString &text) {
+            QFile f(file);
+            QVERIFY(f.open(QFile::WriteOnly));
+            f.write(text.toUtf8());
+        };
+        const auto read = [](const QString &file) {
+            QFile f(file);
+            return f.open(QFile::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        write(path, u"---\nid: 01A\n---\n\n"_s + md);
+        write(other, u"# Other\n"_s);
+        Note n(md);
+        Note o(u"# Other\n"_s);
+        auto link = std::make_unique<GoogleDocLink>();
+        link->setCommandManager(&n.manager);
+        link->setModel(&n.model);
+        link->setNotePath(path);
+        link->setTitle(u"Plan"_s);
+        if (publish) {
+            link->publish();
+        } else {
+            link->syncNow();
+        }
+        QVERIFY(link->busy());
+        if (close) {
+            link.reset();
+        } else {
+            link->setNotePath(other);
+            link->setCommandManager(&o.manager);
+            link->setModel(&o.model);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(read(path).contains(u"docId"_s) && (publish || GDocs::linkOf(read(path)).value(u"revision"_s).toString() != before), 15000);
+        QVERIFY(read(path).startsWith(u"---\nid: 01A\n---\n\n# Plan\n\nOne"_s));
+        QCOMPARE(read(other), u"# Other\n"_s);
+        QCOMPARE(o.model.toMarkdown(), u"# Other\n"_s);
+        // The next sync from the file has nothing to add on either side.
+        const QString docId = GDocs::linkOf(read(path)).value(u"docId"_s).toString();
+        const QString text = api.text(docId);
+        const GDocs::SyncResult again = GDocs::syncNote(read(path).mid(read(path).indexOf(u"# Plan"_s)), api);
+        QVERIFY(again.ok);
+        QVERIFY(!again.docChanged);
+        QCOMPARE(api.text(docId), text);
         link.reset();
         GoogleDocLink::setApiOverride(nullptr);
     }

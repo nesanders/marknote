@@ -119,22 +119,6 @@ EditPage {
         }
     }
 
-    Timer {
-        id: saveTimer
-        repeat: false
-        interval: 1000
-        onTriggered: {
-            if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-                root.activeTextArea.flushTimer();
-            }
-            // The page can outlive the note it edits. Save to the file the model was loaded from.
-            if (root.document.fileUrl.toString().length > 0) {
-                root.document.saveAs(root.document.fileUrl);
-                root.saved = true;
-            }
-        }
-    }
-
     // Comments and suggested edits (docs/review.md): the review panel lives
     // in the block view; its actions start here.
     Component.onCompleted: EditorActions.reviewPage = root
@@ -175,13 +159,11 @@ EditPage {
     Connections {
         target: CommandManager
         function onCanUndoChanged() {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
         }
         // Every edit, not only the first one, schedules a save.
         function onContentChanged() {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
         }
         function onInternalLinkActivated(noteName) {
             root.openNoteByName(noteName);
@@ -194,12 +176,8 @@ EditPage {
         if (EditorActions.reviewPage === root) {
             EditorActions.reviewPage = null;
         }
-        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-            root.activeTextArea.flushTimer();
-        }
-        if (!root.saved && root.document.fileUrl.toString().length > 0) {
-            root.document.saveAs(root.document.fileUrl);
-            root.saved = true;
+        if (!root.saved) {
+            root.leaveNote();
         }
     }
 
@@ -431,13 +409,7 @@ EditPage {
 
     function createSubPageAndLink(title: string): void {
         // This note is saved first, so it and its new sub-pages folder agree.
-        if (root.activeTextArea && typeof root.activeTextArea.flushTimer === "function") {
-            root.activeTextArea.flushTimer();
-        }
-        if (root.document.fileUrl.toString().length > 0) {
-            root.document.saveAs(root.document.fileUrl);
-            root.saved = true;
-        }
+        root.saveNow();
         if (notesSearchModel.path !== NavigationController.notebookPath) {
             notesSearchModel.path = NavigationController.notebookPath;
         }
@@ -1130,8 +1102,7 @@ EditPage {
             }
         }
         function onTextChanged(): void {
-            root.saved = false;
-            saveTimer.restart();
+            root.edited();
             if (root.activeTextArea) {
                 // (The caret moved before the text changed: both are current here.)
                 root.completeEmoji(root.activeTextArea, root.activeTextArea.length);

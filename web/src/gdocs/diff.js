@@ -11,23 +11,39 @@
  * never splice parts of words.
  */
 export function diff(a, b, { words = false } = {}) {
-    const ta = words ? tokens(a) : [...a].flatMap((c) => (c.length > 1 ? [...c.split('')] : [c]));
-    const tb = words ? tokens(b) : [...b].flatMap((c) => (c.length > 1 ? [...c.split('')] : [c]));
+    const split = (s) => (words ? tokens(s) : s.split(''));
+    const ta = split(a);
+    const tb = split(b);
     const offA = offsets(ta);
-    const offB = offsets(tb);
-    return myers(ta, tb).map((h) => ({ from: offA[h.from], to: offA[h.to], text: tb.slice(h.bFrom, h.bTo).join('') }));
+    let far = false;
+    const hunks = myers(ta, tb, () => (far = true));
+    if (!far) return hunks.map((h) => ({ from: offA[h.from], to: offA[h.to], text: tb.slice(h.bFrom, h.bTo).join('') }));
+    // Very different texts: by lines first, then inside each run of changed lines.
+    const la = lines(a);
+    const lb = lines(b);
+    const offL = offsets(la);
+    return myers(la, lb).flatMap((l) => {
+        const fa = split(la.slice(l.from, l.to).join(''));
+        const fb = split(lb.slice(l.bFrom, l.bTo).join(''));
+        const offF = offsets(fa);
+        return myers(fa, fb).map((h) => ({ from: offL[l.from] + offF[h.from], to: offL[l.from] + offF[h.to], text: fb.slice(h.bFrom, h.bTo).join('') }));
+    });
 }
 
 const TOKEN = /[\p{L}\p{N}_]+|[ \t]+|[\s\S]/gu;
 const tokens = (s) => s.match(TOKEN) ?? [];
+const lines = (s) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 function offsets(t) {
     const o = [0];
     for (const x of t) o.push(o[o.length - 1] + x.length);
     return o;
 }
 
-/** Myers on arrays: hunks {from, to, bFrom, bTo} in token indices. */
-export function myers(A0, B0) {
+// More edits than this: too far apart to compare token by token (the trace grows with their square).
+const MAX_EDITS = 3000;
+
+/** Myers on arrays: hunks {from, to, bFrom, bTo} in token indices. tooFar is called when it gives up: one hunk for everything between the common ends. */
+export function myers(A0, B0, tooFar = () => {}) {
     let pre = 0;
     while (pre < A0.length && pre < B0.length && A0[pre] === B0[pre]) ++pre;
     let suf = 0;
@@ -35,7 +51,8 @@ export function myers(A0, B0) {
     const A = A0.slice(pre, A0.length - suf);
     const B = B0.slice(pre, B0.length - suf);
     if (!A.length && !B.length) return [];
-    if (!A.length || !B.length || A.length * B.length > 4e7) return [{ from: pre, to: pre + A.length, bFrom: pre, bTo: pre + B.length }];
+    const whole = [{ from: pre, to: pre + A.length, bFrom: pre, bTo: pre + B.length }];
+    if (!A.length || !B.length) return whole;
     const n = A.length;
     const m = B.length;
     const max = n + m;
@@ -43,7 +60,12 @@ export function myers(A0, B0) {
     const trace = [];
     let found = false;
     for (let d = 0; d <= max && !found; ++d) {
-        trace.push(v.slice());
+        if (d > MAX_EDITS) {
+            tooFar();
+            return whole;
+        }
+        // Only the diagonals step d reads: k from -d-1 to d+1.
+        trace.push(v.slice(Math.max(0, max - d - 1), max + d + 2));
         for (let k = -d; k <= d; k += 2) {
             let x = k === -d || (k !== d && v[max + k - 1] < v[max + k + 1]) ? v[max + k + 1] : v[max + k - 1] + 1;
             let y = x - k;
@@ -63,9 +85,10 @@ export function myers(A0, B0) {
     let y = m;
     for (let d = trace.length - 1; d > 0; --d) {
         const vv = trace[d];
+        const mid = max - Math.max(0, max - d - 1);
         const k = x - y;
-        const prevK = k === -d || (k !== d && vv[max + k - 1] < vv[max + k + 1]) ? k + 1 : k - 1;
-        const px = vv[max + prevK];
+        const prevK = k === -d || (k !== d && vv[mid + k - 1] < vv[mid + k + 1]) ? k + 1 : k - 1;
+        const px = vv[mid + prevK];
         const py = px - prevK;
         while (x > px && y > py) {
             ops.push('e');

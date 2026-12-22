@@ -7,6 +7,8 @@
 #include <QAbstractListModel>
 #include <QDir>
 #include <QFileSystemWatcher>
+#include <QSet>
+#include <QTimer>
 #include <QQmlEngine>
 
 class NoteBooksModel : public QAbstractListModel
@@ -50,8 +52,15 @@ Q_SIGNALS:
 
 private:
     QModelIndex indexForPath(const QString &path) const;
+    QStringList namesOnDisk() const;
+    QString pathOf(int row) const;
+    /// Notebooks added or removed by something else (another program, a sync): show them as they are.
+    void checkNames();
+    QStringList m_names; ///< the rows
     std::optional<QDir> m_directory;
     QFileSystemWatcher m_watcher;
+    QTimer m_countTimer;
+    QSet<QString> m_changed;
     QString m_storagePath;
     void updateWatches();
 };

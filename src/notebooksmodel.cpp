@@ -27,12 +27,29 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
         if (!m_directory) {
             return;
         }
-        const auto entries = m_directory->entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot);
-        for (int i = 0; i < entries.count(); ++i) {
-            if (path.startsWith(QDir::cleanPath(entries.at(i).filePath()) + u'/')) {
+        for (int i = 0; i < m_names.count(); ++i) {
+            if (path.startsWith(pathOf(i) + u'/')) {
                 const auto idx = index(i, 0);
                 Q_EMIT dataChanged(idx, idx, {Role::NoteCount});
                 break;
+            }
+        }
+    });
+
+    // Counting walks the whole notebook: once for all the folders a sync changes.
+    m_countTimer.setSingleShot(true);
+    m_countTimer.setInterval(1000);
+    connect(&m_countTimer, &QTimer::timeout, this, [this]() {
+        const QSet<QString> changed = std::exchange(m_changed, {});
+        checkNames();
+        for (int i = 0; i < m_names.count(); ++i) {
+            const QString notebookPath = pathOf(i);
+            for (const QString &path : changed) {
+                if (path == notebookPath || path.startsWith(notebookPath + u'/')) {
+                    const auto idx = index(i, 0);
+                    Q_EMIT dataChanged(idx, idx, {Role::NoteCount});
+                    break;
+                }
             }
         }
     });
@@ -53,31 +70,44 @@ NoteBooksModel::NoteBooksModel(QObject *parent)
             }
         }
 
-        // Identify the parent notebook and trigger a UI refresh for its NoteCount
-        const auto entries = m_directory->entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot);
-        for (int i = 0; i < entries.count(); ++i) {
-            QString notebookPath = QDir::cleanPath(entries.at(i).filePath());
-
-            // Match the exact notebook directory, or any nested subdirectory within it
-            if (cleanChangedPath == notebookPath || cleanChangedPath.startsWith(notebookPath + u'/')) {
-                const auto idx = index(i, 0);
-                Q_EMIT dataChanged(idx, idx, {Role::NoteCount});
-                break;
-            }
+        m_changed.insert(cleanChangedPath);
+        if (!m_countTimer.isActive()) {
+            m_countTimer.start();
         }
     });
 }
 
 int NoteBooksModel::rowCount(const QModelIndex &index) const
 {
-    return index.isValid() || !m_directory ? 0 : m_directory->entryList(QDir::AllDirs | QDir::NoDotAndDotDot).count();
+    return index.isValid() ? 0 : int(m_names.count());
+}
+
+QStringList NoteBooksModel::namesOnDisk() const
+{
+    return m_directory ? m_directory->entryList(QDir::AllDirs | QDir::NoDotAndDotDot) : QStringList();
+}
+
+QString NoteBooksModel::pathOf(int row) const
+{
+    return QDir::cleanPath(m_directory->path() + u'/' + m_names.at(row));
+}
+
+void NoteBooksModel::checkNames()
+{
+    if (const QStringList names = namesOnDisk(); names != m_names) {
+        beginResetModel();
+        m_names = names;
+        endResetModel();
+    }
 }
 
 QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
 {
-    Q_ASSERT(m_directory);
+    if (!m_directory || index.row() < 0 || index.row() >= m_names.count()) {
+        return {};
+    }
 
-    const auto entry = m_directory->entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot).at(index.row());
+    const QFileInfo entry(pathOf(index.row()));
 
     switch (role) {
     case Role::Path:
@@ -116,7 +146,7 @@ QVariant NoteBooksModel::data(const QModelIndex &index, int role) const
 
     case Role::Name:
     case Qt::DisplayRole:
-        return m_directory->entryList(QDir::AllDirs | QDir::NoDotAndDotDot).at(index.row());
+        return m_names.at(index.row());
     }
 
     return {};
@@ -137,19 +167,15 @@ QString NoteBooksModel::addNoteBook(const QString &name, const QString &icon, co
 {
     Q_ASSERT(m_directory);
 
-    const QStringList currentDirs = m_directory->entryList(QDir::AllDirs | QDir::NoDotAndDotDot);
-    int insertRow = currentDirs.count();
-
-    for (int i = 0; i < currentDirs.count(); ++i) {
-        if (QString::compare(name, currentDirs.at(i), Qt::CaseInsensitive) < 0) {
-            insertRow = i;
-            break;
-        }
+    checkNames();
+    m_directory->mkdir(name);
+    const QStringList names = namesOnDisk();
+    const int row = int(names.indexOf(name));
+    const bool added = row >= 0 && !m_names.contains(name);
+    if (added) {
+        beginInsertRows(QModelIndex(), row, row);
     }
 
-    beginInsertRows(QModelIndex(), insertRow, insertRow);
-
-    m_directory->mkdir(name);
     m_watcher.addPath(QDir::cleanPath(m_directory->path() + u'/' + name));
     const QString dotDirectory = QDir::cleanPath(m_directory->path() + u'/' + name + u"/.directory"_s);
 
@@ -159,7 +185,10 @@ QString NoteBooksModel::addNoteBook(const QString &name, const QString &icon, co
     desktopEntry.writeEntry("X-MarkNote-Color", color);
     desktopFile.sync();
 
-    endInsertRows();
+    if (added) {
+        m_names = names;
+        endInsertRows();
+    }
 
     return QDir::cleanPath(m_directory->path() + u'/' + name);
 }
@@ -178,31 +207,17 @@ void NoteBooksModel::editNoteBook(const QString &path, const QString &name, cons
     desktopFile.sync();
 
     if (oldName != name) {
-        const QStringList currentDirs = m_directory->entryList(QDir::AllDirs | QDir::NoDotAndDotDot);
-        int oldIndex = currentDirs.indexOf(oldName);
-
-        if (oldIndex >= 0) {
-            QStringList simulatedDirs = currentDirs;
-            simulatedDirs.removeAt(oldIndex);
-
-            int newIndex = simulatedDirs.count();
-            for (int i = 0; i < simulatedDirs.count(); ++i) {
-                if (QString::compare(name, simulatedDirs.at(i), Qt::CaseInsensitive) < 0) {
-                    newIndex = i;
-                    break;
-                }
-            }
-
-            QDir dir(m_directory->path());
-
-            if (oldIndex != newIndex) {
-                int destIndex = newIndex > oldIndex ? newIndex + 1 : newIndex;
-
-                beginMoveRows(QModelIndex(), oldIndex, oldIndex, QModelIndex(), destIndex);
-                dir.rename(oldName, name);
+        checkNames();
+        const int oldIndex = int(m_names.indexOf(oldName));
+        if (oldIndex >= 0 && QDir(m_directory->path()).rename(oldName, name)) {
+            const QStringList names = namesOnDisk();
+            const int newIndex = int(names.indexOf(name));
+            if (newIndex != oldIndex) {
+                beginMoveRows(QModelIndex(), oldIndex, oldIndex, QModelIndex(), newIndex > oldIndex ? newIndex + 1 : newIndex);
+                m_names = names;
                 endMoveRows();
             } else {
-                dir.rename(oldName, name);
+                m_names = names;
             }
 
             m_watcher.removePath(path);
@@ -236,6 +251,7 @@ void NoteBooksModel::deleteNoteBook(const QString &path)
     QDir directory(path);
     // TODO(carl): Move to trash instead
     directory.removeRecursively();
+    m_names.removeAt(idx.row());
     endRemoveRows();
 }
 
@@ -354,17 +370,8 @@ QString NoteBooksModel::colorForPath(const QString &path) const
 
 QModelIndex NoteBooksModel::indexForPath(const QString &path) const
 {
-    const auto dirName = path.split(QLatin1Char('/')).constLast();
-    const auto entries = m_directory->entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot);
-    int i = 0;
-    for (const auto &entry : entries) {
-        if (entry.fileName() == dirName) {
-            return index(i, 0);
-        }
-        i++;
-    }
-
-    return {};
+    const int row = int(m_names.indexOf(path.split(QLatin1Char('/')).constLast()));
+    return row < 0 ? QModelIndex() : index(row, 0);
 }
 
 QString NoteBooksModel::storagePath() const
@@ -381,6 +388,7 @@ void NoteBooksModel::setStoragePath(const QString &storagePath)
     beginResetModel();
     m_directory = QDir(m_storagePath);
     m_directory->mkpath(QStringLiteral("."));
+    m_names = namesOnDisk();
     endResetModel();
     updateWatches();
     Q_EMIT storagePathChanged();

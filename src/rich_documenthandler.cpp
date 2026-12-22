@@ -7,6 +7,7 @@
 #include "rich_documenthandler.h"
 #include "asyncdocbuilder/asyncdocbuilder.h"
 #include "mdtreemodel/treeitem.h"
+#include "notehistory.h"
 #include "reviewblock.h"
 #include "commands/commandmanager.h"
 #include "crypto/vaults.h"
@@ -108,6 +109,17 @@ void RichDocumentHandler::load(const QUrl &fileUrl)
     m_fileUrl = fileUrl;
     Q_EMIT fileUrlChanged();
 
+    // Kept from before, but the file changed since: read it again. (Not if it holds an edit
+    // that could not be saved: the next save merges the two.)
+    QString disk;
+    if (MDTreeModel *kept = m_models.value(fileUrl); kept && m_diskBody.contains(fileUrl)
+        && NoteIO::read(fileUrl.toLocalFile(), &disk) == NoteIO::Status::Ok && FrontMatter::split(disk).body != m_diskBody.value(fileUrl)
+        && kept->toMarkdown() == m_savedMarkdown.value(fileUrl)) {
+        m_models.remove(fileUrl);
+        kept->deleteLater();
+        m_savedMarkdown.remove(fileUrl);
+        m_diskBody.remove(fileUrl);
+    }
     if (m_models.contains(fileUrl)) {
         m_mdTreeModel = m_models.value(fileUrl);
         Q_EMIT treeModelChanged();
@@ -124,10 +136,11 @@ void RichDocumentHandler::load(const QUrl &fileUrl)
             builder,
             &AsyncDocBuilder::documentReady,
             this,
-            [this, fileUrl](const AsyncDocBuilder::DocPointer &doc) {
+            [this, fileUrl](const AsyncDocBuilder::DocPointer &doc, const QString &body) {
                 if (MDTreeModel *model = m_models.value(fileUrl)) {
                     model->setDocument(doc);
                     m_savedMarkdown.insert(fileUrl, model->toMarkdown());
+                    m_diskBody.insert(fileUrl, body);
                 }
                 m_pendingLoads.remove(fileUrl);
             },
@@ -135,31 +148,57 @@ void RichDocumentHandler::load(const QUrl &fileUrl)
     }
 }
 
-void RichDocumentHandler::saveAs(const QUrl &fileUrl)
+bool RichDocumentHandler::saveAs(const QUrl &fileUrl)
 {
     const QUrl targetUrl = fileUrl.isEmpty() ? m_fileUrl : fileUrl;
+    MDTreeModel *model = m_models.value(targetUrl);
 
     // The placeholder model is empty until the parse finishes. Saving it would wipe the file.
-    if (m_pendingLoads.contains(targetUrl))
-        return;
+    if (!model || targetUrl.isEmpty() || m_pendingLoads.contains(targetUrl))
+        return true;
 
-    MDTreeModel *treeModelToSave = m_models.value(targetUrl);
+    // The serializer may reformat a note. Leave a note alone until it changes.
+    const QString markdown = model->toMarkdown();
+    if (m_savedMarkdown.contains(targetUrl) && m_savedMarkdown.value(targetUrl) == markdown)
+        return true;
 
-    if (treeModelToSave && !targetUrl.isEmpty()) {
-        // The serializer may reformat a note. Leave a note alone until it changes.
-        const QString markdown = treeModelToSave->toMarkdown();
-            if (m_savedMarkdown.contains(targetUrl) && m_savedMarkdown.value(targetUrl) == markdown)
-            return;
-
-        if (treeModelToSave->saveToFile(targetUrl)) {
-            m_savedMarkdown.insert(targetUrl, markdown);
-            if (targetUrl != m_fileUrl) {
-                m_fileUrl = targetUrl;
-                Q_EMIT fileUrlChanged();
-            }
-            return;
+    // The file is not what was loaded or saved last (a sync still running, another program):
+    // merge that in first, never write over it.
+    const QString path = targetUrl.toLocalFile();
+    QString disk;
+    if (targetUrl == m_fileUrl && m_diskBody.contains(targetUrl) && NoteIO::read(path, &disk) == NoteIO::Status::Ok
+        && FrontMatter::split(disk).body != m_diskBody.value(targetUrl)) {
+        if (mergeUnsaved())
+            return saveAs(targetUrl); // the merge (nothing to do when it was kept apart: saved already)
+        if (model->toMarkdown() == m_savedMarkdown.value(targetUrl)) {
+            reloadFiles({targetUrl}); // nothing of ours after all
+            return true;
         }
     }
+
+    QString writeError;
+    if (!model->saveToFile(path, &writeError)) {
+        Q_EMIT error(writeError);
+        return false;
+    }
+    m_savedMarkdown.insert(targetUrl, markdown);
+    m_diskBody.insert(targetUrl, FrontMatter::split(NoteIO::readText(path)).body);
+    if (targetUrl != m_fileUrl) {
+        m_fileUrl = targetUrl;
+        Q_EMIT fileUrlChanged();
+    }
+    return true;
+}
+
+void RichDocumentHandler::keepUnsaved()
+{
+    MDTreeModel *model = m_models.value(m_fileUrl);
+    if (!model || m_pendingLoads.contains(m_fileUrl) || m_savedMarkdown.value(m_fileUrl) == model->toMarkdown())
+        return;
+    QString disk;
+    const QString path = m_fileUrl.toLocalFile();
+    NoteIO::read(path, &disk);
+    NoteHistory::snapshot(path, FrontMatter::join(FrontMatter::split(disk).raw, model->toMarkdown()).toUtf8());
 }
 
 void RichDocumentHandler::updateFileUrl(const QUrl &newUrl)
@@ -171,6 +210,12 @@ void RichDocumentHandler::updateFileUrl(const QUrl &newUrl)
     if (m_models.contains(m_fileUrl)) {
         MDTreeModel *model = m_models.take(m_fileUrl);
         m_models.insert(newUrl, model);
+        if (m_savedMarkdown.contains(m_fileUrl)) {
+            m_savedMarkdown.insert(newUrl, m_savedMarkdown.take(m_fileUrl));
+        }
+        if (m_diskBody.contains(m_fileUrl)) {
+            m_diskBody.insert(newUrl, m_diskBody.take(m_fileUrl));
+        }
     } else if (m_mdTreeModel) {
         m_models.insert(newUrl, m_mdTreeModel);
     }
@@ -412,38 +457,65 @@ void RichDocumentHandler::setCommandManager(CommandManager *manager)
     }
 }
 
+/// A note's text as the block editor writes it.
+static QString asWritten(const QString &body, const QString &path)
+{
+    QString out;
+    QTextStream stream(&out);
+    MD::SerialiseHelper helper;
+    TreeItem::parseMarkdown(body, path)->write(stream, &helper);
+    return out;
+}
+
 bool RichDocumentHandler::mergeUnsaved()
 {
     if (m_fileUrl.isEmpty() || !m_mdTreeModel || m_pendingLoads.contains(m_fileUrl) || !m_savedMarkdown.contains(m_fileUrl)
         || m_models.value(m_fileUrl) != m_mdTreeModel) {
         return false;
     }
+    m_mdTreeModel->flushEdits(); // text typed since the last pause is only in the text field yet
     const QString base = m_savedMarkdown.value(m_fileUrl);
     const QString ours = m_mdTreeModel->toMarkdown();
-    if (ours == base) {
-        return false; // nothing unsaved: show the file as it is now
+    const bool unsaved = ours != base;
+    if (!unsaved && !m_mdTreeModel->focusedBlock()) {
+        return false; // nothing unsaved, not being edited: show the file as it is now
     }
     const QString path = m_fileUrl.toLocalFile();
     QString disk;
     if (NoteIO::read(path, &disk) != NoteIO::Status::Ok) {
         return false; // locked or gone
     }
-    const QString theirs = FrontMatter::split(disk).body;
+    // Written as the editor writes it: how a program formats Markdown is not a change.
+    const QString diskBody = FrontMatter::split(disk).body;
+    const QString theirs = asWritten(diskBody, path);
     if (theirs == base) {
+        m_diskBody.insert(m_fileUrl, diskBody);
         return true; // the text on disk did not change: keep editing
     }
     const TextMerge::Result merged = TextMerge::mergeNote(base, ours, theirs);
     if (merged.clean && m_commands && m_commands->model() == m_mdTreeModel) {
         const auto applied = m_commands->replaceNote(ours, merged.text, i18nc("@action undo", "Changes from Another Device"));
         if (applied == CommandManager::ReplaceResult::Applied) {
+            m_diskBody.insert(m_fileUrl, diskBody);
             m_savedMarkdown.insert(m_fileUrl, theirs); // what the file holds; the next save writes the merge
-            Q_EMIT externalChangesMerged({});
+            if (unsaved) {
+                Q_EMIT externalChangesMerged({});
+            } else {
+                m_savedMarkdown.insert(m_fileUrl, m_mdTreeModel->toMarkdown());
+            }
             return true;
         }
     }
+    if (!unsaved) {
+        return false; // the block with the caret itself changed
+    }
     // Overlapping edits: ours stay here, the version on disk becomes a separate note.
     const QString copy = keepDiskVersionAsCopy(path, disk);
+    if (copy.isEmpty()) {
+        NoteHistory::snapshotFile(path); // at least in Version History
+    }
     m_savedMarkdown.remove(m_fileUrl);
+    m_diskBody.insert(m_fileUrl, diskBody); // (it is in the copy)
     saveAs(m_fileUrl);
     Q_EMIT externalChangesMerged(copy);
     return true;
@@ -466,6 +538,7 @@ void RichDocumentHandler::reloadFiles(const QList<QUrl> &fileUrls)
             }
         }
         m_savedMarkdown.remove(url);
+        m_diskBody.remove(url);
         m_pendingLoads.remove(url);
     }
     if (current) {

@@ -471,6 +471,7 @@ Rectangle {
                 ListView {
                     id: childWrapper
 
+                    currentIndex: -1 // (see noteBlocks: a current item takes the focus)
                     width: parent.width
                     // Sliced: the view sits where its first shown item belongs.
                     y: childArea.outerView ? contentY - originY : 0

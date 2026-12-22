@@ -124,7 +124,7 @@ public:
 
     Q_INVOKABLE QString toMarkdown() const;
     Q_INVOKABLE bool saveToFile(const QUrl &fileUrl);
-    bool saveToFile(const QString &filePath);
+    bool saveToFile(const QString &filePath, QString *error = nullptr);
     TreeItem *rootItem() const;
 
     /// Remembers a selection (@p start to @p end in @p text, the markdown of

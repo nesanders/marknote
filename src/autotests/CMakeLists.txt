@@ -24,7 +24,7 @@ ecm_add_test(maildirimporttest.cpp
 
 ecm_add_test(richdocumenthandlertest.cpp
     TEST_NAME richdocumenthandlertest
-    LINK_LIBRARIES marknote_static Qt::Test
+    LINK_LIBRARIES marknote_static Qt::Test Qt::Quick
     NAME_PREFIX "marknote-"
 )
 

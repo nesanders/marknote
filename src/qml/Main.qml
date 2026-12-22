@@ -252,6 +252,19 @@ StatetfulApp.StatefulWindow {
         sourceComponent: GlobalMenuBar {}
     }
 
+    /// Takes the last page away, with what is typed in it saved.
+    function closePage(): void {
+        const page = root.pageStack.pop();
+        if (!page) {
+            return;
+        }
+        if (typeof page.leaveNote === "function") {
+            page.leaveNote();
+            page.saved = true;
+        }
+        page.destroy();
+    }
+
     function findPage(name: string): var {
         for (let i = 0; i < root.pageStack.items.length; i++) {
             const page = root.pageStack.items[i];
@@ -486,11 +499,7 @@ StatetfulApp.StatefulWindow {
         function onNotebookPathChanged(): void {
             if (NavigationController.notePath.length === 0) {
                 while (root.pageStack.depth > 1) {
-                    let oldPage = root.pageStack.pop();
-                    if (oldPage) {
-                        oldPage.saved = true;
-                        oldPage.destroy();
-                    }
+                    root.closePage();
                 }
             }
             // Only clear and push if we aren't already on the NotesPage
@@ -510,11 +519,7 @@ StatetfulApp.StatefulWindow {
                 }
             } else {
                 while (root.pageStack.depth > 1) {
-                    let oldPage = root.pageStack.pop();
-                    if (oldPage) {
-                        oldPage.saved = true;
-                        oldPage.destroy();
-                    }
+                    root.closePage();
                 }
             }
         }
@@ -524,12 +529,10 @@ StatetfulApp.StatefulWindow {
             if (NavigationController.notebookPath.length > 0 && NavigationController.notePath.length > 0) {
                 if (root.pageStack.items[0].objectName === "NotesPage" && root.pageStack.depth === 2){
                     if (root.pageStack.items[1].objectName === "RichEditPage"){
-                        let oldPage = root.pageStack.pop();
-                        if (oldPage) oldPage.destroy();
+                        root.closePage();
                         safePush("org.kde.marknote", "RawEditPage");
                     } else if (root.pageStack.items[1].objectName === "RawEditPage"){
-                        let oldPage = root.pageStack.pop();
-                        if (oldPage) oldPage.destroy();
+                        root.closePage();
                         safePush("org.kde.marknote", "RichEditPage");
                     }
                 }

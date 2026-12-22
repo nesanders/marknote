@@ -50,8 +50,8 @@ One line each. A `|` inside a cell is written `\|`; line breaks become spaces.
 | date | `YYYY-MM-DD` | anything that is not a date |
 | checkbox | `[x]` or `[ ]` (`[X]` and `true` read as ticked) | never |
 
-Rows with fewer cells than the header are filled with empty cells; extra cells
-are dropped. Number columns are right-aligned (`---:`).
+Rows with fewer cells than the header are filled with empty cells. Extra cells
+(a `|` typed by hand and not written `\|`) are added to the last text column. Number columns are right-aligned (`---:`).
 
 ## The view
 

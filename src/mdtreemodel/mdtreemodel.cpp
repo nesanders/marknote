@@ -117,7 +117,7 @@ QVariant MDTreeModel::data(const QModelIndex &index, int role) const
     }
 
     if (role == Roles::BlockTypeRole) {
-        return item->data().value(u"type"_s);
+        return QVariant::fromValue(item->type());
     }
 
     return QVariant();
@@ -688,7 +688,10 @@ void MDTreeModel::selectAll(bool includeTitle)
     if (m_rootItem) {
         int count = m_rootItem->childCount();
         for (int i = 0; i < count; ++i) {
-            allBlocks.append(m_rootItem->child(i));
+            // Not the hidden review data: the comments and the Google Doc link would be deleted with the text.
+            if (TreeItem *b = m_rootItem->child(i); b->type() != MDOptions::ElementType::Review) {
+                allBlocks.append(b);
+            }
         }
         // The note's title: a level 1 heading first in the note, after md4qt's invisible anchor (row 0).
         for (int i = 0; i < count && i <= 1; ++i) {
@@ -834,7 +837,7 @@ bool MDTreeModel::saveToFile(const QUrl &fileUrl)
     return saveToFile(filePath);
 }
 
-bool MDTreeModel::saveToFile(const QString &filePath)
+bool MDTreeModel::saveToFile(const QString &filePath, QString *error)
 {
     if (filePath.isEmpty()) {
         return false;
@@ -854,7 +857,7 @@ bool MDTreeModel::saveToFile(const QString &filePath)
     // the notes list) survives this save. Notes without front matter get one
     // with a stable id and their creation time.
     QString current;
-    if (QFileInfo::exists(filePath) && NoteIO::read(filePath, &current) != NoteIO::Status::Ok) {
+    if (QFileInfo::exists(filePath) && NoteIO::read(filePath, &current, error) != NoteIO::Status::Ok) {
         return false; // locked (or unreadable): do not overwrite what we cannot see
     }
     const FrontMatter::Split existing = FrontMatter::split(current);
@@ -866,7 +869,7 @@ bool MDTreeModel::saveToFile(const QString &filePath)
         raw = FrontMatter::setValue(raw, u"id"_s, FrontMatter::newId());
     }
 
-    return NoteIO::write(filePath, FrontMatter::join(raw, markdown));
+    return NoteIO::write(filePath, FrontMatter::join(raw, markdown), error);
 }
 
 TreeItem *MDTreeModel::rootItem() const

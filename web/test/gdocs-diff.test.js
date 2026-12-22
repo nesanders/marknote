@@ -42,3 +42,21 @@ test('three-way: clashes keep ours, shared edits apply once', () => {
     assert.equal(patch('a b 48k', theirsOnto('a b 45k', 'a b 48k', 'a b 50k')), 'a b 48k'); // whole words, never spliced
     assert.deepEqual(diff('the cat sat', 'the bat sat', { words: true }), [{ from: 4, to: 7, text: 'bat' }]);
 });
+
+test('very different long texts: quick, with little memory, and still by parts', () => {
+    const para = (n, w) => `Paragraph ${n} ${w} `.repeat(6) + '\n';
+    const old = Array.from({ length: 300 }, (_, n) => para(n, 'as it was')).join('\n');
+    const kept = Array.from({ length: 300 }, (_, n) => (n % 50 === 0 ? para(n, 'as it was') : para(n * 7, 'written anew, in other words'))).join('\n');
+    for (const [a, b] of [[old, kept], [old, 'hello\n'], ['hello\n', old], [old, old.split('').reverse().join('')]]) {
+        for (const words of [false, true]) {
+            const start = performance.now();
+            const h = diff(a, b, { words });
+            assert.equal(patch(a, h), b);
+            for (let i = 1; i < h.length; ++i) assert.ok(h[i - 1].to < h[i].from, 'hunks do not touch');
+            assert.ok(performance.now() - start < 5000);
+        }
+    }
+    // What stayed is not part of any change.
+    const at = old.indexOf(para(100, 'as it was'));
+    assert.ok(!diff(old, kept).some((h) => h.from < at + 40 && h.to > at + 5));
+});
