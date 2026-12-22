@@ -150,6 +150,20 @@ BlockTemplate {
                     }
                 }
 
+                // Lines as high as those of the text around it.
+                LineSpacing {
+                    textDocument: codeText.textDocument
+                    percent: Math.max(100, Math.round(150 * codeInfo.pixelSize / codeMetrics.height))
+                }
+                FontMetrics {
+                    id: codeMetrics
+                    font: codeText.font
+                }
+                FontInfo {
+                    id: codeInfo
+                    font: codeText.font
+                }
+
                 property string lastSavedText: root.blockData.text
                 property int lastSavedCursorPos: 0
                 property bool isProgrammaticUpdate: false

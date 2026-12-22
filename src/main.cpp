@@ -37,6 +37,7 @@
 #include <marknotesettings.h>
 
 #include "commands/commandmanager.h"
+#include "math/mathhelper.h"
 #include "mdtreemodel/treeitem.h"
 #include "mermaid/jsenginemermaidrenderer.h"
 #include "mermaid/mermaidimageprovider.h"
@@ -175,6 +176,7 @@ int main(int argc, char *argv[])
     KLocalization::setupLocalizedContext(&engine);
     JsEngineMermaidRenderer::instance();
     engine.addImageProvider(u"mermaid"_s, new MermaidImageProvider());
+    engine.addImageProvider(u"math"_s, new MathImageProvider());
 
     qRegisterMetaType<Stroke>("Stroke");
     qmlRegisterUncreatableType<TreeItem>("org.kde.marknote", 1, 0, "TreeItem", u"TreeItem should not be created in QML"_s);

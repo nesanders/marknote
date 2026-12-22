@@ -347,8 +347,36 @@ void TreeItem::groupReview(const QSharedPointer<MD::Document> &doc, const QStrin
     }
 }
 
+/// md4qt drops the line breaks right inside the dollars of a formula written
+/// over several lines, and would write it with the dollars on its own lines.
+static void keepFormulaLines(MD::Block *block, const QStringList &lines)
+{
+    for (const auto &item : block->items()) {
+        if (item->type() == MD::ItemType::Math) {
+            auto *math = static_cast<MD::Math *>(item.get());
+            if (math->isInline() || math->expr().isEmpty()) {
+                continue;
+            }
+            // Nothing after the first dollars on their line, nothing but the marks of a quote before the last.
+            const MD::WithPosition start = math->startDelim();
+            const MD::WithPosition end = math->endDelim();
+            const bool before = QStringView(lines.value(start.startLine())).mid(start.endColumn() + 1).trimmed().isEmpty();
+            const QString last = lines.value(end.startLine()).left(end.startColumn());
+            const bool after = std::all_of(last.begin(), last.end(), [](QChar c) {
+                return c.isSpace() || c == u'>';
+            });
+            math->setExpr((before ? u"\n"_s : QString()) + math->expr() + (after ? u"\n"_s : QString()));
+        } else if (auto *inner = dynamic_cast<MD::Block *>(item.get())) {
+            keepFormulaLines(inner, lines);
+        }
+    }
+}
+
 void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
+    if (markdown.contains(u"$$"_s)) {
+        keepFormulaLines(doc.get(), markdown.split(u'\n'));
+    }
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
     groupActions(doc, markdown);

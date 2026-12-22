@@ -51,6 +51,8 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   (reset with <kbd>Ctrl</kbd>+<kbd>0</kbd>) or *View › Zoom*; the level is remembered.
 - **Slash menu** (type `/`) grouped into Text / Lists / Blocks, showing each block's
   Markdown shortcut; the *Insert* menu inserts the same blocks.
+- **Formulas** (`/` › *Math*): LaTeX between `$` in a line or `$$` on its own is drawn, the
+  same as in the web app and with no TeX installed ([src/math](src/math/README.md)).
 - **Autosave after every edit**, including the paragraph you are still typing in
   (upstream only saved after the first change, or when you left the block).
 - **File attachments** (`/` › *File…*, *Insert › File…*): the file is stored next to the
@@ -264,7 +266,7 @@ GitHub Pages site; if the secret is not a usable key, that build says what it lo
 Back up your notes folder first (default `~/Documents/Notes`): editing a note adds the
 front matter described above.
 
-Planned work (math rendering, encryption, Google Cloud Storage, Android) is tracked in [TODO.md](TODO.md).
+Planned work (encryption, Google Cloud Storage, Android) is tracked in [TODO.md](TODO.md).
 
 ---
 

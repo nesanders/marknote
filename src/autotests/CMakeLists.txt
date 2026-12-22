@@ -159,6 +159,12 @@ ecm_add_test(gdocslinktest.cpp
     NAME_PREFIX "marknote-"
 )
 
+ecm_add_test(mathtest.cpp
+    TEST_NAME mathtest
+    LINK_LIBRARIES marknote_static Qt::Test Qt::Quick Qt::Svg
+    NAME_PREFIX "marknote-"
+)
+
 ecm_add_test(linespacingtest.cpp
     TEST_NAME linespacingtest
     LINK_LIBRARIES marknote_static Qt::Test Qt::Quick

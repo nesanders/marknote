@@ -212,6 +212,7 @@ Controls.MenuBar {
         Controls.MenuSeparator {}
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Code Block"); icon.name: "code-context"; onTriggered: root.insert("code") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Mermaid Diagram"); icon.name: "view-preview"; onTriggered: root.insert("mermaid") }
+        Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Math"); icon.name: "insert-math-expression"; onTriggered: root.insert("math") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Table"); icon.name: "insert-table"; onTriggered: root.insert("table") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Database"); icon.name: "view-table-of-contents-ltr"; onTriggered: root.insert("database") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Action…"); icon.name: "checkbox"; onTriggered: root.insert("action") }

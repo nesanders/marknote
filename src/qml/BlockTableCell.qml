@@ -89,7 +89,8 @@ Item {
         id: textView
 
         anchors.fill: parent
-        text: root.chippedHtml
+        text: MathHelper.hasMath(root.chippedHtml) && MathHelper.revision >= 0
+            ? MathHelper.renderHtml(root.chippedHtml, Config.editorFont.family, root.fontSize, root.color, Screen.devicePixelRatio) : root.chippedHtml
         textFormat: Text.RichText
         color: root.color
         wrapMode: root.wrapMode

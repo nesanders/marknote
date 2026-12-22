@@ -61,6 +61,47 @@ class ListTest : public QObject
     };
 
 private Q_SLOTS:
+    // A heading written with a line of "===" or "---" under it is one, and stays one when edited.
+    void underlinedHeadings_data()
+    {
+        QTest::addColumn<QString>("markdown");
+        QTest::addColumn<QString>("edited"); // as the editor gets it
+        QTest::addColumn<QString>("after");
+        QTest::newRow("===") << u"Title\n=====\n\nText\n"_s << u"# Title"_s << u"# Title!\n\nText\n"_s;
+        QTest::newRow("---") << u"Part\n---\n\nText\n"_s << u"## Part"_s << u"## Part!\n\nText\n"_s;
+        QTest::newRow("over two lines") << u"One\ntwo\n---\n\nText\n"_s << u"## One two"_s << u"## One two!\n\nText\n"_s;
+        QTest::newRow("the usual") << u"### Part\n\nText\n"_s << u"### Part"_s << u"### Part!\n\nText\n"_s;
+        QTest::newRow("a line under one") << u"## Part\n\n---\n\nText\n"_s << u"## Part"_s << u"## Part!\n\n---\n\nText\n"_s;
+    }
+
+    void underlinedHeadings()
+    {
+        QFETCH(QString, markdown);
+        QFETCH(QString, edited);
+        QFETCH(QString, after);
+        Doc d(markdown);
+        QCOMPARE(d.md().section(u"\n\nText"_s, 0, 0).remove(QRegularExpression(u"[=-]+$"_s)), markdown.section(u"\n\nText"_s, 0, 0).remove(QRegularExpression(u"[=-]+$"_s)));
+        TreeItem *heading = d.at(edited);
+        QVERIFY(heading);
+        d.manager.editText(heading, edited, edited + u'!', edited.size(), edited.size() + 1);
+        QCOMPARE(d.md(), after);
+        d.manager.undo();
+        QCOMPARE(d.md().section(u'\n', 0, 0), edited);
+    }
+
+    // The lines of a formula stay where they are, whatever it is in.
+    void formulaLines()
+    {
+        const QString md = u"$$\na\n\\\\\nb\n$$\n\n> $$\n> x\n> $$\n\n- one\n\n  $$\n  y\n  $$\n\n- two\n\nText $a$ and $$b$$.\n"_s;
+        Doc d(md);
+        const auto written = [&d]() {
+            return d.md().replace(u"\n  \n"_s, u"\n\n"_s);
+        };
+        QCOMPARE(written(), md);
+        d.manager.editText(d.at(u"two"_s), u"two"_s, u"three"_s, 3, 5);
+        QCOMPARE(written(), QString(md).replace(u"two"_s, u"three"_s));
+    }
+
     // Tab/Shift+Tab keep each item's checkbox (and its tick) and text; only
     // ordered/unordered follows the list it joins (so it stays one list).
     void indentKeepsItsCheckbox()
