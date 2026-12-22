@@ -1095,7 +1095,8 @@ Item {
         }
 
         function onFocusRequested(requestedBlock, cursorPosition) {
-            if (requestedBlock === root.block) {
+            // (Not behind the unlock form: the empty note there took what was typed.)
+            if (requestedBlock === root.block && root.visible) {
                 root.editing = true;
 
                 if (cursorPosition >= 0) {
@@ -1109,7 +1110,7 @@ Item {
 
     Component.onCompleted: {
         Qt.callLater(() => {
-            if (root && root.block && root.block === model.focusedBlock()) {
+            if (root && root.visible && root.block && root.block === model.focusedBlock()) {
                 root.editing = true;
                 if (!field) {
                     return; // (this block is going: its note was left meanwhile)
