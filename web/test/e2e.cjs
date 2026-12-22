@@ -412,6 +412,9 @@ async function demoCaretBelowBlocks(browser, errors) {
         diagram: '```mermaid\nflowchart LR\n  a-->b\n```',
         image: `![x](${svg})`,
         todo: '<!-- marknote-todo -->\n- [ ] one\n- [x] two',
+        attachment: '[📎 Report.pdf](T_files/Report.pdf)',
+        'empty attachment': '[📎]()',
+        table: '| a | b |\n| --- | --- |\n| c | d |',
         database: '<!-- marknote-db {"columns":{"Name":{"type":"text"}}} -->\n| Name |\n| --- |\n| a |',
     };
     for (const [kind, block] of Object.entries(blocks)) {
@@ -420,6 +423,8 @@ async function demoCaretBelowBlocks(browser, errors) {
         await page.waitForTimeout(700);
         const at = (s, d) => page.evaluate(([s, d]) => { const v = document.querySelector('.cm-content').cmTile.view; const c = v.coordsAtPos(v.state.doc.toString().indexOf(s) + d, 1); return { x: c.left, top: c.top, bottom: c.bottom }; }, [s, d]);
         const sel = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const m = v.state.selection.main; return { line: v.state.doc.lineAt(m.head).text, text: v.state.sliceDoc(m.from, m.to) }; });
+        const margins = await page.evaluate(() => [...document.querySelector('.cm-content').children].filter((e) => { const s = getComputedStyle(e); return parseFloat(s.marginTop) || parseFloat(s.marginBottom); }).map((e) => e.className));
+        assert.deepEqual(margins, [], `${kind}: blocks in the editor have no margins`);
         const reads = await at('Reads', 5);
         for (const y of [reads.top + 2, reads.bottom - 2]) {
             await page.mouse.click(reads.x, y);
