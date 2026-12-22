@@ -619,7 +619,7 @@ function toMarkdown(text, para, pics) {
     let out = '';
     for (const ch of text) {
         if (ch === '\n') out += '\n' + (para?.prefix ?? '\n');
-        else if (ch === '\u000b') out += '\n' + (para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '');
+        else if (ch === '\u000b') out += '\n' + (para?.cont ? para.cont : para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '');
         else if (ch === '\ufffc') continue;
         else if (pics?.markdown(ch) !== undefined) out += para?.kind === 'code' ? '' : pics.markdown(ch);
         else out += code ? ch : ch.replace(ESCAPE, '\\$&');
@@ -646,6 +646,12 @@ function afterParagraphAbove(h, p, pc) {
     if (h.from !== h.to || !h.from || !h.text.endsWith('\n') || pc.text[h.from - 1] !== '\n') return h;
     if (h.from < pc.at.length && p.paras.find((x) => x.end - 1 === ownBreak(p, pc.at[h.from - 1])).code) return h;
     return { from: h.from - 1, to: h.from - 1, text: '\n' + h.text.slice(0, -1) };
+}
+
+/** The blank line to put after a new paragraph at the end of a line, when text comes right under it. */
+function blankUnder(body, pos, para) {
+    const next = /^\r?\n([^\n]*)/.exec(body.slice(pos))?.[1];
+    return next && /[^\s>]/.test(next) ? '\n' + (para.inCallout ? para.cont.trimEnd() : '') : '';
 }
 
 /** Applies hunks (committed coordinates of the projection) to the Markdown body. */
@@ -689,7 +695,9 @@ export function noteEdits(body, p, pc, hunks, pics = null) {
     }
     for (const { i, text, para } of inserts) {
         const pos = p.md0[i];
-        const md = toMarkdown(text, para, pics);
+        let md = toMarkdown(text, para, pics);
+        // New paragraphs right above text (under a heading or a title without a blank line): one there, or they would be one with it.
+        if (md.includes('\n') && !para.code && para.kind !== 'list') md += blankUnder(body, pos, para);
         const del = edits.find((e) => e.start === pos && !e.text && e.end > e.start);
         if (del) del.text = md;
         else edits.push({ start: pos, end: pos, text: md });
@@ -747,8 +755,9 @@ function pullInsertion(body, p, pc, { pos: k, text, after }, id, noteId, pics) {
     for (let i = first; i < at; ++i) if (p.sugg[i]?.type === 'insert' && follows.has(p.sugg[i].id)) prior = i;
     const above = paraAt(p, prior >= own ? prior : own);
     const from = paragraphs.length ? p.md0[above.end - 1] : 0;
-    const gap = above.kind === 'list' ? '\n' + above.prefix : '\n\n';
-    let out = body.slice(0, from) + paragraphs.map((t) => gap + t).join('') + body.slice(from);
+    const gap = above.kind === 'list' || above.inCallout ? '\n' + above.prefix : '\n\n';
+    const under = paragraphs.length && above.kind !== 'list' ? blankUnder(body, from, above) : '';
+    let out = body.slice(0, from) + paragraphs.map((t) => gap + t).join('') + under + body.slice(from);
     if (parts[0]) {
         let on = p.md0[own];
         // Outside the markers there, never in one.

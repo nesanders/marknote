@@ -11,6 +11,7 @@ import { parseAttachment, isEmptyAttachment } from './attachments.js';
 import * as Database from './database.js';
 import { findCards } from './actions.js';
 import * as Review from './review.js';
+import * as Callouts from './callouts.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
 
@@ -28,9 +29,70 @@ md.validateLink = (url) => {
 md.core.ruler.push('marknote_source_lines', (state) => {
     const off = state.env?.lineOffset ?? 0;
     for (const t of state.tokens) {
-        if (t.map && t.nesting === 1 && /^(paragraph|heading|th|td)_open$/.test(t.type)) t.attrSet('data-sl', `${t.map[0] + off},${t.map[1] + off}`);
+        if (t.map && t.nesting === 1 && /^(paragraph|heading|th|td|callout_title)_open$/.test(t.type)) t.attrSet('data-sl', `${t.map[0] + off},${t.map[1] + off}`);
     }
 });
+
+// Callouts and toggles (docs/callouts.md): a quote whose first line is a marker
+// ("[!NOTE]") becomes a box with an icon, or a line that folds what is under it.
+md.core.ruler.after('block', 'marknote_callouts', (state) => {
+    const { tokens } = state;
+    for (let i = 0; i + 2 < tokens.length; ++i) {
+        const open = tokens[i];
+        const inline = tokens[i + 2];
+        if (open.type !== 'blockquote_open' || tokens[i + 1].type !== 'paragraph_open') continue;
+        const [first, ...rest] = inline.content.split('\n');
+        const marker = Callouts.parseMarker(first);
+        if (!marker) continue;
+        const close = tokens.findIndex((t, k) => k > i && t.type === 'blockquote_close' && t.level === open.level);
+        const line = inline.map[0];
+        const meta = { ...marker, line: line + (state.env?.lineOffset ?? 0) };
+        open.type = 'callout_open';
+        tokens[close].type = 'callout_close';
+        open.meta = tokens[close].meta = meta;
+        const head = [];
+        if (marker.titled) {
+            const heading = /^(#{1,6})[ \t]+(.*)$/.exec(marker.title);
+            const start = new state.Token('callout_title_open', '', 1);
+            const text = new state.Token('inline', '', 0);
+            const end = new state.Token('callout_title_close', '', -1);
+            start.map = text.map = [line, line + 1];
+            text.content = heading ? heading[2] : marker.title;
+            text.children = [];
+            if (!text.content && marker.kind !== 'toggle') text.content = Callouts.nameOf(marker.kind);
+            start.meta = end.meta = { ...meta, level: heading?.[1].length ?? 0 };
+            head.push(start, text, end);
+        }
+        // What follows in the same paragraph may be anything ("- a list").
+        const body = [];
+        if (rest.length) md.block.parse(rest.join('\n'), md, state.env, body);
+        for (const t of body) {
+            t.level += open.level + 1;
+            if (t.map) t.map = t.map.map((n) => n + line + 1);
+        }
+        if (marker.foldable) meta.empty = !body.length && close === i + 4;
+        tokens.splice(i + 1, 3, ...head, ...body);
+    }
+});
+const icon = (kind) => `<span class="callout-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${Callouts.ICONS[kind]}"/></svg></span>`;
+md.renderer.rules.callout_open = (tokens, idx) => {
+    const { kind, foldable, folded, line, titled } = tokens[idx].meta;
+    const at = `data-callout-line="${line}"${folded ? '' : ' open'}`;
+    if (kind === 'toggle') return `<details class="toggle-block" ${at}>`;
+    if (foldable) return `<details class="callout callout-${kind}" ${at}>`;
+    return `<div class="callout callout-${kind}" role="note" aria-label="${Callouts.nameOf(kind)}">${icon(kind)}${titled ? '' : '<div class="callout-body">\n'}`;
+};
+md.renderer.rules.callout_title_open = (tokens, idx) => {
+    const { kind, foldable, level } = tokens[idx].meta;
+    const cls = `callout-title${level ? ` callout-h${level}` : ''}`;
+    const sl = tokens[idx].attrGet('data-sl');
+    return `${foldable ? `<summary class="${cls}">${kind === 'toggle' ? '' : icon(kind)}` : `<div class="${cls}">`}<span class="callout-text"${sl ? ` data-sl="${sl}"` : ''}>`;
+};
+md.renderer.rules.callout_title_close = (tokens, idx) => `</span></${tokens[idx].meta.foldable ? 'summary' : 'div'}><div class="callout-body">\n`;
+md.renderer.rules.callout_close = (tokens, idx) => {
+    const { foldable, empty } = tokens[idx].meta;
+    return `${empty ? '<p class="callout-empty">Empty</p>\n' : ''}</div></${foldable ? 'details' : 'div'}>\n`;
+};
 
 md.core.ruler.after('inline', 'marknote_tasks', (state) => {
     const tokens = state.tokens;

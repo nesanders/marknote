@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { Transaction } from '@codemirror/state';
 import * as FM from '../frontmatter.js';
 import { renderMarkdown } from '../markdown.js';
+import { findCallouts, foldKeys, foldsOf, foldsToRemember, rememberFolds } from '../callouts.js';
 import * as Todo from '../todo.js';
 import { openDuePicker, closeDuePicker } from './duepicker.js';
 import { startTodoDrag } from './tododrag.js';
@@ -420,7 +421,29 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (editing || !articleRef.current) return undefined;
         return mountDatabases(articleRef.current, () => bodyRef.current, saveBody);
     }, [html, split.body, editing]); // (a view change leaves the HTML as it was)
+    // Toggles, and callouts that can be folded (docs/callouts.md): as they were left on this device, here and in the editor.
+    const foldMemory = useMemo(() => {
+        const secret = Boolean(library.vault); // titles of encrypted notes are not for the browser's storage
+        return { load: () => foldsOf(item.id, secret), save: (folds) => rememberFolds(item.id, folds, secret) };
+    }, [item.id, library]);
+    const foldable = () => {
+        const found = findCallouts(bodyRef.current);
+        const keys = foldKeys(found);
+        return [...articleRef.current.querySelectorAll('details[data-callout-line]')].map((el) => {
+            const i = found.findIndex((c) => c.line === Number(el.dataset.calloutLine));
+            return i < 0 ? null : { el, callout: found[i], key: keys[i] };
+        }).filter(Boolean);
+    };
+    useLayoutEffect(() => {
+        if (editing || !articleRef.current || !bodyRef.current.includes('[!')) return;
+        const folds = foldMemory.load();
+        for (const { el, callout, key } of foldable()) el.open = !(folds[key] ?? callout.folded);
+    }, [html, editing]);
     const onToggleDetails = (e) => {
+        if (e.target.matches?.('details[data-callout-line]')) {
+            foldMemory.save(foldsToRemember(foldable().map(({ el, callout, key }) => [callout, key, !el.open])));
+            return;
+        }
         if (!e.target.matches?.('details.todo-done')) return;
         const i = blockIndex(e.target);
         if (e.target.open) openDone.current.add(i);
@@ -690,7 +713,9 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             if (m) view.dispatch({ selection: { anchor: m.from }, scrollIntoView: true });
             return;
         }
-        articleRef.current?.querySelector(`[data-rv="${CSS.escape(ref)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        const el = articleRef.current?.querySelector(`[data-rv="${CSS.escape(ref)}"]`);
+        for (let d = el?.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     };
 
     // The active thread's text is outlined in the rendered note.
@@ -964,7 +989,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onAction={() => setActionDialog(true)} actionEnv={actionEnv} onImageFiles={addImages}
-                        onAttachFiles={(files, pos) => addFiles(files, { pos })} />
+                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
                             addImages([...e.target.files]);
@@ -973,7 +998,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     {blockMenu && (
                         <div class="block-menu-overlay" onMouseDown={(e) => e.preventDefault()} onClick={() => setBlockMenu(null)}>
                             <div class="block-menu" role="menu" aria-label="Block type" onClick={(e) => e.stopPropagation()}>
-                                {['Text', 'Lists', 'Blocks'].map((section) => (
+                                {['Text', 'Lists', 'Blocks', 'Callouts'].map((section) => (
                                     <>
                                         <div class="block-menu-section">{section}</div>
                                         {blockTypes.filter((b) => b.section === section).map((b) => (

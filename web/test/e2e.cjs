@@ -660,6 +660,146 @@ async function appUpdates(browser, errors) {
     }
 }
 
+/** Callouts and toggles (docs/callouts.md): typing, moving and deleting in and around them ("‸": the caret), folding, the menu. */
+async function demoCallouts(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    await page.evaluate(() => { window.V = () => document.querySelector('.cm-content').cmTile.view; });
+    const put = (doc) => page.evaluate((doc) => {
+        const v = V();
+        v.focus();
+        const at = doc.indexOf('‸');
+        v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: '' } });
+        v.dispatch({ changes: { from: 0, insert: doc.replace('‸', '') }, selection: { anchor: Math.max(0, at) } });
+    }, doc);
+    const now = () => page.evaluate(() => {
+        const t = V().state.doc.toString();
+        const { from, to } = V().state.selection.main;
+        return from === to ? `${t.slice(0, from)}‸${t.slice(from)}` : `${t.slice(0, from)}«${t.slice(from, to)}»${t.slice(to)}`;
+    });
+    const CASES = [
+        ['type a callout', '‸', ['type > [!note]', 'Enter', 'type Hello'], '> [!note]\n> Hello‸'],
+        ['type a quote', '‸', ['type > text'], '> text‸'],
+        ['type at the start of a quote', '> te‸xt', ['Home', 'type x', 'type y'], '> xy‸text'],
+        ['left to the start of a quote', '> t‸ext', ['ArrowLeft', 'type x', 'type y'], '> xy‸text'],
+        ['left to the start of a heading', '## t‸ext', ['ArrowLeft', 'type x', 'type y'], '## xy‸text'],
+        ['out of a nested list', '- One\n  - Two‸', ['Enter', 'Enter', 'type x'], '- One\n  - Two\n- x‸'],
+        ['list: an empty item in the middle', '- One\n- ‸\n- Two', ['Enter', 'type x'], '- One\n\nx‸\n\n- Two'],
+        ['list: only an empty item', '- ‸', ['Enter', 'type x'], 'x‸'],
+        ['list: to-do block', '<!-- marknote-todo -->\n- [ ] a‸', ['Enter', 'type b', 'Enter', 'Enter', 'type x'], '<!-- marknote-todo -->\n- [ ] a\n- [ ] b\n\nx‸'],
+        ['list: to-do block with Done', '<!-- marknote-todo -->\n- [ ] a\n- [ ] ‸\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] c\n\n</details>\n\nAfter', ['Enter', 'type x'], '<!-- marknote-todo -->\n- [ ] a\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] c\n\n</details>\n\nx‸\n\nAfter'],
+        ['type under a callout', '> [!NOTE]\n> a\n‸\n> [!TIP]\n> b', ['type xy'], '> [!NOTE]\n> a\n\nxy‸\n\n> [!TIP]\n> b'],
+        ['delete up to a callout', 'a\n‸\n> [!TIP]\n> b', ['Delete', 'type x'], 'a\n> [!TIP]\n> x‸b'],
+        ['out of a list', '- One‸', ['Enter', 'Enter', 'type x'], '- One\n\nx‸'],
+        ['type in it, Enter', '> [!NOTE]\n> Hel‸lo', ['Enter'], '> [!NOTE]\n> Hel\n>\n> ‸lo'],
+        ['out of it', '> [!NOTE]\n> Hello‸\n\nAfter', ['Enter', 'Enter', 'type x'], '> [!NOTE]\n> Hello\n\nx‸\n\nAfter'],
+        ['type a toggle', '‸', ['type > [!toggle]- Why', 'Enter', 'type Because'], '> [!toggle]- Why\n> Because‸'],
+        ['split a title', '> [!toggle]- One ‸two\n> body', ['Enter'], '> [!toggle]- One \n> ‸two\n>\n> body'],
+        ['folded: a new toggle', '> [!toggle]- One‸\n> body\n\nAfter', ['fold', 'Enter', 'type Two'], '> [!toggle]- One\n> body\n\n> [!toggle]- Two‸\n\nAfter'],
+        ['folded empty: new toggle', '> [!toggle]- One‸', ['fold', 'Enter', 'type Two'], '> [!toggle]- One\n\n> [!toggle]- Two‸'],
+        ['empty title: gone', '> [!toggle]- One\n\n> [!toggle]- ‸', ['Enter', 'type x'], '> [!toggle]- One\n\nx‸'],
+        ['backspace at the title', '> [!toggle]- ‸One\n> body\n>\n> more\n\nAfter', ['Backspace'], '‸One\n\nbody\n\nmore\n\nAfter'],
+        ['backspace at the first text', '> [!NOTE]\n> ‸One\n> two\n\nAfter', ['Backspace'], '‸One\ntwo\n\nAfter'],
+        ['backspace joins paragraphs', '> [!NOTE]\n> One\n>\n> ‸two', ['Backspace'], '> [!NOTE]\n> One‸two'],
+        ['backspace under a folded one', '> [!toggle]- One\n> body\n\n‸After', ['fold', 'Backspace'], '> [!toggle]- One‸\n> body\n\nAfter'],
+        ['backspace under a folded one, empty line', '> [!toggle]- One\n> body\n\n‸', ['fold', 'Backspace'], '> [!toggle]- One‸\n> body'],
+        ['delete at a folded title opens it', '> [!toggle]- One‸\n> body', ['fold', 'Delete'], '> [!toggle]- One‸\n> body'],
+        ['delete joins', '> [!toggle]- One‸\n> body', ['Delete'], '> [!toggle]- One‸body'],
+        ['left into the title', '> [!toggle]- One\n> ‸body', ['ArrowLeft'], '> [!toggle]- One‸\n> body'],
+        ['left out of it', 'Before\n\n> [!toggle]- ‸One\n> body', ['ArrowLeft'], 'Before‸\n\n> [!toggle]- One\n> body'],
+        ['left out of a callout', 'Before\n\n> [!NOTE]\n> ‸One', ['ArrowLeft'], 'Before‸\n\n> [!NOTE]\n> One'],
+        ['right into a callout', 'Before‸\n\n> [!NOTE]\n> One', ['ArrowRight'], 'Before\n\n> [!NOTE]\n> ‸One'],
+        ['right past a folded one', '> [!toggle]- One‸\n> body\n\nAfter', ['fold', 'ArrowRight'], '> [!toggle]- One\n> body\n\n‸After'],
+        ['left before a folded one', '> [!toggle]- One\n> body\n\n‸After', ['fold', 'ArrowLeft'], '> [!toggle]- One‸\n> body\n\nAfter'],
+        ['down into a callout', 'Bef‸ore\n\n> [!NOTE]\n> One two three', ['Home', 'ArrowDown', 'type x'], 'Before\n\n> [!NOTE]\n> x‸One two three'],
+        ['up out of a callout', 'Before\n\n> [!NOTE]\n> ‸One', ['ArrowUp', 'type x'], 'Beforx‸e\n\n> [!NOTE]\n> One'],
+        ['up past a folded one', '> [!toggle]- One\n> body\n>\n> more\n\nAfter‸', ['fold', 'ArrowUp', 'End'], '> [!toggle]- One‸\n> body\n>\n> more\n\nAfter'],
+        ['home in a title', '> [!toggle]- One two‸', ['Home', 'type x'], '> [!toggle]- x‸One two'],
+        ['home in the text', '> [!NOTE]\n> One two‸', ['Home', 'type x'], '> [!NOTE]\n> x‸One two'],
+        ['shift+home', '> [!NOTE]\n> One two‸', ['Shift+Home', 'type x'], '> [!NOTE]\n> x‸'],
+        ['slash toggle', '‸', ['type /toggle', 'Enter', 'type T', 'Enter', 'type b'], '> [!toggle]- T\n> b‸'],
+        ['slash warning', 'Text\n‸', ['type /warning', 'Enter', 'type W'], 'Text\n\n> [!WARNING]\n> W‸'],
+        ['slash in a toggle', '> [!toggle]- T\n> ‸', ['type /tip', 'Enter', 'type x'], '> [!toggle]- T\n> > [!TIP]\n> > x‸'],
+        ['slash table in a callout', '> [!NOTE]\n> ‸', ['type /table', 'Enter', 'type x'], '> [!NOTE]\n> | Column | Column |\n> | --- | --- |\n> | | |\n>\n> x‸'],
+        ['slash toggle heading', '‸', ['type /toggle head', 'Enter', 'type H'], '> [!toggle]- ## H‸'],
+        ['H3 on a title', '> [!toggle]- One‸', ['Control+Alt+3', 'type !'], '> [!toggle]- ### One!‸'],
+        ['H2 in a callout', '> [!NOTE]\n> One‸', ['Control+Alt+2'], '> [!NOTE]\n> ## One‸'],
+        ['list in a callout', '> [!NOTE]\n> One‸', ['Control+Shift+8', 'Enter', 'type two'], '> [!NOTE]\n> - One\n> - two‸'],
+        ['out of a list in a callout', '> [!NOTE]\n> - One‸', ['Enter', 'Enter', 'type x'], '> [!NOTE]\n> - One\n>\n> x‸'],
+        ['ctrl+enter', '> [!toggle]- One\n> bo‸dy', ['Control+Enter', 'type x'], '> [!toggle]- Onex‸\n> body'],
+        ['nested: out of the inner one', '> [!NOTE]\n> a\n>\n> > [!toggle]- T\n> > x‸', ['Enter', 'Enter', 'type y'], '> [!NOTE]\n> a\n>\n> > [!toggle]- T\n> > x\n>\n> y‸'],
+        ['shift+down over a folded one', '‸A\n\n> [!toggle]- One\n> body\n\nAfter', ['fold', 'Shift+ArrowDown', 'Shift+ArrowDown', 'Shift+End', 'Shift+ArrowDown', 'Shift+Home', 'Delete'], '‸After'],
+        ['undo a fold does not', '> [!toggle]- One‸\n> body', ['eval new Promise((r) => setTimeout(r, 700))', 'type x', 'fold', 'Control+z'], '> [!toggle]- One‸\n> body'],
+        ['find opens it', 'A‸\n\n> [!toggle]- One\n> bodywork', ['fold', 'Control+f', 'type bodyw', 'Enter'], 'A\n\n> [!toggle]- One\n> «bodyw»ork'],
+    ];
+    for (const [name, doc, keys, want] of CASES) {
+        await put(doc);
+        for (const k of keys) {
+            if (k === 'fold') await page.evaluate(() => document.querySelector('.cm-callout-head .callout-arrow').click());
+            else if (k.startsWith('eval ')) await page.evaluate(k.slice(5));
+            else if (k.startsWith('type ')) await page.keyboard.type(k.slice(5));
+            else await page.keyboard.press(k);
+            await page.waitForTimeout(k.includes('/') ? 200 : 15);
+        }
+        assert.equal(await now(), want, name);
+    }
+    await page.keyboard.press('Escape'); // (the search panel)
+
+    // As far in and as high in the editor as when it is shown.
+    const NOTE = '# T\n\n> [!NOTE]\n> Boxed text\n>\n> - an item\n\n> [!toggle]- Folded one\n> Hidden text\n\n> [!toggle]+ Open one\n> Shown text\n>\n> > [!TIP] Titled\n> > Inner text\n\nEnd';
+    await setMode(page, 'Editing');
+    await put(NOTE);
+    await page.locator('.cm-callout-head .callout-arrow').first().click();
+    await page.waitForTimeout(300);
+    const places = (root) => page.evaluate((root) => ['Boxed text', 'an item', 'Folded one', 'Hidden text', 'Open one', 'Shown text', 'Titled', 'Inner text', 'End'].map((t) => {
+        const walk = document.createTreeWalker(document.querySelector(root), NodeFilter.SHOW_TEXT);
+        for (let n; (n = walk.nextNode());) {
+            if (!n.data.startsWith(t) || !n.parentElement.checkVisibility()) continue;
+            const r = document.createRange();
+            r.selectNodeContents(n);
+            const box = r.getClientRects()[0];
+            return box ? [t, Math.round(box.left), Math.round(box.top)] : [t];
+        }
+        return [t];
+    }), root);
+    const edited = await places('.cm-content');
+    assert.deepEqual(edited[3], ['Hidden text']);
+    await page.waitForTimeout(900);
+    await setMode(page, 'Viewing'); // folded as it was in the editor
+    await page.waitForTimeout(200);
+    assert.deepEqual(await places('.rendered'), edited);
+    // Folding here is no edit, and holds in the editor.
+    await page.locator('.rendered summary', { hasText: 'Folded one' }).click();
+    await page.locator('.rendered summary', { hasText: 'Open one' }).click();
+    assert.equal(await page.getByText('Hidden text').isVisible(), true);
+    assert.equal(await page.getByText('Shown text').isVisible(), false);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'callouts.png') });
+    await setMode(page, 'Editing');
+    await page.waitForTimeout(200);
+    assert.equal((await now()).replace('‸', ''), NOTE);
+    assert.equal(await page.locator('.cm-line', { hasText: 'Hidden text' }).count(), 1);
+    assert.equal(await page.locator('.cm-line', { hasText: 'Shown text' }).count(), 0);
+
+    // The icon's menu.
+    await page.locator('.cm-content .callout-icon').first().click();
+    await page.getByRole('menuitemcheckbox', { name: 'Caution' }).click();
+    assert.match(await now(), /^> \[!CAUTION\]$/m);
+    await page.locator('.cm-content .callout-icon').first().click();
+    await page.getByRole('menuitemcheckbox', { name: 'Can be folded' }).click();
+    assert.match(await now(), /^> \[!CAUTION\]-$/m);
+    await page.locator('.cm-content .callout-icon').first().click();
+    await page.getByRole('menuitem', { name: 'Remove callout' }).click();
+    assert.match(await now(), /\n\n‸?Boxed text\n\n- an item\n/);
+    await ctx.close();
+}
+
 async function demoFormatKeys(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const page = await ctx.newPage();
@@ -2487,7 +2627,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

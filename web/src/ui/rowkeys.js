@@ -42,8 +42,8 @@ function edgeFor(view, range, forward) {
     // Already there: the whole line's start or end.
     if (to.head === range.head) to = EditorSelection.cursor(forward ? line.to : line.from, forward ? -1 : 1);
     if (!forward && to.head === line.from) {
-        // Indented: to the text first, then to the very start.
-        const indent = /^\s*/.exec(line.text)[0].length;
+        // Indented, or in a quote: to the text first, then to the very start.
+        const indent = /^[\s>]*/.exec(line.text)[0].length;
         if (indent && indent < line.length && range.head !== line.from + indent) to = EditorSelection.cursor(line.from + indent, 1);
     }
     return to;

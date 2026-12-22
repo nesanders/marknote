@@ -10,6 +10,9 @@
 // {accept|reject: n} resolves the note's n-th suggestion in the note;
 // {sync: [note, doc]} syncs and gives both sides (ids numbered as they come).
 //
+// `node test/gdocs-cases.js callouts > ../src/autotests/data/gdocs-callouts.json`
+// records those with callouts and toggles (docs/callouts.md).
+//
 // `node test/gdocs-cases.js pictures > ../src/autotests/data/gdocs-pictures.json`
 // records those with pictures ({pictures: true, …}; sync has the note's pictures
 // as its third part). Their steps: {drop: line} deletes a line of the note,
@@ -19,6 +22,7 @@
 // copies it, {wrap: n} wraps text around it.
 
 import { pathToFileURL } from 'node:url';
+import { project } from '../src/gdocs/project.js';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { publish, syncNote, linkOf } from '../src/gdocs/sync.js';
 import * as Review from '../src/review.js';
@@ -198,11 +202,21 @@ async function record() {
         console.log(`[\n${cases.map((c) => JSON.stringify(c)).join(',\n')}\n]`);
         return;
     }
-    for (let round = 1; round <= 60; ++round) {
-        const rnd = random(round * 7919);
-        const c = { note: '# Top\n\nAlpha beta.\n\n- item\n- other\n\nOmega.\n', steps: [] };
-        let state = { note: c.note, doc: 'Top\nAlpha beta.\nitem\nother\nOmega.\n' };
-        const again = async () => (state = await replay(c, (step, note, doc) => (step.sync = [note, doc])));
+    const boxed = process.argv[2] === 'callouts';
+    const note = boxed ? CALLOUTS : '# Top\n\nAlpha beta.\n\n- item\n- other\n\nOmega.\n';
+    for (let round = 1; round <= (boxed ? 40 : 60); ++round) cases.push((await textCase(round, note)).c);
+    console.log(`[\n${cases.map((c) => JSON.stringify(c)).join(',\n')}\n]`);
+}
+
+const CALLOUTS = '# Top\n\nAlpha beta.\n\n> [!NOTE]\n> Boxed text.\n>\n> - item\n> - other\n\n> [!toggle]- Title\n> Folded.\n>\n> > [!TIP] Inner\n> > deep\n\nOmega.\n';
+
+/** A random case: typing on both sides and suggestions, with syncs. */
+export async function textCase(round, note = CALLOUTS) {
+    const rnd = random(round * 7919);
+    const c = { note, steps: [] };
+    let state = { note: c.note, doc: project(note).text };
+    const again = async () => (state = await replay(c, (step, noteNow, doc) => (step.sync = [noteNow, doc])));
+    {
         for (let i = 0; i < 7; ++i) {
             const w = `w${i}`;
             const kind = rnd(10);
@@ -223,9 +237,8 @@ async function record() {
             c.steps.push({ sync: [] });
         }
         await again();
-        cases.push(c);
     }
-    console.log(`[\n${cases.map((c) => JSON.stringify(c)).join(',\n')}\n]`);
+    return { c, end: state };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await record();

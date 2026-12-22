@@ -15,6 +15,7 @@ import { renderMarkdown } from '../markdown.js';
 import { renderMath, renderMermaid } from '../extras.js';
 import { toggleInEditor } from './todoedit.js';
 import { inDatabase } from './databaseedit.jsx';
+import { CalloutHead, CalloutPlaceholder, callouts, lineLooks, textStart } from './calloutedit.js';
 import { parseAttachment, fillAttachmentCard, isEmptyAttachment, fillEmptyCard } from '../attachments.js';
 
 // ---- widgets ----------------------------------------------------------------
@@ -70,13 +71,19 @@ class RenderedWidget extends WidgetType {
         this.extra = extra;
     }
     eq(other) {
-        return other.kind === this.kind && other.source === this.source && other.extra.display === this.extra.display && other.extra.name === this.extra.name;
+        return other.kind === this.kind && other.source === this.source && other.extra.display === this.extra.display && other.extra.name === this.extra.name && other.extra.around === this.extra.around;
     }
     toDOM(view) {
         const block = this.kind !== 'math' || this.extra.display;
         const el = document.createElement(block ? 'div' : 'span');
         el.className = `cm-rendered cm-rendered-${this.kind}` + (block ? ' cm-rendered-block' : '');
         el.title = 'Click to edit';
+        if (this.extra.around) {
+            // In a callout or toggle: as far in as its text, and the box goes on around it.
+            const [cls, style] = this.extra.around.split('|');
+            el.className += ` cm-boxed ${cls}`;
+            el.style.cssText = style;
+        }
         const after = () => view.requestMeasure();
         if (this.kind === 'math') {
             el.textContent = this.source;
@@ -167,7 +174,13 @@ function continuationLines(state, item, depth, add) {
         const ln = doc.line(n);
         if (inner.some((c) => ln.to > c.from && ln.from < c.to)) continue; // (its own lines: ListMark, FencedCode)
         const text = ln.text.search(/\S/);
-        if (text < 0 || ln.text[text] === '>') continue;
+        if (text < 0) continue;
+        if (ln.text[text] === '>') {
+            // (In a quote.)
+            const [marks, spaces] = /^[\s>]*>[ \t]?([ \t]*)/.exec(ln.text);
+            if (spaces && ln.length > marks.length) add(ln.from + marks.length - spaces.length, ln.from + marks.length, indented(depth));
+            continue;
+        }
         if (text > 0) add(ln.from, ln.from + text, indented(depth));
         else add(ln.from, ln.from, Decoration.line({ attributes: { style: `padding-left: calc(var(--marks) * ${depth})` } }));
     }
@@ -189,6 +202,16 @@ function touches(state, from, to) {
     return state.selection.ranges.some((r) => r.to >= from && r.from <= to);
 }
 
+/** How many quotes a block is in. */
+function quoteDepth(node) {
+    let depth = 0;
+    for (let p = node.parent; p; p = p.parent) if (p.name === 'Blockquote') depth += 1;
+    return depth;
+}
+
+/** The lines of a block without the marks of the quotes it is in (its first line has none left). */
+const unquoted = (text, depth) => (depth ? text.replace(new RegExp(`\\n(?:[ \\t]*>[ \\t]?){1,${depth}}`, 'g'), '\n') : text);
+
 /** Inline/display math found by scanning text outside code. */
 function findMath(text) {
     const out = [];
@@ -208,6 +231,29 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
     const isActive = (pos) => active.has(state.doc.lineAt(pos).number);
     const tree = ensureSyntaxTree(state, state.doc.length, 250) ?? syntaxTree(state);
     const codeRanges = [];
+    // Callouts and toggles (./calloutedit.js): their lines are as far in as the
+    // box and the arrow want, and their marks are never shown.
+    const { items } = state.field(callouts, false) ?? { items: [] };
+    const looks = items.length ? lineLooks(state) : null;
+    const boxed = (pos) => looks !== null && items.some((i) => pos >= i.lineFrom && pos <= i.to);
+    /** Something drawn in place of whole lines. */
+    const addBlock = (from, to, kind, source, extra = {}) => {
+        const first = state.doc.lineAt(from);
+        const last = state.doc.lineAt(to);
+        const [a, b] = [looks?.get(first.number), looks?.get(last.number)];
+        const around = a && b ? { cls: `${a.cls} ${b.endCls}`, style: `${a.style}; ${b.end}` } : undefined;
+        add(around ? first.from : from, around ? last.to : to, Decoration.replace({ widget: new RenderedWidget(kind, source, around ? { ...extra, around: around.cls + '|' + around.style } : extra), block: true }));
+    };
+    for (const [n, look] of looks ?? []) {
+        const ln = state.doc.line(n);
+        add(ln.from, ln.from, Decoration.line({ class: `cm-boxed ${look.cls} ${look.endCls}`, attributes: { style: `${look.style}; ${look.end}` } }));
+        const item = items.find((i) => i.line === n);
+        const start = textStart(state, ln);
+        if (item) add(ln.from, start, Decoration.replace({ widget: new CalloutHead(item, look.left) }));
+        else if (start > ln.from) add(ln.from, start, hidden);
+        if (item && item.textAt === item.lineTo && (item.titled || item.lastLine === n)) add(ln.to, ln.to, Decoration.widget({ widget: new CalloutPlaceholder(item), side: 1 }));
+        if (item?.folded && item.to > item.lineTo) add(item.lineTo, item.to, hidden);
+    }
 
     tree.iterate({
         enter(node) {
@@ -245,6 +291,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 if (node.node.parent?.name === 'InlineCode' && !isActive(from)) add(from, to, hidden);
                 return;
             case 'Link': {
+                if (items.some((i) => i.from === from)) return false; // "[!NOTE]"
                 if (isActive(from)) return;
                 const ln = state.doc.lineAt(from);
                 if (isEmptyAttachment(ln.text) && /^\[📎/u.test(ln.text) && (ln.number === 1 || !state.doc.line(ln.number - 1).text.trim())) {
@@ -305,8 +352,9 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 const ln = state.doc.lineAt(from);
                 let depth = -1;
                 for (let p = node.node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth += 1;
-                if (depth > 0 && from > ln.from && !state.sliceDoc(ln.from, from).trim()) {
-                    add(ln.from, from, indented(depth));
+                const start = boxed(from) ? textStart(state, ln) : ln.from;
+                if (depth > 0 && from > start && !state.sliceDoc(start, from).trim()) {
+                    add(start, from, indented(depth));
                 }
                 const task = node.node.parent?.getChild('Task');
                 if (task) add(ln.from, ln.from, line('cm-task-line'));
@@ -329,18 +377,27 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
             }
             case 'Blockquote': {
                 for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; ++n) {
+                    if (boxed(state.doc.line(n).from)) continue;
                     add(state.doc.line(n).from, state.doc.line(n).from, line('cm-quote'));
                 }
                 return;
             }
             case 'QuoteMark':
-                add(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to, isActive(from) ? hang : hidden);
+                if (boxed(from)) return;
+                {
+                    // (With nothing after it yet, it is there as typed: the browser would put a letter
+                    // typed after a mark in the margin before the mark's space.)
+                    const end = state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to;
+                    if (!isActive(from)) add(from, end, hidden);
+                    else if (end < state.doc.lineAt(from).to) add(from, end, hang);
+                }
                 return;
             case 'HorizontalRule': {
                 if (isActive(from)) return;
                 const ln = state.doc.lineAt(from);
                 const whole = node.node.parent?.name === 'Document';
-                add(whole ? ln.from : from, whole ? ln.to : to, Decoration.replace({ widget: new RenderedWidget('hr', '---'), block: whole }));
+                if (whole || boxed(from)) addBlock(ln.from, ln.to, 'hr', '---');
+                else add(from, to, Decoration.replace({ widget: new RenderedWidget('hr', '---') }));
                 return;
             }
             case 'FencedCode': {
@@ -349,7 +406,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 const lang = info ? state.sliceDoc(info.from, info.to).trim() : '';
                 const text = node.node.getChild('CodeText');
                 if (lang === 'mermaid' && text && !touches(state, from, to)) {
-                    add(from, to, Decoration.replace({ widget: new RenderedWidget('mermaid', state.sliceDoc(text.from, text.to)), block: true }));
+                    addBlock(from, to, 'mermaid', unquoted(state.sliceDoc(text.from, text.to), quoteDepth(node.node)));
                     return false;
                 }
                 const firstLine = state.doc.lineAt(from);
@@ -373,7 +430,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 if (depth && indent) add(firstLine.from, from, hidden);
                 if (!editing) {
                     add(from, firstLine.to, hidden);
-                    if (closed) add(lastLine.from + /^[\s>]*/.exec(lastLine.text)[0].length, lastLine.to, hidden);
+                    if (closed) add(boxed(from) ? textStart(state, lastLine) : lastLine.from + /^[\s>]*/.exec(lastLine.text)[0].length, lastLine.to, hidden);
                 }
                 return false;
             }
@@ -381,7 +438,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 codeRanges.push([from, to]);
                 if (inDatabase(state, from)) return false; // drawn by ./databaseedit.jsx
                 if (!touches(state, from, to)) {
-                    add(from, to, Decoration.replace({ widget: new RenderedWidget('table', state.sliceDoc(from, to)), block: true }));
+                    addBlock(from, to, 'table', unquoted(state.sliceDoc(from, to), quoteDepth(node.node)));
                 }
                 return false;
             }
@@ -440,7 +497,7 @@ export function livePreview(resolveImage, resolveAttachment, chooseFile) {
     const field = StateField.define({
         create: (state) => build(state, resolveImage, resolveAttachment, chooseFile),
         update(value, tr) {
-            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return build(tr.state, resolveImage, resolveAttachment, chooseFile);
+            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || tr.startState.field(callouts, false) !== tr.state.field(callouts, false)) return build(tr.state, resolveImage, resolveAttachment, chooseFile);
             return value;
         },
         provide: (f) => EditorView.decorations.from(f),

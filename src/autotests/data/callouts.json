@@ -1,0 +1,476 @@
+{
+ "markers": [
+  [
+   "[!NOTE]",
+   {
+    "word": "NOTE",
+    "kind": "note",
+    "fold": "",
+    "title": "",
+    "titleAt": 7,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!note]",
+   {
+    "word": "note",
+    "kind": "note",
+    "fold": "",
+    "title": "",
+    "titleAt": 7,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!Tip]  ",
+   {
+    "word": "Tip",
+    "kind": "tip",
+    "fold": "",
+    "title": "",
+    "titleAt": 8,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!IMPORTANT]",
+   {
+    "word": "IMPORTANT",
+    "kind": "important",
+    "fold": "",
+    "title": "",
+    "titleAt": 12,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!WARNING]",
+   {
+    "word": "WARNING",
+    "kind": "warning",
+    "fold": "",
+    "title": "",
+    "titleAt": 10,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!CAUTION]",
+   {
+    "word": "CAUTION",
+    "kind": "caution",
+    "fold": "",
+    "title": "",
+    "titleAt": 10,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!toggle]- What if it rains?",
+   {
+    "word": "toggle",
+    "kind": "toggle",
+    "fold": "-",
+    "title": "What if it rains?",
+    "titleAt": 11,
+    "titled": true,
+    "foldable": true,
+    "folded": true
+   }
+  ],
+  [
+   "[!toggle]+",
+   {
+    "word": "toggle",
+    "kind": "toggle",
+    "fold": "+",
+    "title": "",
+    "titleAt": 10,
+    "titled": true,
+    "foldable": true,
+    "folded": false
+   }
+  ],
+  [
+   "[!toggle]",
+   {
+    "word": "toggle",
+    "kind": "toggle",
+    "fold": "",
+    "title": "",
+    "titleAt": 9,
+    "titled": true,
+    "foldable": true,
+    "folded": false
+   }
+  ],
+  [
+   "[!toggle]- ## A **heading**",
+   {
+    "word": "toggle",
+    "kind": "toggle",
+    "fold": "-",
+    "title": "## A **heading**",
+    "titleAt": 11,
+    "titled": true,
+    "foldable": true,
+    "folded": true
+   }
+  ],
+  [
+   "[!note]- Folded",
+   {
+    "word": "note",
+    "kind": "note",
+    "fold": "-",
+    "title": "Folded",
+    "titleAt": 9,
+    "titled": true,
+    "foldable": true,
+    "folded": true
+   }
+  ],
+  [
+   "[!note]+  Two spaces ",
+   {
+    "word": "note",
+    "kind": "note",
+    "fold": "+",
+    "title": "Two spaces",
+    "titleAt": 10,
+    "titled": true,
+    "foldable": true,
+    "folded": false
+   }
+  ],
+  [
+   "[!NOTE] A title [with a link](x.md)",
+   {
+    "word": "NOTE",
+    "kind": "note",
+    "fold": "",
+    "title": "A title [with a link](x.md)",
+    "titleAt": 8,
+    "titled": true,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!hint]",
+   {
+    "word": "hint",
+    "kind": "tip",
+    "fold": "",
+    "title": "",
+    "titleAt": 7,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!danger]- Ouch",
+   {
+    "word": "danger",
+    "kind": "caution",
+    "fold": "-",
+    "title": "Ouch",
+    "titleAt": 11,
+    "titled": true,
+    "foldable": true,
+    "folded": true
+   }
+  ],
+  [
+   "[!faq] Why?",
+   {
+    "word": "faq",
+    "kind": "important",
+    "fold": "",
+    "title": "Why?",
+    "titleAt": 7,
+    "titled": true,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!anything-else]",
+   {
+    "word": "anything-else",
+    "kind": "note",
+    "fold": "",
+    "title": "",
+    "titleAt": 16,
+    "titled": false,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!note|wide] Title",
+   {
+    "word": "note|wide",
+    "kind": "note",
+    "fold": "",
+    "title": "Title",
+    "titleAt": 13,
+    "titled": true,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!TOGGLE]- Loud",
+   {
+    "word": "TOGGLE",
+    "kind": "toggle",
+    "fold": "-",
+    "title": "Loud",
+    "titleAt": 11,
+    "titled": true,
+    "foldable": true,
+    "folded": true
+   }
+  ],
+  [
+   "[!warning]\tTab",
+   {
+    "word": "warning",
+    "kind": "warning",
+    "fold": "",
+    "title": "Tab",
+    "titleAt": 11,
+    "titled": true,
+    "foldable": false,
+    "folded": false
+   }
+  ],
+  [
+   "[!note]text",
+   null
+  ],
+  [
+   "[!note]-text",
+   null
+  ],
+  [
+   "[! note]",
+   null
+  ],
+  [
+   "[!]",
+   null
+  ],
+  [
+   "[!1note]",
+   null
+  ],
+  [
+   "[note]",
+   null
+  ],
+  [
+   "text [!note]",
+   null
+  ],
+  [
+   "[!note",
+   null
+  ],
+  [
+   "\\[!note]",
+   null
+  ],
+  [
+   "[!note](x.md)",
+   null
+  ],
+  [
+   "[!note]: x",
+   null
+  ],
+  [
+   "",
+   null
+  ]
+ ],
+ "notes": [
+  {
+   "body": "# T\n\n> [!NOTE]\n> Text\n> more\n\nAfter",
+   "callouts": [
+    {
+     "line": 2,
+     "end": 5,
+     "depth": 1,
+     "at": 2,
+     "kind": "note",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "> [!toggle]- One\n> a\n\n> [!toggle]- One\n> b\n\n> [!toggle]+ **One**!\n> c",
+   "callouts": [
+    {
+     "line": 0,
+     "end": 2,
+     "depth": 1,
+     "at": 2,
+     "kind": "toggle",
+     "key": "58faebc2"
+    },
+    {
+     "line": 3,
+     "end": 5,
+     "depth": 1,
+     "at": 2,
+     "kind": "toggle",
+     "key": "57faea2f"
+    },
+    {
+     "line": 6,
+     "end": 8,
+     "depth": 1,
+     "at": 2,
+     "kind": "toggle",
+     "key": "56fae89c"
+    }
+   ]
+  },
+  {
+   "body": "> plain\n> [!NOTE]\n> no marker here",
+   "callouts": []
+  },
+  {
+   "body": "text\n> [!TIP]\n> right under a paragraph",
+   "callouts": [
+    {
+     "line": 1,
+     "end": 3,
+     "depth": 1,
+     "at": 2,
+     "kind": "tip",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "> [!NOTE]\n> outer\n>\n> > [!toggle]- Inner\n> > inside\n>\n> after",
+   "callouts": [
+    {
+     "line": 0,
+     "end": 7,
+     "depth": 1,
+     "at": 2,
+     "kind": "note",
+     "key": null
+    },
+    {
+     "line": 3,
+     "end": 5,
+     "depth": 2,
+     "at": 4,
+     "kind": "toggle",
+     "key": "4fb427ba"
+    }
+   ]
+  },
+  {
+   "body": "> > [!WARNING]\n> > two deep",
+   "callouts": [
+    {
+     "line": 0,
+     "end": 2,
+     "depth": 2,
+     "at": 4,
+     "kind": "warning",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "```\n> [!NOTE]\n> code\n```\n\n> [!NOTE]\n> ```\n> > [!TIP]\n> ```\n> x",
+   "callouts": [
+    {
+     "line": 5,
+     "end": 10,
+     "depth": 1,
+     "at": 2,
+     "kind": "note",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "> ```\n> code\n\n> [!NOTE]\n> the code ended with its quote",
+   "callouts": [
+    {
+     "line": 3,
+     "end": 5,
+     "depth": 1,
+     "at": 2,
+     "kind": "note",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "- item\n  > [!TIP]\n  > in a list\n- next",
+   "callouts": [
+    {
+     "line": 1,
+     "end": 3,
+     "depth": 1,
+     "at": 4,
+     "kind": "tip",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "> [!NOTE]",
+   "callouts": [
+    {
+     "line": 0,
+     "end": 1,
+     "depth": 1,
+     "at": 2,
+     "kind": "note",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": ">[!NOTE]\n>tight",
+   "callouts": [
+    {
+     "line": 0,
+     "end": 2,
+     "depth": 1,
+     "at": 1,
+     "kind": "note",
+     "key": null
+    }
+   ]
+  },
+  {
+   "body": "no callouts, but [!x]",
+   "callouts": []
+  }
+ ]
+}

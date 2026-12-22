@@ -26,6 +26,7 @@ import { enterKeys } from './enterkey.js';
 import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
+import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
 
 const markdownStyle = HighlightStyle.define([
@@ -63,15 +64,19 @@ function prefixLines(view, prefix) {
     const changes = [];
     let allHave = true;
     for (let n = first; n <= last; ++n) {
-        if (!state.doc.line(n).text.startsWith(prefix)) allHave = false;
+        const line = state.doc.line(n);
+        if (!line.text.slice(textStart(state, line) - line.from).startsWith(prefix)) allHave = false;
     }
     for (let n = first; n <= last; ++n) {
         const line = state.doc.line(n);
+        // (In a callout or toggle: what comes after its marks. Its title is a line of text.)
+        const start = textStart(state, line);
+        if (calloutAt(state, n)?.line === n) continue;
         if (allHave) {
-            changes.push({ from: line.from, to: line.from + prefix.length, insert: '' });
+            changes.push({ from: start, to: start + prefix.length, insert: '' });
         } else {
-            const stripped = line.text.match(/^(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/)[0];
-            changes.push({ from: line.from, to: line.from + stripped.length, insert: prefix });
+            const stripped = line.text.slice(start - line.from).match(/^(#{1,6} |[-*+] \[[ xX]\] |[-*+] |\d+[.)] |> )?/)[0];
+            changes.push({ from: start, to: start + stripped.length, insert: prefix });
         }
     }
     view.dispatch({ changes });
@@ -85,9 +90,17 @@ function setHeading(view, level) {
     const changes = [];
     for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; ++n) {
         const line = state.doc.line(n);
+        const start = textStart(state, line);
+        const insert = level ? '#'.repeat(level) + ' ' : '';
+        const item = calloutAt(state, n);
+        if (item?.line === n) {
+            // A toggle's title may be a heading.
+            if (item.kind === 'toggle') changes.push({ from: item.from + item.titleAt, to: start, insert });
+            continue;
+        }
         // A heading or a paragraph replaces what the line was (heading, list item, checklist item, quote).
-        const had = /^(#{1,6}[ \t]+|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|[ \t]*>[ \t]?)/.exec(line.text)?.[0] ?? '';
-        changes.push({ from: line.from, to: line.from + had.length, insert: level ? '#'.repeat(level) + ' ' : '' });
+        const had = /^(#{1,6}[ \t]+|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?|[ \t]*>[ \t]?)/.exec(line.text.slice(start - line.from))?.[0] ?? '';
+        changes.push({ from: start, to: start + had.length, insert });
     }
     view.dispatch({ changes });
     view.focus();
@@ -163,7 +176,10 @@ function stepAcrossBlocks(view, dir) {
 function stepOverGaps(view, forward) {
     const { state } = view;
     if (state.selection.ranges.length > 1 || !state.selection.main.empty || !view.dom.classList.contains('cm-live')) return false;
-    const inGap = (r) => isBlank(state.doc.lineAt(r.head).text);
+    const inGap = (r) => {
+        const line = state.doc.lineAt(r.head);
+        return isBlank(line.text) || isRoomOnly(state, line.number);
+    };
     let to = view.moveVertically(state.selection.main, forward);
     if (!inGap(to) || inVerbatim(state, to.head)) return false;
     while (inGap(to)) {
@@ -200,7 +216,10 @@ function selectBelowTitle(view) {
 
 /** The heading level of the line with the cursor (0: none). */
 export function headingLevel(state) {
-    return /^(#{1,6})[ \t]/.exec(state.doc.lineAt(state.selection.main.head).text)?.[1].length ?? 0;
+    const line = state.doc.lineAt(state.selection.main.head);
+    const item = calloutAt(state, line.number);
+    if (item?.line === line.number) return item.level;
+    return /^(#{1,6})[ \t]/.exec(line.text.slice(textStart(state, line) - line.from))?.[1].length ?? 0;
 }
 
 export const actions = {
@@ -259,7 +278,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onAction, actionEnv, onImageFiles, onAttachFiles }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onAction, actionEnv, onImageFiles, onAttachFiles, folds }) {
     const host = useRef(null);
     const caretRef = useRef(onCaret);
     caretRef.current = onCaret;
@@ -283,12 +302,13 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     envRef.current = actionEnv;
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
+    const memoryRef = useRef(folds); // (of the note this editor was made for)
     const mode = useRef(new Compartment());
     const suggestMode = useRef(new Compartment());
     const authorRef = useRef(author);
     authorRef.current = author;
     const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), calloutBlocks(memoryRef.current), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.(), () => actionRef.current?.()) }, { autocomplete: emojiSource }];
@@ -303,6 +323,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     Prec.highest(keymap.of([
                         indentWithTab,
                         ...rowKeys,
+                        ...calloutKeys,
                         ...enterKeys,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },

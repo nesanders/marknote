@@ -10,6 +10,7 @@
 import { syntaxTree } from '@codemirror/language';
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
+import { calloutAt } from './calloutedit.js';
 
 const LIST_ITEM = 'ListItem';
 const LISTS = new Set(['BulletList', 'OrderedList']);
@@ -210,8 +211,13 @@ const plugin = ViewPlugin.fromClass(class {
             read: () => {
                 const b = this.target();
                 if (!b) return null;
-                const top = this.view.lineBlockAt(b.from);
-                const first = this.view.coordsAtPos(b.from, 1);
+                // (The marker line of a callout without a title is only the room above its text.)
+                const { doc } = this.view.state;
+                const n = doc.lineAt(b.from).number;
+                const callout = calloutAt(this.view.state, n);
+                const at = callout?.line === n && !callout.titled && callout.lastLine > n ? doc.line(n + 1).from : b.from;
+                const top = this.view.lineBlockAt(at);
+                const first = callout ? null : this.view.coordsAtPos(b.from, 1);
                 const scroller = this.view.scrollDOM.getBoundingClientRect();
                 const content = this.view.contentDOM.getBoundingClientRect();
                 const padLeft = parseFloat(getComputedStyle(this.view.contentDOM).paddingLeft) || 0;
@@ -254,9 +260,9 @@ const plugin = ViewPlugin.fromClass(class {
         const card = document.createElement('div');
         card.className = 'cm-block-ghost';
         const text = this.view.state.sliceDoc(d.src.from, d.src.to);
-        const firstLine = text.split('\n')[0].replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?|^#{1,6}\s+|^>\s?/g, '').replace(/[*_`~]/g, '').trim();
+        const firstLine = text.split('\n')[0].replace(/^\s*([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?|^#{1,6}\s+|^>\s?(\[![\w|-]+\][+-]?\s*)?/g, '').replace(/[*_`~]/g, '').trim();
         const more = text.split('\n').length - 1;
-        card.textContent = firstLine || 'Block';
+        card.textContent = firstLine || (/^\s*>\s*\[!/.test(text) ? 'Callout' : 'Block');
         if (more) {
             const extra = document.createElement('span');
             extra.className = 'cm-block-ghost-more';

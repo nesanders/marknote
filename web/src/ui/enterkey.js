@@ -7,9 +7,13 @@
 // paragraph (two spaces and a line break, which is shown as one).
 //
 // Lists, tables, code and formulas over several lines keep their own Enter
-// (false here: the editor's own goes on, which continues a list).
+// (false here: the editor's own goes on, which continues a list). In an empty
+// list item it leaves the list, with a blank line: right under the last item,
+// what is typed next would be a part of it.
 
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
+import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
+import * as Todo from '../todo.js';
 
 const HEADING = /^(?:ATX|Setext)Heading\d$/;
 
@@ -60,6 +64,28 @@ export function paragraphBreak(state, from, to) {
     return { changes: { from: start, to: end, insert: insert + (goesOn ? `\n${blank}` : '') }, selection: { anchor: start + insert.length } };
 }
 
+/** The change Enter makes in an empty item of a list that is in no other list, or null. */
+export function leaveList(state, from, to) {
+    const line = state.doc.lineAt(from);
+    const m = /^([\s>]*)(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]*)?$/.exec(line.text);
+    if (!m || to !== from || from < line.from + m[1].length) return null;
+    // A to-do block goes on after its open items (Done): out of all of it.
+    const end = Todo.locate(state.doc.toString(), line.number - 1)?.block.end ?? 0;
+    let depth = 0;
+    for (let n = (ensureSyntaxTree(state, line.to, 100) ?? syntaxTree(state)).resolveInner(line.from + m[1].length, 1); n; n = n.parent) if (n.name === 'ListItem') depth += 1;
+    if (depth !== 1) return null;
+    const blank = m[1].trimEnd();
+    const text = (n) => n >= 1 && n <= state.doc.lines && /[^\s>]/.test(state.doc.line(n).text);
+    if (end > line.number) {
+        const last = state.doc.line(end);
+        const gone = line.to + 1 - line.from;
+        return { changes: [{ from: line.from, to: line.to + 1 }, { from: last.to, insert: `\n\n${text(end + 1) ? '\n' : ''}` }], selection: { anchor: last.to - gone + 2 } };
+    }
+    const pre = text(line.number - 1) ? `${blank}\n` : '';
+    const insert = pre + m[1];
+    return { changes: { from: line.from, to: line.to, insert: insert + (text(line.number + 1) ? `\n${blank}` : '') }, selection: { anchor: line.from + insert.length } };
+}
+
 /** The change Shift+Enter makes for the range [from, to), or null for the editor's own. */
 export function lineBreak(state, from, to) {
     const block = blockAt(state, from);
@@ -82,4 +108,7 @@ const run = (make) => (view) => {
     return true;
 };
 
-export const enterKeys = [{ key: 'Enter', run: run(paragraphBreak), shift: run(lineBreak) }];
+/** (An empty item of a list in another one goes one level up.) */
+const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+
+export const enterKeys = [{ key: 'Enter', run: (view) => run(paragraphBreak)(view) || run(leaveList)(view) || (view.dom.classList.contains('cm-live') && !view.state.readOnly && continueMarkup(view)), shift: run(lineBreak) }];

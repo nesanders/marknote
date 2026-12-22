@@ -8,6 +8,8 @@ import * as Todo from '../todo.js';
 import { dispatchBody } from './todoedit.js';
 import { isEmptyAttachment } from '../attachments.js';
 import * as Database from '../database.js';
+import { TYPES } from '../callouts.js';
+import { calloutAt, textStart, wrapIn } from './calloutedit.js';
 
 /** Marks the cursor in the texts below. */
 const CURSOR = '‸';
@@ -19,6 +21,8 @@ const BLOCKS = [
     ['Heading 2', 'Text', '##', '## ‸'],
     ['Heading 3', 'Text', '###', '### ‸'],
     ['Quote', 'Text', '>', '> ‸'],
+    ['Toggle', 'Text', 'folds', '> [!toggle]- ‸'],
+    ['Toggle heading', 'Text', 'folds', '> [!toggle]- ## ‸'],
     ['Bulleted list', 'Lists', '-', '- ‸'],
     ['Numbered list', 'Lists', '1.', '1. ‸'],
     ['Checklist', 'Lists', '- [ ]', '- [ ] ‸'],
@@ -34,17 +38,23 @@ const BLOCKS = [
     ['Image…', 'Blocks', '![]()', null],
     ['Attachment', 'Blocks', 'drop zone', '[📎]()\n\n‸'],
     ['File…', 'Blocks', '📎', null],
+    ...TYPES.map(([, word, name]) => [`${name} callout`, 'Callouts', `[!${word}]`, `> [!${word}]\n> ‸`]),
 ];
 
-const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks'].map((name, rank) => [name, { name, rank }]));
-const KEYWORDS = { 'Action…': 'task todo capture inbox action item', 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
+const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks', 'Callouts'].map((name, rank) => [name, { name, rank }]));
+const KEYWORDS = { Toggle: 'fold collapse details expand arrow', 'Toggle heading': 'fold collapse details expand', 'Note callout': 'info box admonition alert', 'Tip callout': 'hint success box admonition alert', 'Important callout': 'question box admonition alert', 'Warning callout': 'attention box admonition alert', 'Caution callout': 'danger error box admonition alert', 'Action…': 'task todo capture inbox action item', 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
 export function slashSource(onImage, onFile, onPage, onAction) {
     return (context) => {
         const line = context.state.doc.lineAt(context.pos);
         const before = context.state.sliceDoc(line.from, context.pos);
-        const m = /^(\s*(?:>\s?)*)\/([\w -]*)$/.exec(before); // also inside quotes
+        // Also inside quotes, and in the title of a callout or toggle (a heading of it).
+        const start = textStart(context.state, line) - line.from;
+        const m = /^(\s*(?:>\s?)*)\/([\w -]*)$/.exec(before.slice(start));
         if (!m) return null;
+        m[1] = before.slice(0, start) + m[1];
+        if (calloutAt(context.state, line.number)?.line === line.number) return null;
+        const quote = m[1].includes('>') ? m[1] : '';
         // Options are matched against the word after "/"; applying also removes the "/".
         const from = line.from + m[1].length + 1;
         // Own matching, so "todo", "to-do" and "task" all find the to-do block.
@@ -56,7 +66,7 @@ export function slashSource(onImage, onFile, onPage, onAction) {
             if (norm(label + ' ' + (KEYWORDS[label] ?? '')).includes(query)) return 2;
             return norm(label).split('').reduce((at, c) => (at < query.length && c === query[at] ? at + 1 : at), 0) === query.length ? 1 : 0;
         };
-        const found = BLOCKS.map((b, i) => [b, score(b[0]), i]).filter(([, sc]) => sc > 0)
+        const found = BLOCKS.map((b, i) => [b, score(b[0]), i]).filter(([[label], sc]) => sc > 0 && !(quote && TOP_ONLY.has(label)))
             .sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([b]) => b);
         return {
             from,
@@ -75,10 +85,14 @@ export function slashSource(onImage, onFile, onPage, onAction) {
                     }
                     // A divider or table right under a paragraph line needs a blank line first.
                     const line = view.state.doc.lineAt(applyFrom);
-                    const above = line.number > 1 && view.state.doc.line(line.number - 1).text.trim();
-                    const pre = NEEDS_BLANK_BEFORE.has(label) && above && applyFrom === line.from ? '\n' : '';
-                    const at = pre.length + insert.indexOf(CURSOR);
-                    const text = pre + insert.replace(CURSOR, '');
+                    const above = line.number > 1 && /[^\s>]/.test(view.state.doc.line(line.number - 1).text);
+                    const home = calloutAt(view.state, line.number);
+                    const pre = NEEDS_BLANK_BEFORE.has(label) && above && home?.line !== line.number - 1 && applyFrom === line.from + quote.length ? '\n' : '';
+                    // Text right below would go on in a quote.
+                    const under = QUOTES.has(label) && line.number < view.state.doc.lines && /[^\s>]/.test(view.state.doc.line(line.number + 1).text) ? '\n' : '';
+                    const whole = inQuote(pre + insert + under, quote);
+                    const at = whole.indexOf(CURSOR);
+                    const text = whole.replace(CURSOR, '');
                     view.dispatch({ changes: { from: applyFrom, to: applyTo, insert: text }, selection: { anchor: applyFrom + at } });
                 },
             })),
@@ -95,7 +109,12 @@ const ANY_PREFIX = /^([ \t]*)(#{1,6} |[-*+] \[[ xX]\] |\d+[.)] \[[ xX]\] |[-*+] 
 const LIST_TYPES = new Set(['Bulleted list', 'Numbered list', 'Checklist', 'To-do list']);
 
 /** Blocks that must not follow a paragraph line directly (they would join or change it). */
-const NEEDS_BLANK_BEFORE = new Set(['Table', 'Database', 'Divider', 'File…', 'Attachment']);
+const QUOTES = new Set(['Quote', 'Toggle', 'Toggle heading', ...TYPES.map(([, , name]) => `${name} callout`)]);
+const NEEDS_BLANK_BEFORE = new Set(['Table', 'Database', 'Divider', 'File…', 'Attachment', ...QUOTES]);
+/** Blocks that are ones only in the note itself, not in a quote (or callout, or toggle). */
+const TOP_ONLY = new Set(['To-do list', 'Database', 'Attachment', 'Action…']);
+/** Text of several lines, in a quote. */
+const inQuote = (text, prefix) => (prefix ? text.split('\n').map((l, i) => (i ? (l ? prefix + l : prefix.trimEnd()) : l)).join('\n') : text);
 
 /** The last line (1-based) of the block around `n`: its to-do block, else its run of non-blank lines. */
 function blockEnd(state, n) {
@@ -111,7 +130,9 @@ export const blockTypes = BLOCKS.map(([label, section, hint]) => ({ label, secti
 /** The block type of the line with the cursor (for the menu's tick). */
 export function currentBlockType(state) {
     const line = state.doc.lineAt(state.selection.main.head);
-    const text = line.text;
+    const home = calloutAt(state, line.number);
+    if (home?.line === line.number) return home.kind === 'toggle' ? (home.level ? 'Toggle heading' : 'Toggle') : BLOCKS.find(([, , hint]) => hint === `[!${TYPES.find(([k]) => k === home.kind)[1]}]`)[0];
+    const text = line.text.slice(textStart(state, line) - line.from);
     if (/^#{1} /.test(text)) return 'Heading 1';
     if (/^#{2} /.test(text)) return 'Heading 2';
     if (/^#{3} /.test(text)) return 'Heading 3';
@@ -142,29 +163,38 @@ export function applyBlockType(view, label, onImage, onFile, onPage, onAction) {
         for (let n = first.number; n <= last.number; ++n) {
             const line = state.doc.line(n);
             if (!line.text.trim() && first.number !== last.number) continue;
-            const [whole, indent] = line.text.match(ANY_PREFIX);
+            // (In a callout or toggle: what comes after its marks. Its title is a line of text.)
+            const start = textStart(state, line);
+            if (calloutAt(state, n)?.line === n) continue;
+            const [whole, indent] = line.text.slice(start - line.from).match(ANY_PREFIX);
             const keep = LIST_TYPES.has(label) ? indent : '';
-            specs.push({ from: line.from, to: line.from + whole.length, insert: keep + prefix });
+            specs.push({ from: start, to: start + whole.length, insert: keep + prefix });
         }
+        if (!specs.length) return view.focus();
         const changes = state.changes(specs);
         // The selection follows the edit (and a single line puts the cursor at its end).
         const selection = specs.length === 1 && sel.empty
             ? { anchor: changes.mapPos(first.to, 1) }
             : state.selection.map(changes);
         view.dispatch({ changes, selection });
-        if (label === 'To-do list') {
+        if (label === 'To-do list' && !calloutAt(state, first.number)) {
             const made = Todo.makeBlock(view.state.doc.toString(), view.state.doc.lineAt(view.state.selection.main.head).number - 1);
             if (made !== null) dispatchBody(view, made);
         }
         return view.focus();
     }
     const insert = BLOCKS.find(([l]) => l === label)?.[3];
+    // Text there is goes in a new callout or toggle.
+    if (QUOTES.has(label) && /[^\s>]/.test(first.text)) {
+        wrapIn(view, insert.slice(2).replace(CURSOR, '').replace('\n> ', ''));
+        return view.focus();
+    }
     if (insert === null) return (label === 'File…' ? onFile : label === 'Page…' ? onPage : label === 'Action…' ? onAction : onImage)?.();
     if (insert === undefined) return undefined;
-    const at = insert.indexOf(CURSOR);
-    const text = insert.replace(CURSOR, '');
-    const pos = insertAt(state, last.number, text, NEEDS_BLANK_BEFORE.has(label));
-    view.dispatch({ changes: pos.changes, selection: { anchor: pos.start + at } });
+    const pos = insertAt(state, last.number, insert, NEEDS_BLANK_BEFORE.has(label));
+    const whole = pos.changes.insert;
+    const at = whole.indexOf(CURSOR);
+    view.dispatch({ changes: { ...pos.changes, insert: whole.replace(CURSOR, '') }, selection: { anchor: pos.changes.from + at } });
     return view.focus();
 }
 
@@ -176,13 +206,27 @@ export function applyBlockType(view, label, onImage, onFile, onPage, onAction) {
  */
 function insertAt(state, n, text, blankBefore) {
     const line = state.doc.line(n);
+    const home = calloutAt(state, n);
+    const made = (from, to, pre, insert) => ({ changes: { from, to, insert: pre + insert }, start: from + pre.length, end: from + pre.length + insert.length });
+    if (home && home.line !== n) {
+        // In a callout or toggle: after the block there, with its marks.
+        const { prefix } = home;
+        const start = textStart(state, line);
+        if (start >= line.to) {
+            const above = n - 1 > home.line && /[^\s>]/.test(state.doc.line(n - 1).text);
+            return made(start, line.to, blankBefore && above ? `\n${prefix}` : '', inQuote(text, prefix));
+        }
+        let last = n;
+        while (last < home.lastLine && /[^\s>]/.test(state.doc.line(last + 1).text) && calloutAt(state, last + 1) === home) last += 1;
+        const { to } = state.doc.line(last);
+        return made(to, to, `\n${prefix.trimEnd()}\n${prefix}`, inQuote(text, prefix));
+    }
     if (!line.text.trim()) {
         const above = n > 1 && state.doc.line(n - 1).text.trim();
-        const pre = blankBefore && above ? '\n' : '';
-        return { changes: { from: line.from, to: line.to, insert: pre + text }, start: line.from + pre.length, end: line.from + pre.length + text.length };
+        return made(line.from, line.to, blankBefore && above ? '\n' : '', text);
     }
-    const end = state.doc.line(blockEnd(state, n));
-    return { changes: { from: end.to, insert: `\n\n${text}` }, start: end.to + 2, end: end.to + 2 + text.length };
+    const end = state.doc.line(home ? home.lastLine : blockEnd(state, n));
+    return made(end.to, end.to, '\n\n', text);
 }
 
 /**
