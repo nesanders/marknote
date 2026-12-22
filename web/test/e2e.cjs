@@ -393,6 +393,47 @@ async function demoHeadingKeys(browser, errors) {
     await ctx.close();
 }
 
+// Below blocks that change their size late, or have room around them, a click lands on the line
+// under it, and Shift+Home selects back to that line's start (ui/heights.js).
+async function demoCaretBelowBlocks(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 1400 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Marknote overhaul")');
+    await page.click('.row:has-text("Design notes")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    const svg = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="90"><rect width="80" height="90"/></svg>').toString('base64');
+    const blocks = {
+        action: '<!-- marknote-action {"id":"a3f9","to":"01HXYZ"} -->',
+        formula: '$$\nx^2\n$$',
+        diagram: '```mermaid\nflowchart LR\n  a-->b\n```',
+        image: `![x](${svg})`,
+        todo: '<!-- marknote-todo -->\n- [ ] one\n- [x] two',
+        database: '<!-- marknote-db {"columns":{"Name":{"type":"text"}}} -->\n| Name |\n| --- |\n| a |',
+    };
+    for (const [kind, block] of Object.entries(blocks)) {
+        const text = `# T\n\n${block}\n\n${block}\n\n${block}\n\n## Overall\n\nReads strongly as written\nIntro r* So pithy as to be hard to follow\n`;
+        await page.evaluate((t) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.length } }); }, text);
+        await page.waitForTimeout(700);
+        const at = (s, d) => page.evaluate(([s, d]) => { const v = document.querySelector('.cm-content').cmTile.view; const c = v.coordsAtPos(v.state.doc.toString().indexOf(s) + d, 1); return { x: c.left, top: c.top, bottom: c.bottom }; }, [s, d]);
+        const sel = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const m = v.state.selection.main; return { line: v.state.doc.lineAt(m.head).text, text: v.state.sliceDoc(m.from, m.to) }; });
+        const reads = await at('Reads', 5);
+        for (const y of [reads.top + 2, reads.bottom - 2]) {
+            await page.mouse.click(reads.x, y);
+            assert.match((await sel()).line, /^Reads/, `${kind}: a click on the line above`);
+            await page.waitForTimeout(350); // not a double click
+        }
+        const star = await at('* So', 0);
+        await page.mouse.click(star.x, (star.top + star.bottom) / 2);
+        await page.keyboard.press('Shift+Home');
+        assert.equal((await sel()).text, 'Intro r', `${kind}: Shift+Home`);
+    }
+    await ctx.close();
+}
+
 async function demoFormatKeys(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const page = await ctx.newPage();
@@ -1988,7 +2029,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {

@@ -18,6 +18,7 @@ import { loadEmoji } from '../emoji.js';
 import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
+import { keepHeights } from './heights.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
@@ -214,7 +215,8 @@ const theme = EditorView.theme({
     // Room on the left for the block grip.
     // Room under the text to click in (see endclick.js), even in a long note.
     // A column of about 720px, as in Notion; the block handles sit in its left margin.
-    '.cm-content': { maxWidth: '48rem', margin: '0 auto', padding: '0 1.5rem 35vh 3.25rem', caretColor: 'var(--accent)' },
+    // As high as its text, not the window (minHeight), so that a change of size shows (see heights.js).
+    '.cm-content': { minHeight: '0', maxWidth: '48rem', margin: '0 auto', padding: '0 1.5rem 35vh 3.25rem', caretColor: 'var(--accent)' },
     '.cm-gutters': { display: 'none' },
     '.cm-activeLine': { backgroundColor: 'transparent' },
     '&.cm-focused': { outline: 'none' },
@@ -298,6 +300,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     emojiShortcodes,
                     blockHandles(),
                     clickBelowToContinue(),
+                    keepHeights(),
                     EditorView.domEventHandlers({
                         paste(e) {
                             const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));

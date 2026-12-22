@@ -921,7 +921,8 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .db-table td, .db-table th { height: 2.05rem; }
 
 /* ---- Actions: cards, the destination dropdown (docs/todo.md) ---- */
-.action-card-host, .cm-action { margin: 0.3rem 0; }
+.action-card-host { margin: 0.3rem 0; }
+.cm-action-host { padding: 0.3rem 0; } /* not a margin: see ui/heights.js */
 .action-card {
     display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; padding: 0.3rem 0.6rem;
     border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-family: var(--sans);
