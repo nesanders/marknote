@@ -698,6 +698,7 @@ async function demoCallouts(browser, errors) {
         ['type under a callout', '> [!NOTE]\n> a\n‸\n> [!TIP]\n> b', ['type xy'], '> [!NOTE]\n> a\n\nxy‸\n\n> [!TIP]\n> b'],
         ['delete up to a callout', 'a\n‸\n> [!TIP]\n> b', ['Delete', 'type x'], 'a\n> [!TIP]\n> x‸b'],
         ['out of a list', '- One‸', ['Enter', 'Enter', 'type x'], '- One\n\nx‸'],
+        ['Enter in an empty one', '‸', ['type /note c', 'Enter', 'Enter', 'type x'], 'x‸'],
         ['type in it, Enter', '> [!NOTE]\n> Hel‸lo', ['Enter'], '> [!NOTE]\n> Hel\n>\n> ‸lo'],
         ['out of it', '> [!NOTE]\n> Hello‸\n\nAfter', ['Enter', 'Enter', 'type x'], '> [!NOTE]\n> Hello\n\nx‸\n\nAfter'],
         ['type a toggle', '‸', ['type > [!toggle]- Why', 'Enter', 'type Because'], '> [!toggle]- Why\n> Because‸'],

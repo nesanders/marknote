@@ -18,7 +18,7 @@ SplitBlockCommand::SplitBlockCommand(TreeItem *block, const QString &text, int s
     const QString leftText = m_text.left(m_splitIndex);
     const QString rightText = m_text.mid(m_splitIndex);
 
-    m_leftBlocks = TreeItem::fromMarkdown(leftText, block->doc());
+    m_leftBlocks = TreeItem::fromMarkdownFor(block, leftText);
     if (m_leftBlocks.empty()) {
         m_leftBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }

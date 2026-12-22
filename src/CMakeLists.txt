@@ -183,6 +183,8 @@ ecm_add_qml_module(marknote_static
         actionflow.h actionflow.cpp
         actionqml.h actionqml.cpp
         databaseblock.h databaseblock.cpp
+        calloutblock.h calloutblock.cpp
+        commands/callouts.h commands/callouts.cpp
         reviewblock.h reviewblock.cpp
         reviewhighlighter.h reviewhighlighter.cpp
         linespacing.h linespacing.cpp

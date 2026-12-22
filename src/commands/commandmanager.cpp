@@ -22,6 +22,8 @@
 #include "insertrowintablecommand.h"
 #include "mergewithpreviousblock.h"
 #include "moveblockcommand.h"
+#include "calloutblock.h"
+#include "callouts.h"
 #include "moveoutsideblockquote.h"
 #include "parseblock.h"
 #include "removeblockquote.h"
@@ -350,6 +352,104 @@ void CommandManager::transformToBlockquote(TreeItem *block, int level, const QSt
     pushCommand(new TransformToBlockquoteCommand(block, level, text, m_model));
 }
 
+void CommandManager::transformToCallout(TreeItem *block, const QString &word, const QString &fold, const QString &text)
+{
+    auto stack = currentUndoStack();
+    if (!block || !block->parent() || !stack || (m_readOnly && !m_bypassReadOnly)) {
+        return;
+    }
+    const bool foldable = Callouts::kindOf(word) == u"toggle"_s || !fold.isEmpty();
+    stack->beginMacro(u"Callout"_s);
+    transformToBlockquote(block, 1, text);
+    pushCommand(new SetCalloutCommand(block->parent(), word, fold, foldable, false, m_model));
+    stack->endMacro();
+    m_model->requestFocus(block, 0);
+}
+
+void CommandManager::setCalloutType(TreeItem *callout, const QString &word)
+{
+    if (!callout || callout->type() != MDOptions::ElementType::Blockquote) {
+        return;
+    }
+    const auto item = callout->itemAs<Callouts::Item>();
+    pushCommand(new SetCalloutCommand(callout, word, item ? item->fold : QString(), item && item->titled, false, m_model));
+}
+
+void CommandManager::setCalloutFoldable(TreeItem *callout, bool on)
+{
+    const auto item = callout ? callout->itemAs<Callouts::Item>() : nullptr;
+    if (!item || on == !item->fold.isEmpty()) {
+        return;
+    }
+    // One that cannot be folded has a title only when there is text for it.
+    const bool hasTitle = item->titled && callout->childCount() > 0 && !callout->child(0)->data().value(u"md"_s).toString().trimmed().isEmpty();
+    pushCommand(new SetCalloutCommand(callout, item->word, on ? u"-"_s : QString(), on || hasTitle, on && !item->titled, m_model));
+}
+
+void CommandManager::removeCallout(TreeItem *callout)
+{
+    auto stack = currentUndoStack();
+    if (!callout || !callout->isCallout() || !stack || (m_readOnly && !m_bypassReadOnly)) {
+        return;
+    }
+    stack->beginMacro(u"Remove callout"_s);
+    // (An empty title goes with it, unless there is nothing else.)
+    pushCommand(new SetCalloutCommand(callout, QString(), QString(), false, false, m_model));
+    pushCommand(new RemoveBlockquoteCommand(callout, callout->child(0), m_model, 0));
+    stack->endMacro();
+}
+
+TreeItem *CommandManager::calloutOfTitle(TreeItem *block) const
+{
+    return block && block->isCalloutTitle() ? block->parent() : nullptr;
+}
+
+void CommandManager::splitCalloutTitle(TreeItem *block, const QString &text, int splitIndex)
+{
+    TreeItem *callout = calloutOfTitle(block);
+    auto stack = currentUndoStack();
+    if (!callout || !stack || (m_readOnly && !m_bypassReadOnly)) {
+        return;
+    }
+    const auto item = callout->itemAs<Callouts::Item>();
+    const bool toggle = item->kind == u"toggle"_s;
+    static const QRegularExpression headingMark(u"^#{1,6}([ \\t]+|$)"_s);
+    const auto heading = headingMark.match(text);
+    if (toggle && text.mid(heading.capturedLength()).trimmed().isEmpty()) {
+        convertToParagraph(block, 0);
+        return;
+    }
+    if (!callout->folded()) {
+        splitBlock(block, text, splitIndex);
+        return;
+    }
+    // Folded: a new one like it below; under a callout, a paragraph.
+    const QString rest = text.mid(splitIndex).trimmed();
+    const QString mark = heading.hasMatch() && splitIndex >= heading.capturedLength() ? heading.captured(0).trimmed() + u' ' : QString();
+    stack->beginMacro(u"New toggle"_s);
+    // (What was typed in the title is not parsed yet.)
+    pushCommand(new ParseBlockCommand(block, text.left(splitIndex).trimmed(), m_model));
+    pushCommand(new InsertParagraphBelowCommand(callout, rest, m_model));
+    if (toggle) {
+        TreeItem *made = callout->parent()->child(callout->row() + 1);
+        transformToCallout(made, item->word, item->fold, mark + rest);
+        m_model->requestFocus(made, int(mark.size()));
+    }
+    stack->endMacro();
+}
+
+bool CommandManager::toggleFold(TreeItem *block)
+{
+    for (TreeItem *at = block ? block->parent() : nullptr; at; at = at->parent()) {
+        const auto item = at->itemAs<Callouts::Item>();
+        if (item && item->foldable()) {
+            m_model->setFolded(at, !at->folded());
+            return true;
+        }
+    }
+    return false;
+}
+
 void CommandManager::transformToList(TreeItem *block, bool isOrdered, int startNumber, const QString &text)
 {
     pushCommand(new TransformToListCommand(block, isOrdered, startNumber, text, m_model));
@@ -632,6 +732,10 @@ bool CommandManager::moveOutsideBlockquote(TreeItem *block, int cursorPosition)
     if (block->row() != parent->childCount() - 1) {
         return false;
     }
+    if (parent->childCount() == 1) {
+        // All there is in it: the quote goes.
+        return convertToParagraph(block, cursorPosition);
+    }
 
     pushCommand(new MoveOutsideBlockquoteCommand(block, m_model, cursorPosition));
     return true;
@@ -839,6 +943,10 @@ TreeItem *CommandManager::movable(TreeItem *block)
     if (block && block->parent() && block->parent()->type() == MDOptions::ElementType::ListItem && block->row() == 0) {
         return block->parent();
     }
+    // A toggle's title is the toggle.
+    if (block && block->isCalloutTitle()) {
+        return block->parent();
+    }
     return block;
 }
 
@@ -847,6 +955,18 @@ void CommandManager::retarget(TreeItem *source, TreeItem *&targetParent, int &ta
     if (source && targetParent && source->type() == MDOptions::ElementType::ListItem && targetParent->type() == MDOptions::ElementType::ListItem
         && targetParent->parent()) {
         targetIndex = targetIndex <= 0 ? targetParent->row() : targetParent->row() + 1;
+        targetParent = targetParent->parent();
+    }
+    // Above the title of a callout or toggle is above all of it, below the one of a folded one below all of it.
+    while (targetParent && targetParent->isCallout() && targetParent->parent()) {
+        const auto callout = targetParent->itemAs<Callouts::Item>();
+        if (callout->titled && targetIndex <= 0) {
+            targetIndex = targetParent->row();
+        } else if (targetParent->folded()) {
+            targetIndex = targetParent->row() + 1;
+        } else {
+            break;
+        }
         targetParent = targetParent->parent();
     }
 }
@@ -963,7 +1083,8 @@ bool CommandManager::isValidMove(TreeItem *sourceBlock, TreeItem *targetParent, 
     }
 
     const auto itemType = targetParent->item()->type();
-    if (itemType != MD::ItemType::Document && itemType != MD::ItemType::List && itemType != MD::ItemType::Blockquote && itemType != MD::ItemType::ListItem) {
+    if (itemType != MD::ItemType::Document && itemType != MD::ItemType::List && itemType != MD::ItemType::Blockquote && itemType != MD::ItemType::ListItem
+        && !targetParent->isCallout()) {
         return false;
     }
 
@@ -1047,6 +1168,11 @@ bool CommandManager::mergeWithNextBlock(TreeItem *block, const QString &text)
     Q_UNUSED(text)
     if (!block || !block->parent() || !m_model || !block->data().contains(u"md"_s)) {
         return false;
+    }
+    if (TreeItem *callout = calloutOfTitle(block); callout && callout->folded() && callout->childCount() > 1) {
+        // The next text is folded away: it is shown first.
+        m_model->setFolded(callout, false);
+        return true;
     }
     TreeItem *next = getNextSibling(block);
     if (!next || !next->data().contains(u"md"_s)
@@ -1264,7 +1390,7 @@ TreeItem *CommandManager::getPreviousSibling(TreeItem *block, bool orTodo)
         if (current->row() > 0) {
             current = current->parent()->child(current->row() - 1);
             while (current->childCount() > 0) {
-                current = current->child(current->childCount() - 1);
+                current = current->child(current->folded() ? 0 : current->childCount() - 1);
             }
         } else {
             current = current->parent();
@@ -1294,7 +1420,8 @@ TreeItem *CommandManager::getNextSibling(TreeItem *block, bool orTodo)
         if (current->childCount() > 0) {
             current = current->child(0);
         } else {
-            while (current && current->parent() && current->row() == current->parent()->childCount() - 1) {
+            // (Of a folded one there is only the title.)
+            while (current && current->parent() && (current->row() == current->parent()->childCount() - 1 || current->parent()->folded())) {
                 current = current->parent();
             }
             if (current && current->parent()) {
@@ -1320,6 +1447,25 @@ bool CommandManager::autoTransform(TreeItem *block, const QString &text, int cur
 {
     QString textBeforeCursor = text.left(cursorPosition);
     QString remainingText = text.mid(cursorPosition);
+
+    // "[!note]" at the start of a quote makes it a callout, "[!toggle]" a toggle.
+    TreeItem *quote = block ? block->parent() : nullptr;
+    if (quote && quote->type() == MDOptions::ElementType::Blockquote && !quote->isCallout() && block->row() == 0) {
+        if (const auto marker = Callouts::parseMarker(textBeforeCursor); marker && marker->title.isEmpty()) {
+            if (auto stack = currentUndoStack(); stack && !m_readOnly) {
+                stack->beginMacro(u"Callout"_s);
+                pushCommand(new ParseBlockCommand(block, remainingText, m_model));
+                pushCommand(new SetCalloutCommand(quote, marker->word, marker->fold, marker->foldable(), false, m_model));
+                stack->endMacro();
+                m_model->requestFocus(quote->child(0), 0);
+                return true;
+            }
+        }
+    }
+    // A title is one line of text, whatever it begins with.
+    if (block && block->isCalloutTitle()) {
+        return false;
+    }
 
     // Check blockquote
     QRegularExpression matchBlockquote(u"^>+$"_s);

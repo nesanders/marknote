@@ -61,6 +61,21 @@ public:
     Q_INVOKABLE TreeItem *insertionTarget() const;
     Q_INVOKABLE void mergeWithPreviousBlock(TreeItem *block, const QString &text);
     Q_INVOKABLE void transformToBlockquote(TreeItem *block, int level, const QString &text);
+    /// Callouts and toggles (docs/callouts.md). Puts @p block, with @p text, in a new one of type @p word
+    /// ("NOTE", "toggle"): a toggle has it for its title. @p fold: "-", "+" or empty.
+    Q_INVOKABLE void transformToCallout(TreeItem *block, const QString &word, const QString &fold, const QString &text);
+    /// Another type for a callout, or for a quote to become one.
+    Q_INVOKABLE void setCalloutType(TreeItem *callout, const QString &word);
+    /// Whether a callout can be folded (it gets a title then).
+    Q_INVOKABLE void setCalloutFoldable(TreeItem *callout, bool on);
+    /// Takes the box or the toggle away; what is in it stays.
+    Q_INVOKABLE void removeCallout(TreeItem *callout);
+    /// The callout or toggle @p block is the title of, or null.
+    Q_INVOKABLE TreeItem *calloutOfTitle(TreeItem *block) const;
+    /// Enter in a title: on to the content; in a folded toggle to a new one below; an empty toggle goes.
+    Q_INVOKABLE void splitCalloutTitle(TreeItem *block, const QString &text, int splitIndex);
+    /// Folds or opens the innermost one around @p block that can be; false when there is none.
+    Q_INVOKABLE bool toggleFold(TreeItem *block);
     Q_INVOKABLE void transformToList(TreeItem *block, bool isOrdered, int startNumber, const QString &text);
     Q_INVOKABLE void transformToChecklist(TreeItem *block, bool isChecked, const QString &text);
     Q_INVOKABLE void toggleCheckbox(TreeItem *block);

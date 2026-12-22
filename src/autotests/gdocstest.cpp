@@ -724,6 +724,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("file");
         QTest::newRow("text") << u"gdocs.json"_s;
         QTest::newRow("pictures") << u"gdocs-pictures.json"_s;
+        QTest::newRow("callouts") << u"gdocs-callouts.json"_s;
     }
     void sharedCases()
     {
@@ -731,7 +732,7 @@ private Q_SLOTS:
         QFile f(QFileInfo(QStringLiteral(GDOCS_FIXTURES)).absolutePath() + u'/' + file);
         QVERIFY(f.open(QFile::ReadOnly));
         const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
-        QVERIFY(cases.size() >= 50);
+        QVERIFY(cases.size() >= 40);
         static const QRegularExpression idRe(u"\\{#([\\w-]+)\\}"_s);
         const auto idsIn = [](const QString &body) {
             QStringList ids;

@@ -219,6 +219,18 @@ QVariantMap fromBlockquote(const QSharedPointer<MD::Item> &item)
     return map;
 }
 
+QVariantMap fromCallout(const Callouts::Item &item)
+{
+    QVariantMap map = fromBlockquote({});
+    map[u"callout"_s] = item.kind;
+    map[u"name"_s] = Callouts::nameOf(item.kind);
+    map[u"word"_s] = item.word;
+    map[u"fold"_s] = item.fold;
+    map[u"foldable"_s] = item.foldable();
+    map[u"titled"_s] = item.titled;
+    return map;
+}
+
 QVariantMap fromListItem(const QSharedPointer<MD::Item> &item)
 {
     QVariantMap map;

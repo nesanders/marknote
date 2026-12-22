@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gdocsproject.h"
+#include "calloutblock.h"
 #include "reviewblock.h"
 
 #include <QHash>
@@ -25,6 +26,9 @@ struct Block {
     QString list;
     QString newPrefix;
     QList<BlockLine> lines;
+    QString cont; ///< (see Para)
+    bool inCallout = false;
+    bool plain = false; ///< a paragraph, which the next line may go on
 };
 
 QChar at(const QString &s, int i)
@@ -57,7 +61,17 @@ int indentWidth(const QString &s)
     return n;
 }
 
-QList<Block> blocksOf(const QString &body)
+/// A line of the note, or of the content of a callout; what is left of it there is its lead.
+struct Line {
+    int start = 0;
+    int end = 0;
+    QString text;
+    QString lead;
+};
+
+/// Adds the blocks of some lines. @p outer: what the lines begin with, in the content of
+/// a callout or toggle (docs/callouts.md).
+void blocksIn(const QList<Line> &ls, const QString &outer, QList<Block> &blocks)
 {
     static const QRegularExpression dataRe(u"^<!-- marknote-review \\{.*\\} -->$"_s);
     static const QRegularExpression commentLine(u"^\\s*<!--.*-->\\s*$"_s);
@@ -69,14 +83,31 @@ QList<Block> blocksOf(const QString &body)
     static const QRegularExpression tableRe(u"^ {0,3}\\|"_s);
     static const QRegularExpression closingRe(u" +#+ *$"_s);
     static const QRegularExpression leadRe(u"^[ \\t]*"_s);
+    static const QRegularExpression titleHeadingRe(u"^(#{1,6})[ \\t]+"_s);
 
-    const QList<Review::Line> ls = Review::lines(body);
-    QList<Block> blocks;
+    const bool inCallout = !outer.isEmpty();
+    const auto trimmedEnd = [](QString s) {
+        while (!s.isEmpty() && s.back().isSpace()) {
+            s.chop(1);
+        }
+        return s;
+    };
+    // What starts a new paragraph after one here.
+    const QString paragraph = trimmedEnd(outer) + u'\n' + outer;
+    const auto add = [&](Block block, const Line &l, const QString &m, int end) {
+        block.lines = {{l.start + int(m.size()), end, l.lead + m}};
+        block.inCallout = inCallout;
+        if (inCallout && block.cont.isNull()) {
+            block.cont = outer;
+        }
+        blocks << block;
+    };
     int cur = -1; // index of the open block later lines may continue
     bool inFence = false;
     QChar fenceCh;
     int fenceLen = 0;
-    for (const Review::Line &l : ls) {
+    for (int i = 0; i < ls.size(); ++i) {
+        const Line &l = ls.at(i);
         const QString &t = l.text;
         const auto f = fenceRe.match(t);
         if (inFence) {
@@ -115,7 +146,7 @@ QList<Block> blocksOf(const QString &body)
             if (c.hasMatch() && c.capturedStart() >= m.capturedLength()) {
                 end = l.start + c.capturedStart();
             }
-            blocks << Block{u"heading"_s, int(m.captured(2).size()), {}, u"\n"_s, {{l.start + int(m.capturedLength()), end, m.captured(0)}}};
+            add(Block{u"heading"_s, int(m.captured(2).size()), {}, paragraph, {}}, l, m.captured(0), end);
             continue;
         }
         m = listRe.match(t);
@@ -123,29 +154,77 @@ QList<Block> blocksOf(const QString &body)
             const int level = indentWidth(m.captured(1)) / 2;
             const bool check = m.capturedLength(4) > 0;
             const QString list = check ? u"check"_s : (m.captured(2).at(0).isDigit() ? u"number"_s : u"bullet"_s);
-            const QString newPrefix = m.captured(1) + m.captured(2) + u' ' + (check ? u"[ ] "_s : QString());
-            blocks << Block{u"list"_s, level, list, newPrefix, {{l.start + int(m.capturedLength()), l.end, m.captured(0)}}};
+            const QString mark = m.captured(1) + m.captured(2) + u' ' + (check ? u"[ ] "_s : QString());
+            Block block{u"list"_s, level, list, outer + mark, {}};
+            block.cont = outer + QString(mark.size(), u' ');
+            add(block, l, m.captured(0), l.end);
             cur = blocks.size() - 1;
             continue;
         }
         m = quoteRe.match(t);
         if (m.hasMatch()) {
-            if (cur >= 0 && blocks[cur].kind == u"quote"_s) {
-                blocks[cur].lines << BlockLine{l.start + int(m.capturedLength()), l.end, m.captured(0)};
-            } else {
-                blocks << Block{u"quote"_s, 0, {}, u">\n> "_s, {{l.start + int(m.capturedLength()), l.end, m.captured(0)}}};
-                cur = blocks.size() - 1;
+            const QString q = m.captured(0);
+            if (cur >= 0 && blocks[cur].kind == u"quote"_s && !blocks[cur].plain) {
+                blocks[cur].lines << BlockLine{l.start + int(q.size()), l.end, l.lead + q};
+                continue;
             }
+            const int marked = int(q.size() + leadRe.match(t.mid(q.size())).capturedLength());
+            const auto marker = Callouts::parseMarker(t.mid(marked));
+            const QString inner = outer + u"> "_s;
+            if (!marker) {
+                Block block{u"quote"_s, 0, {}, outer + u">\n"_s + inner, {}};
+                if (inCallout) {
+                    block.cont = inner;
+                }
+                add(block, l, q, l.end);
+                cur = blocks.size() - 1;
+                continue;
+            }
+            // The marker line is not in the Doc: its title is, as a paragraph or a heading.
+            cur = -1;
+            if (!marker->title.isEmpty()) {
+                const auto heading = titleHeadingRe.match(marker->title);
+                const int from = marked + marker->titleAt + int(heading.capturedLength());
+                Block block{heading.hasMatch() ? u"heading"_s : u"quote"_s, int(heading.capturedLength(1)), {}, outer + u">\n"_s + inner, {}};
+                block.cont = inner;
+                block.inCallout = true;
+                block.lines = {{l.start + from, l.start + int(trimmedEnd(t).size()), l.lead + t.left(from)}};
+                blocks << block;
+            }
+            QList<Line> content;
+            while (i + 1 < ls.size()) {
+                const Line &n = ls.at(i + 1);
+                const auto nq = quoteRe.match(n.text);
+                if (!nq.hasMatch()) {
+                    break;
+                }
+                content << Line{n.start + int(nq.capturedLength()), n.end, n.text.mid(nq.capturedLength()), n.lead + nq.captured(0)};
+                ++i;
+            }
+            blocksIn(content, inner, blocks);
             continue;
         }
         const QString lead = leadRe.match(t).captured(0);
-        if (cur >= 0 && (blocks[cur].kind == u"normal"_s || blocks[cur].kind == u"list"_s)) {
-            blocks[cur].lines << BlockLine{l.start + int(lead.size()), l.end, lead};
+        if (cur >= 0 && (blocks[cur].plain || blocks[cur].kind == u"list"_s)) {
+            blocks[cur].lines << BlockLine{l.start + int(lead.size()), l.end, l.lead + lead};
             continue;
         }
-        blocks << Block{u"normal"_s, 0, {}, u"\n"_s, {{l.start + int(lead.size()), l.end, lead}}};
+        // (In a callout: indented, as a quote.)
+        Block block{inCallout ? u"quote"_s : u"normal"_s, 0, {}, paragraph, {}};
+        block.plain = true;
+        add(block, l, lead, l.end);
         cur = blocks.size() - 1;
     }
+}
+
+QList<Block> blocksOf(const QString &body)
+{
+    QList<Line> ls;
+    for (const Review::Line &l : Review::lines(body)) {
+        ls << Line{l.start, l.end, l.text, {}};
+    }
+    QList<Block> blocks;
+    blocksIn(ls, {}, blocks);
     return blocks;
 }
 
@@ -480,14 +559,17 @@ Projection project(const QString &body, const PictureChars &pictures)
         int md1 = last.end;
         if (bi + 1 < blocks.size()) {
             const BlockLine &first = blocks.at(bi + 1).lines.first();
-            QString gap = body.mid(last.end, first.start - last.end);
-            gap.remove(QRegularExpression(u"\\r?\\n"_s));
-            if (gap == first.prefix) {
+            static const QRegularExpression newLine(u"\\r?\\n"_s);
+            static const QRegularExpression text(u"[^\\s>]"_s);
+            const QStringList gap = body.mid(last.end, first.start - last.end).split(newLine);
+            // (In a callout, blank lines have the marks of its quote.)
+            if (gap.join(QString()) == first.prefix
+                || (blocks.at(bi + 1).inCallout && gap.size() > 1 && gap.last() == first.prefix && !gap.first(gap.size() - 1).join(QString()).contains(text))) {
                 md1 = first.start;
             }
         }
         pr.emit(u'\n', last.end, md1, {});
-        out.paras << Para{start, int(out.text.size()), b.kind, b.level, b.list, b.newPrefix, b.kind == u"code"_s || b.kind == u"raw"_s};
+        out.paras << Para{start, int(out.text.size()), b.kind, b.level, b.list, b.newPrefix, b.kind == u"code"_s || b.kind == u"raw"_s, false, b.cont, b.inCallout};
     }
     markSuggestedParagraphs(out);
     if (blocks.isEmpty()) {

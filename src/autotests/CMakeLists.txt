@@ -218,3 +218,10 @@ ecm_add_test(todomodeltest.cpp
     LINK_LIBRARIES marknote_static Qt::Test Qt::Quick
     NAME_PREFIX "marknote-"
 )
+
+ecm_add_test(callouttest.cpp
+    TEST_NAME callouttest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+target_compile_definitions(callouttest PRIVATE CALLOUT_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/callouts.json")

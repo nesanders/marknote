@@ -42,6 +42,8 @@ struct Para {
     QString prefix; ///< Markdown that starts a new paragraph after this one
     bool code = false;
     bool suggested = false; ///< suggested insertions as a whole: the break before it belongs to the first of them
+    QString cont; ///< Markdown that starts a further line of it, when not as its kind says (in a callout)
+    bool inCallout = false; ///< in a callout or toggle (docs/callouts.md)
 };
 
 struct Anchor {

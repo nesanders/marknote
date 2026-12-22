@@ -4,6 +4,7 @@
 #ifndef MDDATAGENERATOR_H
 #define MDDATAGENERATOR_H
 
+#include "calloutblock.h"
 #include <QSharedPointer>
 #include <QVariantMap>
 #include <md4qt/doc.h>
@@ -18,6 +19,8 @@ QVariantMap fromList(const QSharedPointer<MD::Item> &item);
 QVariantMap fromListItem(const QSharedPointer<MD::Item> &item);
 QVariantMap fromCodeBlock(const QSharedPointer<MD::Item> &item);
 QVariantMap fromBlockquote(const QSharedPointer<MD::Item> &item);
+/// A quote with what makes it a callout or toggle: callout (its kind), name, word, fold, foldable, titled.
+QVariantMap fromCallout(const Callouts::Item &item);
 QVariantMap fromPageBreak(const QSharedPointer<MD::Item> &item);
 QVariantMap fromAnchor(const QSharedPointer<MD::Item> &item);
 QVariantMap fromHorizontalLine(const QSharedPointer<MD::Item> &item);

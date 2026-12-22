@@ -22,7 +22,7 @@ MergeWithPreviousBlockCommand::MergeWithPreviousBlockCommand(TreeItem *block, co
 
     QString combinedMd = targetMd + text;
 
-    m_newBlocks = TreeItem::fromMarkdown(combinedMd, block->doc());
+    m_newBlocks = TreeItem::fromMarkdownFor(target, combinedMd);
     if (m_newBlocks.empty()) {
         m_newBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }

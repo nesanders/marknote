@@ -61,9 +61,9 @@ turn the marker line into a heading.
 The mark in the file is how a note is first shown. Opening or folding one is not
 an edit: nothing is saved, synced or put in the version history, and it works in
 Viewing mode. Each device remembers it for each note, by the type, the title and
-its place among those with the same title. Encrypted notes are not remembered
-(their titles would be stored where anyone could read them). One that is made in
-the app is open for whoever makes it.
+its place among those with the same title (300 notes, the ones used last). For
+notes in encrypted notebooks it is only remembered until the app is closed or, on
+the desktop, the note is. One that is made in the app is open for whoever makes it.
 
 Finding text, going to a comment, or anything else that puts the caret in folded
 content opens it.

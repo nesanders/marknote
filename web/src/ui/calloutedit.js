@@ -372,6 +372,7 @@ function enter(view) {
     if (main.empty && isBlank(line.text) && line.number === item.lastLine) {
         let first = line.number;
         while (first - 1 > item.line && isBlank(state.doc.line(first - 1).text)) first -= 1;
+        if (first - 1 === item.line && !item.titled) return unwrap(view, item); // (nothing in it: it goes)
         const from = state.doc.line(first - 1).to;
         const under = line.number < state.doc.lines && !isBlank(state.doc.line(line.number + 1).text) ? `\n${item.outer.trimEnd()}` : '';
         const insert = `\n${item.outer.trimEnd()}\n${item.outer}`;

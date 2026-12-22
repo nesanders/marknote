@@ -28,7 +28,9 @@ Popup {
         { group: i18n("Lists"), md: "1.", name: i18n("Numbered List"), type: "ordered_list", icon: "format-list-ordered", description: i18n("Numbered sequential list") },
         { group: i18n("Lists"), md: "- [ ]", name: i18n("Checklist"), type: "task_list", icon: "view-list-details", description: i18n("Task list with checkboxes") },
         { group: i18n("Lists"), md: "todo", name: i18n("To-Do List"), type: "todo", icon: "checkbox", description: i18n("Checklist with due dates and a Done section") },
-        { group: i18n("Blocks"), md: ">", name: i18n("Quote"), type: "blockquote", icon: "format-text-blockquote", description: i18n("Quote or callout block") },
+        { group: i18n("Blocks"), md: ">", name: i18n("Quote"), type: "blockquote", icon: "format-text-blockquote", description: i18n("Quoted text with a bar beside it") },
+        { group: i18n("Blocks"), md: "[!toggle]", name: i18n("Toggle"), type: "toggle", icon: "arrow-right", description: i18n("A line that folds what is under it"), keywords: "fold collapse details expand arrow" },
+        { group: i18n("Blocks"), md: "[!toggle]", name: i18n("Toggle Heading"), type: "toggle_heading", icon: "arrow-right", description: i18n("A heading that folds what is under it"), keywords: "fold collapse details expand arrow" },
         { group: i18n("Blocks"), md: "```", name: i18n("Code Block"), type: "code", icon: "code-context", description: i18n("Code snippet with syntax") },
         { group: i18n("Blocks"), md: "```mermaid", name: i18n("Mermaid Diagram"), type: "mermaid", icon: "view-preview", description: i18n("Flowchart, sequence, or architecture diagram") },
         { group: i18n("Blocks"), md: "$$", name: i18n("Math"), type: "math", icon: "insert-math-expression", description: i18n("A formula written in LaTeX"), keywords: "latex formula equation tex" },
@@ -39,6 +41,11 @@ Popup {
         { group: i18n("Blocks"), md: "", name: i18n("Action…"), type: "action", icon: "checkbox", description: i18n("Capture a task into the Inbox or any to-do list"), keywords: "task todo capture inbox action" },
         { group: i18n("Blocks"), md: "attachment", name: i18n("Attachment"), type: "attachment", icon: "mail-attachment", description: i18n("An empty attachment block to drop a file on") },
         { group: i18n("Blocks"), md: "file", name: i18n("File…"), type: "file", icon: "mail-attachment", description: i18n("Attach a file to this note") },
+        { group: i18n("Callouts"), md: "[!NOTE]", name: i18n("Note Callout"), type: "callout_NOTE", icon: "documentinfo", description: i18n("A blue box to point something out"), keywords: "info box admonition alert" },
+        { group: i18n("Callouts"), md: "[!TIP]", name: i18n("Tip Callout"), type: "callout_TIP", icon: "help-hint", description: i18n("A green box with advice"), keywords: "hint success box admonition alert" },
+        { group: i18n("Callouts"), md: "[!IMPORTANT]", name: i18n("Important Callout"), type: "callout_IMPORTANT", icon: "emblem-important", description: i18n("A purple box with what must be known"), keywords: "question box admonition alert" },
+        { group: i18n("Callouts"), md: "[!WARNING]", name: i18n("Warning Callout"), type: "callout_WARNING", icon: "dialog-warning", description: i18n("A yellow box for what needs attention"), keywords: "attention box admonition alert" },
+        { group: i18n("Callouts"), md: "[!CAUTION]", name: i18n("Caution Callout"), type: "callout_CAUTION", icon: "dialog-error", description: i18n("A red box for what can go wrong"), keywords: "danger error box admonition alert" },
         { group: "", md: "Esc", name: i18n("Close menu"), type: "close", icon: "dialog-close", description: i18n("Dismiss this menu") }
     ]
 

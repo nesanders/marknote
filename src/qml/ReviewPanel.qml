@@ -464,6 +464,7 @@ QQC2.Pane {
                         if (card.modelData.id && root.treeModel) {
                             const row = root.treeModel.rowOfReviewId(card.modelData.id);
                             if (row >= 0) {
+                                root.treeModel.revealReviewId(card.modelData.id);
                                 root.showRow(row);
                             }
                         }

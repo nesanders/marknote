@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include "mdtreemodel.h"
+#include "calloutblock.h"
 #include "crypto/vaults.h"
 #include "notemetadata/frontmatter.h"
 #include "reviewblock.h"
+#include <KConfigGroup>
+#include <KSharedConfig>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -131,6 +135,218 @@ QHash<int, QByteArray> MDTreeModel::roleNames() const
     return roles;
 }
 
+namespace
+{
+/// What is folded on this device, a line per note: when it was last changed, then "key=1" (folded) or "key=0" for
+/// each that is not as the file says.
+KConfigGroup foldsGroup()
+{
+    return KSharedConfig::openStateConfig()->group(u"Folds"_s);
+}
+
+/// What the note of @p doc is remembered by, or empty: a note without a file, or an encrypted one (what is folded says something about its titles).
+QString foldsEntry(const QSharedPointer<MD::Document> &doc)
+{
+    const QString path = TreeItem::notePath(doc);
+    if (path.isEmpty() || !Vaults::notebookOf(path).isEmpty()) {
+        return {};
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(QFileInfo(path).canonicalFilePath().toUtf8(), QCryptographicHash::Sha1).toHex().left(16));
+}
+
+QHash<QString, bool> rememberedFolds(const QSharedPointer<MD::Document> &doc)
+{
+    QHash<QString, bool> out;
+    const QString entry = foldsEntry(doc);
+    if (entry.isEmpty()) {
+        return out;
+    }
+    const QStringList list = foldsGroup().readEntry(entry, QStringList());
+    for (const QString &one : list.mid(1)) {
+        out.insert(one.section(u'=', 0, 0), one.endsWith(u"=1"_s));
+    }
+    return out;
+}
+
+/// The callouts among @p items and in them, in the note's order.
+void collectCallouts(const QList<TreeItem *> &items, QList<TreeItem *> &out)
+{
+    for (TreeItem *item : items) {
+        if (item->isCallout()) {
+            out << item;
+        }
+        if (item->childCount() > 0) {
+            collectCallouts(item->children(), out);
+        }
+    }
+}
+
+bool startsFolded(TreeItem *callout)
+{
+    return callout->itemAs<Callouts::Item>()->fold == u"-"_s;
+}
+}
+
+QList<std::pair<TreeItem *, QString>> MDTreeModel::foldables() const
+{
+    QList<std::pair<TreeItem *, QString>> out;
+    QList<TreeItem *> callouts;
+    collectCallouts({m_rootItem.get()}, callouts);
+    Callouts::Keys keys;
+    for (TreeItem *callout : std::as_const(callouts)) {
+        const auto item = callout->itemAs<Callouts::Item>();
+        if (!item->foldable()) {
+            continue;
+        }
+        QString title;
+        if (TreeItem *first = callout->child(0)) {
+            title = first->unparsedMarkdown();
+            if (title.isNull() && first->item()) {
+                QTextStream stream(&title);
+                MD::SerialiseHelper helper;
+                first->item()->write(stream, &helper);
+            }
+        }
+        out.append({callout, keys.next(item->kind, title)});
+    }
+    return out;
+}
+
+void MDTreeModel::settleFolds(const QList<TreeItem *> &items)
+{
+    QList<TreeItem *> callouts;
+    collectCallouts(items, callouts);
+    const bool unknown = std::any_of(callouts.cbegin(), callouts.cend(), [](TreeItem *c) {
+        return c->foldState() < 0;
+    });
+    if (!unknown) {
+        return;
+    }
+    if (!m_foldsFromElsewhere) {
+        for (TreeItem *callout : std::as_const(callouts)) {
+            if (callout->foldState() < 0) {
+                callout->setFoldState(0);
+            }
+        }
+        return;
+    }
+    for (const auto &[callout, key] : foldables()) {
+        if (callout->foldState() < 0) {
+            callout->setFoldState(m_folds.value(key, startsFolded(callout)) ? 1 : 0);
+        }
+    }
+}
+
+void MDTreeModel::rememberFolds()
+{
+    m_folds.clear();
+    QStringList list{QString::number(QDateTime::currentSecsSinceEpoch())};
+    for (const auto &[callout, key] : foldables()) {
+        m_folds.insert(key, callout->folded());
+        if (callout->folded() != startsFolded(callout)) {
+            list << key + (callout->folded() ? u"=1"_s : u"=0"_s);
+        }
+    }
+    const QString entry = foldsEntry(m_rootItem->doc());
+    if (entry.isEmpty()) {
+        return;
+    }
+    KConfigGroup group = foldsGroup();
+    if (group.readEntry(entry, QStringList()).mid(1) == list.mid(1)) {
+        return;
+    }
+    if (list.size() > 1) {
+        group.writeEntry(entry, list);
+    } else {
+        group.deleteEntry(entry);
+    }
+    // Of the notes used last.
+    constexpr int most = 300;
+    QStringList notes = group.keyList();
+    if (notes.size() > most) {
+        std::sort(notes.begin(), notes.end(), [&group](const QString &a, const QString &b) {
+            return group.readEntry(a, QStringList()).value(0).toLongLong() < group.readEntry(b, QStringList()).value(0).toLongLong();
+        });
+        for (const QString &old : notes.first(notes.size() - most)) {
+            group.deleteEntry(old);
+        }
+    }
+    group.sync();
+}
+
+void MDTreeModel::setFolded(TreeItem *callout, bool folded)
+{
+    const auto item = callout ? callout->itemAs<Callouts::Item>() : nullptr;
+    if (!item || !item->foldable() || callout->folded() == folded) {
+        return;
+    }
+    // The caret stays in sight: in the title.
+    const bool inside = folded && m_focusedBlock && m_focusedBlock != callout->child(0) && m_focusedBlock->isDescendantOf(callout);
+    callout->setFoldState(folded ? 1 : 0);
+    if (inside) {
+        requestFocus(callout->child(0));
+    }
+    rememberFolds();
+}
+
+void MDTreeModel::reveal(TreeItem *block)
+{
+    for (TreeItem *at = block; at && at->parent(); at = at->parent()) {
+        if (at->parent()->folded() && at->row() > 0) {
+            setFolded(at->parent(), false);
+        }
+    }
+}
+
+void MDTreeModel::revealReviewId(const QString &id)
+{
+    const int row = rowOfReviewId(id);
+    TreeItem *item = row < 0 ? nullptr : m_rootItem->child(row);
+    const QString tag = u"{#"_s + id + u'}';
+    while (item) {
+        TreeItem *next = nullptr;
+        for (TreeItem *child : item->children()) {
+            QString markdown;
+            QTextStream stream(&markdown);
+            MD::SerialiseHelper helper;
+            const int at = child->row();
+            item->withUnparsedApplied([&]() {
+                item->itemAs<MD::Block>()->items().at(at)->write(stream, &helper);
+            });
+            if (markdown.contains(tag)) {
+                next = child;
+                break;
+            }
+        }
+        if (!next) {
+            break;
+        }
+        reveal(next);
+        item = next;
+    }
+}
+
+void MDTreeModel::replaceContainer(TreeItem *block, const QSharedPointer<MD::Item> &item)
+{
+    const auto from = block->itemAs<MD::Block>();
+    const auto to = item.dynamicCast<MD::Block>();
+    if (!from || !to) {
+        return;
+    }
+    to->setItems(from->items());
+    block->setItem(item);
+    if (TreeItem *parent = block->parent()) {
+        const int row = block->row();
+        const auto holder = parent->itemAs<MD::Block>();
+        if (holder && row < holder->items().size()) {
+            holder->removeItemAt(row);
+            holder->insertItem(row, item);
+        }
+        childModified(parent, row, row);
+    }
+    Q_EMIT block->dataChanged();
+}
+
 void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
 {
     m_loaded = true;
@@ -146,6 +362,10 @@ void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
     }
 
     setSearchMatchedBlock(nullptr);
+    m_folds = rememberedFolds(m_rootItem->doc());
+    m_foldsFromElsewhere = true;
+    settleFolds({m_rootItem.get()});
+    m_foldsFromElsewhere = false;
 
     endResetModel();
     clearReviewSelection();
@@ -303,6 +523,7 @@ void MDTreeModel::insertItem(TreeItem *parent, int row, TreeItem *child)
     QModelIndex parentIndex = indexFromItem(parent);
     beginInsertRows(parentIndex, row, row);
     parent->insertChild(row, child);
+    settleFolds({child});
     endInsertRows();
 }
 
@@ -315,6 +536,7 @@ void MDTreeModel::insertItems(TreeItem *parent, int row, const QList<TreeItem *>
     QModelIndex parentIndex = indexFromItem(parent);
     beginInsertRows(parentIndex, row, row + children.size() - 1);
     parent->insertChildren(row, children);
+    settleFolds(children);
     endInsertRows();
 }
 
@@ -465,6 +687,7 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
     if (!block) {
         return;
     }
+    reveal(block);
 
     if (cursorPos == -1 && block->type() != MDOptions::ElementType::Todo) {
         cursorPos = block->data()[u"md"_s].value<QString>().length();
@@ -499,6 +722,7 @@ void MDTreeModel::requestFocusOnTable(TreeItem *block, int row, int column, int 
     if (!block || block->type() != MDOptions::ElementType::Table) {
         return;
     }
+    reveal(block);
 
     if (cursorPos == -1) {
         const auto data = block->data();
@@ -758,7 +982,7 @@ TreeItem *MDTreeModel::edgeBlockOfRow(int row, bool last) const
         if (data.contains(u"md"_s) || data.contains(u"text"_s)) {
             break;
         }
-        item = item->child(last ? item->childCount() - 1 : 0);
+        item = item->child(last && !item->folded() ? item->childCount() - 1 : 0);
     }
     return item;
 }
@@ -844,6 +1068,9 @@ bool MDTreeModel::saveToFile(const QString &filePath, QString *error)
     }
 
     QString markdown = toMarkdown();
+    if (markdown.contains(u"[!"_s)) {
+        rememberFolds(); // (a title may have changed)
+    }
     // Blocks added after the (hidden) review data line: keep it the last line.
     if (markdown.contains(u"marknote-review"_s)) {
         const Review::Split parts = Review::split(markdown);
@@ -898,6 +1125,7 @@ QVariantMap MDTreeModel::searchMatch() const
 
 void MDTreeModel::setSearchMatch(TreeItem *block, const QVariantMap &match)
 {
+    reveal(block);
     m_searchMatchedBlock = block;
     m_searchMatch = block ? match : QVariantMap();
     Q_EMIT searchMatchedBlockChanged();

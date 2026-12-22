@@ -26,6 +26,14 @@ Rectangle {
     property var nodeIndex: delegateModel ? delegateModel.modelIndex(index) : null
 
     property Component blockComponent: null;
+    /// Room at the right of the content.
+    property real rightPad: 0
+    /// The block's own component and its children side by side, and the room between them.
+    readonly property alias content: row
+    /// The view of its children, once it is made.
+    property ListView childView: null
+    /// How high the first of them is: all there is to see when the block is folded (docs/callouts.md).
+    property real titleHeight: 0
 
     // The model is being reset (another note is loading into it): this block
     // is about to go. Its children's view lets go of the model first, or it
@@ -78,6 +86,15 @@ Rectangle {
     /// The children of a list item or a quote start this far left of its text: a list among
     /// them has its bullets under the text, as in Notion, with their handles left of it.
     readonly property real childOutdent: root.isListItemBlock || root.isQuote ? root.listItemMargin + row.spacing : 0
+    /// The callout or toggle this block is right in (its data), or null (docs/callouts.md).
+    readonly property var homeCallout: {
+        const parent = root.isTopLevel ? null : root.block?.parent ?? null;
+        const data = parent !== null && parent.type === MDOptions.ElementType.Blockquote ? parent.data : null;
+        return data !== null && data.callout !== undefined ? data : null;
+    }
+    readonly property bool isCalloutTitle: root.homeCallout !== null && root.index === 0 && root.homeCallout.titled
+    /// Beside the icon or arrow, which is where its handle would be: the callout's own moves it.
+    readonly property bool isCalloutHead: root.homeCallout !== null && root.index === 0
     readonly property bool isQuote: root.block !== null && root.block.type === MDOptions.ElementType.Blockquote
     readonly property bool isOutdented: {
         const parent = root.isTopLevel ? null : root.block?.parent ?? null;
@@ -86,7 +103,7 @@ Rectangle {
     /// Right in a quote, where its handle is on the quote's bar.
     readonly property bool isOnQuoteBar: {
         const place = root.isListItemBlock ? root.block?.parent?.parent : root.isTopLevel ? null : root.block?.parent;
-        return (place ?? null) !== null && place.type === MDOptions.ElementType.Blockquote;
+        return (place ?? null) !== null && place.type === MDOptions.ElementType.Blockquote && place.data.callout === undefined;
     }
     property bool isSearchMatched: false
     property bool inSelection: false
@@ -123,7 +140,7 @@ Rectangle {
         id: blockHoverHandler
         // A list item's text lets the hover through to its item, whose handle
         // (left of the bullet/checkbox) then shows when anywhere on the row is hovered.
-        blocking: !root.isItemText
+        blocking: !root.isItemText && !root.isCalloutHead
     }
 
     // What a block shows only while the mouse is on it, or while something is
@@ -295,7 +312,7 @@ Rectangle {
 
         width: Math.round(root.handleSize * 0.8)
         height: root.handleSize
-        active: root.handlesMade && !root.isList && !root.isItemText
+        active: root.handlesMade && !root.isList && !root.isItemText && !root.isCalloutHead
         z: 99
 
         sourceComponent: Item {
@@ -433,7 +450,7 @@ Rectangle {
                           : root.isTopLevel && root.isList ? Math.max(0, root.gutter - root.listItemMargin - row.spacing)
                           : root.isTopLevel ? root.gutter
                           : root.isOutdented && !root.isList ? root.listItemMargin + row.spacing : 0 // (see childOutdent)
-        anchors.rightMargin: root.isTopLevel ? root.gutter : 0
+        anchors.rightMargin: (root.isTopLevel ? root.gutter : 0) + root.rightPad
         anchors.topMargin: root.topMargin
         anchors.bottomMargin: root.bottomMargin
         anchors.verticalCenter: parent.verticalCenter
@@ -463,7 +480,10 @@ Rectangle {
             sourceComponent: Item {
                 id: childArea
 
-                implicitHeight: childWrapper.contentHeight
+                implicitHeight: childArea.total
+                readonly property bool folded: root.block !== null && root.block.folded
+                readonly property real total: childArea.folded ? root.titleHeight : childWrapper.contentHeight
+                onTotalChanged: updateSlice()
                 // As wide as the row until the layout places it: at 0 wide (the
                 // default), its items would first lay their text out a
                 // character per line, and a list view would take that height
@@ -488,7 +508,7 @@ Rectangle {
                     }
                     const top = childArea.mapFromItem(childArea.outerView, 0, 0).y;
                     const margin = Kirigami.Units.gridUnit;
-                    const total = childWrapper.contentHeight;
+                    const total = childArea.total;
                     const from = Math.max(0, Math.min(total, top - margin));
                     const to = Math.max(from, Math.min(total, top + childArea.outerView.height + margin));
                     childArea.sliceTop = from;
@@ -510,7 +530,10 @@ Rectangle {
                     function onContentHeightChanged() { childArea.updateSlice(); }
                     function onOriginYChanged() { childArea.updateSlice(); }
                 }
-                Component.onCompleted: updateSlice()
+                Component.onCompleted: {
+                    updateSlice();
+                    root.childView = childWrapper;
+                }
 
                 ListView {
                     id: childWrapper
@@ -520,9 +543,10 @@ Rectangle {
                     width: parent.width + root.childOutdent
                     // Sliced: the view sits where its first shown item belongs.
                     y: childArea.outerView ? contentY - originY : 0
-                    height: childArea.outerView ? childArea.sliceHeight : contentHeight
+                    height: childArea.outerView ? childArea.sliceHeight : childArea.total
+                    clip: childArea.folded
                     interactive: false
-                    cacheBuffer: childArea.outerView ? Math.max(0, childArea.outerView.height) : 0
+                    cacheBuffer: childArea.folded ? 0 : childArea.outerView ? Math.max(0, childArea.outerView.height) : 0
 
                     model: DelegateModel {
                         id: childDelegateModel
