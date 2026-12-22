@@ -25,7 +25,7 @@ BlockTemplate {
         Loader {
             // The item's text: the first line lines up with its marker.
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: item ? Math.max(0, (EditorActions.textLineHeight - item.height) / 2) + Math.round(Kirigami.Units.smallSpacing * 0.75) : 0
+            Layout.topMargin: item ? Math.round((EditorActions.textLineHeight - item.height) / 2) + EditorActions.itemPadding : 0
             Layout.preferredWidth: marker.markerWidth
             visible: item !== null
 

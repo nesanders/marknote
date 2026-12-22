@@ -161,11 +161,7 @@ Item {
         font.pointSize: root.fontSize
         font.family: root.fontFamily
         color: root.color
-        selectionColor: if (NavigationController.notebookColor) {
-                            Kirigami.ColorUtils.tintWithAlpha(NavigationController.notebookColor, Kirigami.Theme.backgroundColor, 0.4)
-                        } else {
-                            Kirigami.Theme.highlightColor
-                        }
+        selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.RightButton

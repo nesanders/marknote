@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'preact/hooks';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
-import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
@@ -19,6 +19,8 @@ import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { keepHeights } from './heights.js';
+import { blockGaps, isBlank } from './gaps.js';
+import { codeTags } from './codecolors.js';
 import { rowKeys } from './rowkeys.js';
 import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
@@ -29,19 +31,15 @@ const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '600', fontSize: '1.875em' },
     { tag: t.heading2, fontWeight: '600', fontSize: '1.5em' },
     { tag: t.heading3, fontWeight: '600', fontSize: '1.25em' },
-    { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '600', fontSize: '1.05em' },
+    { tag: [t.heading4, t.heading5, t.heading6], fontWeight: '600' },
     { tag: t.strong, fontWeight: '700' },
     { tag: t.emphasis, fontStyle: 'italic' },
     { tag: t.strikethrough, textDecoration: 'line-through' },
     { tag: t.link, color: 'var(--accent-strong)' },
     { tag: t.url, color: 'var(--muted)' },
-    { tag: t.monospace, fontFamily: 'var(--mono)', fontSize: '0.92em' },
+    { tag: t.monospace, fontFamily: 'var(--mono)' },
     { tag: [t.processingInstruction, t.contentSeparator, t.meta], color: 'var(--muted)' },
-    { tag: t.quote, color: 'var(--muted)' },
-    { tag: [t.keyword, t.atom, t.bool], color: '#8e44ad' },
-    { tag: [t.string, t.special(t.string)], color: '#27ae60' },
-    { tag: [t.number], color: '#d35400' },
-    { tag: [t.comment], color: 'var(--muted)', fontStyle: 'italic' },
+    ...codeTags,
 ]);
 
 /** Wrap the selection (or insert a placeholder) with before/after. */
@@ -157,6 +155,26 @@ function stepAcrossBlocks(view, dir) {
 }
 
 /**
+ * Up and Down do not stop in the space between two blocks either (a blank line
+ * of the Markdown, ./gaps.js); a click puts the caret there. Returns false (the
+ * editor's own arrow) where there is none to pass, and where the source is shown.
+ */
+function stepOverGaps(view, forward) {
+    const { state } = view;
+    if (state.selection.ranges.length > 1 || !state.selection.main.empty || !view.dom.classList.contains('cm-live')) return false;
+    const inGap = (r) => isBlank(state.doc.lineAt(r.head).text);
+    let to = view.moveVertically(state.selection.main, forward);
+    if (!inGap(to) || inVerbatim(state, to.head)) return false;
+    while (inGap(to)) {
+        const next = view.moveVertically(to, forward);
+        if (next.head === to.head) return false; // the start or end of the note
+        to = next;
+    }
+    view.dispatch({ selection: EditorSelection.create([to]), scrollIntoView: true, userEvent: 'select' });
+    return true;
+}
+
+/**
  * Select all leaves the note's title (its first line, a level 1 heading) out; with
  * everything below it already selected, or from inside the title, it selects all.
  * Returns false (the editor's own select all) in those cases and in notes without a title.
@@ -224,12 +242,12 @@ export function leaveImage(view) {
 
 const theme = EditorView.theme({
     '&': { height: '100%', fontSize: 'calc(1rem * var(--font-scale))', backgroundColor: 'var(--view-bg)', color: 'var(--text)' },
-    '.cm-scroller': { fontFamily: 'var(--sans)', lineHeight: '1.5', padding: '0.75rem 0', position: 'relative' },
-    // Room on the left for the block grip.
+    '.cm-scroller': { fontFamily: 'var(--sans)', lineHeight: '1.5', padding: '1rem 0 0', position: 'relative' },
+    // The column the note has when it is shown (app.css, .rendered); the block handles sit in its left margin.
     // Room under the text to click in (see endclick.js), even in a long note.
-    // A column of about 720px, as in Notion; the block handles sit in its left margin.
     // As high as its text, not the window (minHeight), so that a change of size shows (see heights.js).
-    '.cm-content': { minHeight: '0', maxWidth: '48rem', margin: '0 auto', padding: '0 1.5rem 35vh 3.25rem', caretColor: 'var(--accent)' },
+    '.cm-content': { minHeight: '0', maxWidth: 'calc(var(--note-width) + var(--note-left) + var(--note-right))', margin: '0 auto', padding: '0 var(--note-right) 35vh var(--note-left)', caretColor: 'var(--accent)' },
+    '.cm-line': { padding: '0' },
     '.cm-gutters': { display: 'none' },
     '.cm-activeLine': { backgroundColor: 'transparent' },
     '&.cm-focused': { outline: 'none' },
@@ -269,7 +287,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     const authorRef = useRef(author);
     authorRef.current = author;
     const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.(), () => actionRef.current?.()) }, { autocomplete: emojiSource }];
@@ -303,6 +321,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-a', run: selectBelowTitle },
                         { key: 'ArrowLeft', run: (v) => stepAcrossBlocks(v, -1) },
                         { key: 'ArrowRight', run: (v) => stepAcrossBlocks(v, 1) },
+                        { key: 'ArrowUp', run: (v) => stepOverGaps(v, false) },
+                        { key: 'ArrowDown', run: (v) => stepOverGaps(v, true) },
                         { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
                         { key: 'Mod-Alt-ArrowDown', run: (v) => moveBlockBy(v, 1) },
                     ])),

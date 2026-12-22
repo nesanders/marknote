@@ -75,6 +75,10 @@ Rectangle {
     // A list item keeps room for its handle inside its own bounds (a nested
     // handle outside them gets no clicks).
     readonly property bool isListItemBlock: root.block !== null && root.block.type === MDOptions.ElementType.ListItem
+    /// A list item's children start this far left of its text: a list among them has its
+    /// bullets under the text, as in Notion, with their handles left of it.
+    readonly property real childOutdent: root.isListItemBlock ? root.listItemMargin + row.spacing : 0
+    readonly property bool inListItem: !root.isTopLevel && (root.block?.parent ?? null) !== null && root.block.parent.type === MDOptions.ElementType.ListItem
     property bool isSearchMatched: false
     property bool inSelection: false
 
@@ -412,7 +416,8 @@ Rectangle {
         // bullets line up with the text column.
         anchors.leftMargin: root.isListItemBlock ? root.listItemMargin
                           : root.isTopLevel && root.isList ? Math.max(0, root.gutter - root.listItemMargin - row.spacing)
-                          : root.isTopLevel ? root.gutter : 0
+                          : root.isTopLevel ? root.gutter
+                          : root.inListItem && !root.isList ? root.listItemMargin + row.spacing : 0 // (see childOutdent)
         anchors.rightMargin: root.isTopLevel ? root.gutter : 0
         anchors.topMargin: root.topMargin
         anchors.bottomMargin: root.bottomMargin
@@ -496,7 +501,8 @@ Rectangle {
                     id: childWrapper
 
                     currentIndex: -1 // (see noteBlocks: a current item takes the focus)
-                    width: parent.width
+                    x: -root.childOutdent
+                    width: parent.width + root.childOutdent
                     // Sliced: the view sits where its first shown item belongs.
                     y: childArea.outerView ? contentY - originY : 0
                     height: childArea.outerView ? childArea.sliceHeight : contentHeight

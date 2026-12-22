@@ -18,6 +18,8 @@ import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from '
 import { mountActionCards } from './actioncards.js';
 import { findCards } from '../actions.js';
 import { setPageContext, decorateChips } from './pagechips.js';
+import { goToPlaceInArticle, goToPlaceInEditor, placeInArticle, placeInEditor } from './place.js';
+import { colorCode } from './codecolors.js';
 import { LockedError } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
@@ -334,6 +336,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (!editing && articleRef.current) {
             enhance(articleRef.current, { images: resolveImage, attachments: resolveAttachment }).catch(() => {});
             pageChips(articleRef.current);
+            colorCode(articleRef.current);
         }
     }, [html, editing, revision]);
 
@@ -502,9 +505,19 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const chooseMode = (m) => {
         focusEditor.current = m !== 'viewing';
         setSuggesting(m === 'suggesting');
+        if ((m !== 'viewing') !== editing) place.current = editing ? placeInEditor(viewRef.current) : placeInArticle(articleRef.current);
         setEditing(m !== 'viewing');
         if (m !== 'viewing') setTimeout(() => viewRef.current?.focus(), 0);
     };
+    // The note stays where it is scrolled to.
+    const place = useRef(null);
+    useEffect(() => {
+        const at = place.current;
+        place.current = null;
+        if (!at) return;
+        if (!editing) goToPlaceInArticle(articleRef.current, at);
+        else setTimeout(() => viewRef.current && goToPlaceInEditor(viewRef.current, at), 0); // (once it is there)
+    }, [editing]);
     useEffect(() => setDocText(null), [editing, item.id]);
     const reviewText = editing && docText !== null ? docText : split.body;
     const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
@@ -883,8 +896,10 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     <button class="icon-button" aria-label="Show the panels" title={panels.focus ? 'Leave Focus Mode' : 'Show the hidden panels (F9, Shift+F9)'}
                         onClick={() => (panels.focus ? panels.toggleFocus() : (!panels.sidebar && panels.toggle('showSidebar'), !panels.tree && panels.toggle('showTree')))}><Icon name="sidebar" /></button>
                 )}
-                <h1 class="note-title">{item.title}</h1>
-                <span class="save-status" aria-live="polite">{uploading ? 'Uploading…' : status}</span>
+                <div class="note-head">
+                    <h1 class="note-title">{item.title}</h1>
+                    <span class="save-status" aria-live="polite">{uploading ? 'Uploading…' : status}</span>
+                </div>
                 <button class="icon-button" aria-label="Search in note" title="Search in note (Ctrl+F)" disabled={locked} onClick={() => {
                     if (viewRef.current) return actions.find(viewRef.current);
                     pendingFind.current = true;

@@ -24,8 +24,11 @@ BlockTemplate {
     property int selectedColumn: -1
 
     isFinalBlock: true
-    topMargin: Kirigami.Units.mediumSpacing
-    bottomMargin: Kirigami.Units.mediumSpacing
+    // (The room for the "+" under the table is most of the room around it.)
+    topMargin: Kirigami.Units.smallSpacing
+    bottomMargin: 0
+    /// What the handles of rows and columns stick out of the table.
+    readonly property int handleRoom: Math.ceil(Kirigami.Units.gridUnit / 8)
 
     Menu {
         id: rowContextMenu
@@ -98,19 +101,19 @@ BlockTemplate {
                 id: tableWrapper
 
                 columns: 3
-                rowSpacing: Kirigami.Units.smallSpacing
-                columnSpacing: Kirigami.Units.smallSpacing
+                rowSpacing: 0
+                columnSpacing: 0
 
                 Item {
                     Layout.row: 0
                     Layout.column: 1
-                    Layout.preferredHeight: Kirigami.Units.smallSpacing
+                    Layout.preferredHeight: root.handleRoom
                 }
 
                 Item {
                     Layout.row: 1
                     Layout.column: 0
-                    Layout.preferredWidth: Kirigami.Units.smallSpacing
+                    Layout.preferredWidth: root.handleRoom
                 }
 
                 GridLayout {
@@ -231,6 +234,7 @@ BlockTemplate {
                     Layout.row: 1
                     Layout.column: 2
                     Layout.fillHeight: true
+                    Layout.leftMargin: root.handleRoom
                     Layout.preferredWidth: Kirigami.Units.gridUnit
                     opacity: hovered ? 1 : 0
                     onClicked: CommandManager.insertColInTable(root.block)
@@ -251,7 +255,8 @@ BlockTemplate {
                     Layout.row: 2
                     Layout.column: 1
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Kirigami.Units.gridUnit
+                    Layout.topMargin: root.handleRoom
+                    Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * 0.7)
                     opacity: hovered ? 1 : 0
                     onClicked: CommandManager.insertRowInTable(root.block)
 

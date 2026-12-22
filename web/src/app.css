@@ -271,7 +271,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .note-panel { background: var(--view-bg); flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .note-panel.empty { display: grid; place-items: center; }
 .note-title { font-size: 1.05rem; }
+.note-head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.3rem; }
 .save-status { color: var(--muted); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+/* A narrow note: under the title, where it moves nothing when it comes and goes. */
+.note-panel.compact .note-head { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; text-align: center; }
+.note-panel.compact .note-head h1 { flex: none; line-height: 1.25; }
+.note-panel.compact .save-status { max-width: none; font-size: 0.68rem; line-height: 1.1; }
 .meta-strip {
     display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.8rem;
     padding: 0.3rem 0.9rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; color: var(--muted);
@@ -283,38 +288,20 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .meta-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
 
 .rendered {
-    flex: 1; overflow-y: auto; padding: 1rem 1.25rem 4rem;
-    font-size: calc(1rem * var(--font-scale)); line-height: 1.6;
+    flex: 1; overflow-y: auto; padding: 1rem var(--note-right) 4rem var(--note-left);
+    font-size: calc(1rem * var(--font-scale)); line-height: 1.5;
 }
-.rendered > * { max-width: 52rem; margin-left: auto; margin-right: auto; }
-.rendered h1 { font-size: 1.75em; margin: 0.4em auto 0.5em; }
-.rendered h2 { font-size: 1.35em; margin: 1.1em auto 0.4em; }
-.rendered h3 { font-size: 1.15em; margin: 1em auto 0.35em; }
-.rendered p { margin-top: 0; margin-bottom: 0.8em; }
-.rendered ul, .rendered ol { padding-left: 1.6em; }
-.rendered li { margin: 0.15em 0; }
-.rendered li.task-item { list-style: none; margin: 0.3em 0 0.3em -1.4em; }
-/* A list under a checklist item: indented by a checkbox and its gap, like the desktop. */
-.rendered li.task-item > ul, .rendered li.task-item > ol { padding-left: 3.15em; margin: 0.3em 0 0; }
-.rendered li.task-item > p { margin: 0; }
-.rendered input.task { width: 1.1em; height: 1.1em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); }
-.rendered blockquote { position: relative; margin-left: 0; padding: 0.1em 0 0.1em 1.1em; color: var(--text); }
-.rendered blockquote::before { content: ""; position: absolute; left: 0; top: 0.15em; bottom: 0.15em; width: 5px; border-radius: 3px; background: var(--accent); }
-.rendered pre.code { background: color-mix(in srgb, var(--text) 7%, var(--view-bg)); border: none; border-radius: var(--radius); padding: 0.75em 0.9em; overflow-x: auto; position: relative; }
-.rendered li::marker { color: var(--accent); }
-.rendered ol > li::marker { font-weight: 700; color: var(--text); }
+.rendered li.task-item { list-style: none; }
+.rendered blockquote { position: relative; color: var(--text); }
+.rendered blockquote::before { content: ""; position: absolute; left: 0; }
+.rendered pre.code { border: none; overflow-x: auto; position: relative; }
 .rendered ul ul { list-style: disc; }
 .rendered pre.code:has(.code-copy) .code-lang { right: 5em; top: 0.6em; }
 .code-copy { position: absolute; top: 0.35em; right: 0.4em; min-height: 0; padding: 0.2em 0.45em; font-size: 0.75em; font-family: var(--sans); border: 1px solid var(--border); border-radius: 4px; background: var(--view-bg); color: var(--text); cursor: pointer; opacity: 0.75; }
 .code-copy:hover, .code-copy:focus { opacity: 1; background: var(--hover); }
-.rendered pre.code code { font-size: 0.88em; }
 .code-lang { position: absolute; top: 0.45em; right: 0.6em; font-size: 0.72em; color: var(--muted); font-family: var(--sans); }
-.rendered :not(pre) > code { background: color-mix(in srgb, var(--text) 9%, transparent); border-radius: 3px; padding: 0.05em 0.3em; }
 .rendered table { border-collapse: collapse; display: block; overflow-x: auto; }
-.rendered th, .rendered td { border: 1px solid var(--border); padding: 0.35em 0.7em; }
-.rendered th { background: var(--panel); }
 .rendered img { max-width: 100%; }
-.rendered hr { border: none; border-top: 1px solid var(--border); }
 
 .editor { flex: 1; min-height: 0; overflow: hidden; }
 .editor .cm-editor { height: 100%; }
@@ -439,43 +426,30 @@ body.resizing iframe { pointer-events: none; }
     .sheet-item { padding: 0.8rem 1rem; font-size: 1.02rem; }
     .sheet-cancel { display: flex; margin-top: 0.2rem; border-top: 1px solid var(--border); border-radius: 0; }
     .dialog { max-height: 90vh; }
-    .rendered { padding: 0.9rem 1rem 4rem; }
     input, select, textarea { font-size: 16px; } /* no zoom on focus in iOS */
 }
 
 /* ---- Math, diagrams, images ---- */
-.rendered .math.display { display: block; overflow-x: auto; overflow-y: hidden; margin: 0.8em auto; text-align: center; }
-.rendered .mermaid-block { margin: 1em auto; overflow-x: auto; }
+.rendered .math.display { display: block; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.rendered .mermaid-block { overflow-x: auto; }
 .rendered .mermaid-block svg, .cm-rendered-mermaid svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
 .diagram-error pre { opacity: 0.8; }
 .image-missing { display: inline-block; color: var(--muted); background: var(--panel); border: 1px dashed var(--border); border-radius: var(--radius); padding: 0.3em 0.6em; font-size: 0.9em; }
-.rendered img { border-radius: 4px; display: block; margin: 0.6em auto; }
+.rendered img { border-radius: 4px; display: block; }
 
 /* ---- Live preview editor ---- */
 .cm-source .cm-scroller { font-family: var(--mono) !important; }
-.cm-live .cm-line.cm-h { font-weight: 700; }
-.cm-live .cm-line.cm-h1 { padding-top: 0.3em; }
-.cm-live .cm-line.cm-h2 { padding-top: 0.5em; }
-.cm-live .cm-line.cm-quote { border-left: 3px solid var(--accent); padding-left: 0.9em; color: var(--muted); }
-.cm-live .cm-line.cm-codeblock { font-family: var(--mono); font-size: 0.9em; background: var(--panel); }
-.cm-inline-code { font-family: var(--mono); font-size: 0.9em; background: var(--chip); border-radius: 3px; }
 .cm-link { color: var(--accent-strong); text-decoration: underline; }
 .cm-done { } /* ticked items read as written, like the desktop and the rendered view */
-.cm-bullet { display: inline-block; width: 1.1em; color: var(--muted); }
-input.cm-task { width: 1.05em; height: 1.05em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); cursor: pointer; padding: 0; }
 /* Whatever block is put in the editor: none of its margins, nor of what is inside
    it, may end up outside its box, where the editor does not count them (ui/heights.js).
    :where: a block's own display (flex…), which keeps them inside as well, wins. */
 .cm-content > * { margin-top: 0 !important; margin-bottom: 0 !important; }
-:where(.cm-content > div:not(.cm-line)) { display: flow-root; }
+:where(.cm-content > div:not(.cm-line)) { display: flow-root; white-space: normal; }
 .cm-rendered { cursor: pointer; }
-.cm-rendered-block { padding: 0.3em 0; }
 .cm-rendered-block:hover, span.cm-rendered:hover { background: var(--hover); border-radius: 4px; }
-.cm-rendered-image img { max-width: 100%; max-height: 24rem; display: block; margin: 0.3em 0; border-radius: 4px; }
+.cm-rendered-image img { max-width: 100%; display: block; border-radius: 4px; }
 .cm-rendered-table table { border-collapse: collapse; font-family: var(--sans); }
-.cm-rendered-table th, .cm-rendered-table td { border: 1px solid var(--border); padding: 0.25em 0.6em; }
-.cm-rendered-table th { background: var(--panel); }
-.cm-rendered-hr hr { border: none; border-top: 1px solid var(--border); margin: 0.6em 0; }
 .cm-tooltip.cm-tooltip-autocomplete {
     font-family: var(--sans); background: var(--view-bg); color: var(--text);
     border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; padding: 0.25rem 0;
@@ -569,7 +543,6 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 }
 
 /* ---- To-do blocks (docs/todo.md) ---- */
-.todo-block { margin: 0.8rem 0; }
 .todo-head, .db-bar { display: flex; align-items: center; gap: 0.25rem; }
 .block-label { font-size: 0.75rem; color: var(--muted); margin-right: auto; display: inline-flex; align-items: center; gap: 0.3em; }
 .block-label::before { opacity: 0.7; }
@@ -578,11 +551,12 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .todo-sort { font-size: 0.75rem; color: var(--muted); background: none; border: none; padding: 0.15rem 0.3rem; min-height: 0; cursor: pointer; border-radius: var(--radius); }
 .todo-sort::before { content: "⇅ "; }
 .todo-sort:hover { background: var(--hover); color: var(--text); }
-.rendered .todo-list { padding-left: 0; margin: 0.2rem 0; }
+.rendered .todo-list { padding-left: 0; margin: 0; }
 .rendered .todo-list li.task-item { margin-left: 0; }
-.todo-row { display: flex; align-items: baseline; gap: 0.15rem; flex-wrap: wrap; }
-.todo-row input.task { flex: none; }
-.todo-grip { flex: none; align-self: center; width: 0.9rem; margin-left: -0.85rem; color: var(--muted); cursor: grab; opacity: 0; touch-action: none; user-select: none; -webkit-user-select: none; font-size: 0.85em; text-align: center; transition: opacity 0.15s; }
+.rendered li.todo-item.checked:has(input.task) { text-decoration: none; }
+.todo-row { display: flex; align-items: baseline; flex-wrap: wrap; }
+.todo-row input.task { flex: none; position: relative; top: 0.12em; }
+.todo-grip { flex: none; align-self: center; width: 0.9rem; margin-left: -0.9rem; color: var(--muted); cursor: grab; opacity: 0; touch-action: none; user-select: none; -webkit-user-select: none; font-size: 0.85em; text-align: center; transition: opacity 0.15s; }
 .todo-row:hover .todo-grip, .todo-grip:focus { opacity: 0.6; }
 @media (hover: none) { .todo-grip { opacity: 0.35; } }
 .todo-item.dragging { opacity: 0.35; }
@@ -607,10 +581,13 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .due-add:hover, .cm-due-add:hover, .todo-row:hover .due-add { opacity: 0.9; }
 @media (hover: none) { .due-add { opacity: 0.55; } }
 .done-date, .cm-done-date { font-size: 0.75rem; color: var(--muted); white-space: nowrap; margin-left: 0.3rem; }
-.todo-new { width: 100%; border: none; border-bottom: 1px dashed var(--border); background: transparent; padding: 0.25rem 0 0.25rem 1.6rem; font: inherit; color: var(--text); border-radius: 0; min-height: 0; }
-.todo-new:focus { outline: none; border-bottom-color: var(--accent); }
+.todo-add { display: flex; align-items: center; height: 1.6em; color: var(--muted); }
+.todo-add::before { content: "+"; flex: none; box-sizing: border-box; width: var(--marks); padding-left: 0.32em; font-size: 1.1em; line-height: 1; }
+.todo-new { width: 100%; border: none; background: transparent; padding: 0; font: inherit; color: var(--text); border-radius: 0; min-height: 0; }
+.todo-new:focus { outline: none; }
+.cm-todo-add { cursor: text; box-sizing: content-box; padding-top: var(--item-gap); }
+.cm-todo-add:hover { color: var(--text); }
 .todo-new::placeholder { color: var(--muted); }
-.todo-done { margin-top: 0.4rem; }
 .todo-done > summary, .cm-todo-done { cursor: pointer; color: var(--muted); font-size: 0.85rem; user-select: none; list-style: none; padding: 0.15rem 0; }
 .todo-done > summary::-webkit-details-marker { display: none; }
 .todo-done > summary::before, .cm-todo-done::before { content: "▸"; display: inline-block; width: 1em; transition: transform 0.15s; }
@@ -629,11 +606,13 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 /* Editor: the to-do header and the Done fold. */
 .cm-todo-head { display: flex; align-items: center; font-family: var(--sans); }
 .cm-todo-head .todo-sort { font-family: var(--sans); }
-.cm-todo-done { font-family: var(--sans); border-top: 1px dashed var(--border); margin-top: 0.2rem; padding: 0.2rem 0 0.1rem; }
-.cm-todo-end { border-bottom: 1px solid var(--border); height: 0.25rem; }
+.cm-todo-done { font-family: var(--sans); }
+.cm-todo-end { height: 0; }
 .cm-make-todo { font: inherit; font-family: var(--sans); font-size: 0.75rem; margin-left: 0.6rem; padding: 0 0.5rem; min-height: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--view-bg); color: var(--muted); cursor: pointer; }
 .cm-make-todo:hover { color: var(--text); border-color: var(--accent); }
-.cm-due, .cm-due-add { margin-left: 0.4rem; }
+.cm-due, .cm-due-add { float: right; margin: 0.22em 0 0 0.4rem; }
+.cm-due-add { margin-top: 0.3em; }
+.cm-line:hover .cm-due-add { opacity: 0.9; }
 
 /* The toolbar's block menu: every block type, like the / menu. */
 .block-menu-overlay { position: fixed; inset: 0; z-index: 30; }
@@ -653,8 +632,8 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 
 /* ---- Attachment cards (docs/attachments.md) ---- */
 .attachment-card {
-    display: flex; align-items: center; gap: 0.75rem; max-width: 30rem; margin: 0.5rem 0; padding: 0.55rem 0.6rem 0.55rem 0.75rem;
-    border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-family: var(--sans); line-height: 1.3;
+    display: flex; align-items: center; gap: 0.75rem; max-width: 30rem; padding: 0.55rem 0.6rem 0.55rem 0.75rem;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--panel); font-family: var(--sans); line-height: 1.3; box-sizing: border-box;
 }
 .attachment-card .att-icon { font-size: 1.6rem; flex: none; }
 .attachment-card .att-body { display: flex; flex-direction: column; min-width: 0; flex: 1; color: var(--text); text-decoration: none; }
@@ -667,17 +646,14 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .attachment-card .att-download:hover { background: var(--hover); color: var(--accent-strong); }
 .attachment-card.missing { opacity: 0.65; border-style: dashed; }
 .cm-rendered-attachment { cursor: text; }
-.cm-rendered-block > .attachment-card { margin-top: 0; margin-bottom: 0; } /* see ui/heights.js */
 
 /* Editor: nested list items indented like the rendered view; checklist rows get a little more room. */
 .cm-list-indent { display: inline-block; white-space: pre; }
-.cm-line.cm-task-line { padding-top: 0.12em; padding-bottom: 0.12em; }
 .attachment-card.attachment-empty { border-style: dashed; cursor: pointer; background: transparent; }
 .attachment-card.attachment-empty .att-name { font-weight: 500; color: var(--muted); }
 .attachment-card.attachment-empty:hover, .attachment-card.drop-target { border-color: var(--accent); background: var(--hover); }
 
 /* Database blocks (docs/database.md) */
-.db-block { margin: 0.8rem 0; }
 .db-view { font-size: 0.95em; position: relative; }
 .db-bar { flex-wrap: wrap; margin-bottom: 0.3rem; }
 .db-tool { font-size: 0.8rem; color: var(--muted); background: none; border: 1px solid transparent; border-radius: var(--radius); padding: 0.15rem 0.5rem; min-height: 0; cursor: pointer; }
@@ -887,31 +863,133 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .db-row-menu button.danger-text { color: var(--danger); }
 
 /* ---- Blocks, as in Notion: a ~720px column, tight even spacing, light lines ---- */
-:root { --grid: color-mix(in srgb, var(--text) 10%, transparent); --hover-soft: color-mix(in srgb, var(--text) 6%, transparent); }
-.rendered { line-height: 1.5; }
-.rendered > * { max-width: 45rem; }
-.rendered > h1:first-child { margin-top: 0.2em; }
-.rendered h1, .rendered h2, .rendered h3, .rendered h4 { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
-.rendered h1 { font-size: 1.875em; margin: 1.1em auto 0.15em; }
-.rendered h2 { font-size: 1.5em; margin: 1em auto 0.1em; }
-.rendered h3 { font-size: 1.25em; margin: 0.8em auto 0.05em; }
-.rendered p { margin: 0.1em auto 0.45em; }
-.rendered ul, .rendered ol { padding-left: 1.7em; margin-top: 0.1em; margin-bottom: 0.45em; }
-.rendered li { margin: 0.1em 0; padding-left: 0.1em; }
+:root {
+    --grid: color-mix(in srgb, var(--text) 10%, transparent); --hover-soft: color-mix(in srgb, var(--text) 6%, transparent);
+    /* The column of a note, shown or edited. The block handles sit in the room on its left. */
+    --note-width: 45rem; --note-left: 1.75rem; --note-right: 1.25rem;
+}
+/*
+ * Space between blocks: the same numbers for a note shown (.rendered) and a note
+ * edited (.cm-live, ui/gaps.js), and about those of the desktop app. In --em, the
+ * size of the text; the larger of what the one wants after it and the other before.
+ */
+.rendered, .cm-live {
+    --em: calc(1rem * var(--font-scale));
+    --title-size: 2.5em; --title-after: calc(0.45 * var(--em));
+    --h1-before: calc(1.8 * var(--em)); --h1-after: calc(0.25 * var(--em));
+    --h2-before: calc(1.4 * var(--em)); --h2-after: calc(0.2 * var(--em));
+    --h3-before: calc(1 * var(--em)); --h3-after: calc(0.15 * var(--em));
+    --h4-before: calc(0.8 * var(--em)); --h4-after: calc(0.1 * var(--em));
+    --p-before: calc(0.1 * var(--em)); --p-after: calc(0.45 * var(--em));
+    --item-gap: calc(0.1 * var(--em)); /* between the items of a list */
+    --code-around: calc(0.6 * var(--em));
+    --table-around: calc(0.6 * var(--em));
+    --object-around: calc(0.6 * var(--em)); /* images, attachments, formulas, diagrams, cards */
+    --hr-around: calc(0.8 * var(--em));
+    --panel-around: calc(0.8 * var(--em)); /* to-do blocks and databases */
+    /* A list's marks and checkboxes have this column; its texts line up after it. */
+    --marks: calc(1.8 * var(--em));
+}
+@media (max-width: 760px) {
+    .rendered, .cm-live { --title-size: 2em; }
+}
+.rendered > * { max-width: var(--note-width); margin: 0 auto; }
+.rendered h1, .rendered h2, .rendered h3, .rendered h4, .rendered h5, .rendered h6 { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.rendered h1 { font-size: 1.875em; margin-top: var(--h1-before); margin-bottom: var(--h1-after); }
+.rendered > h1:first-child { font-size: var(--title-size); margin-top: 0; margin-bottom: var(--title-after); font-weight: 700; line-height: 1.2; }
+.rendered h2 { font-size: 1.5em; margin-top: var(--h2-before); margin-bottom: var(--h2-after); }
+.rendered h3 { font-size: 1.25em; margin-top: var(--h3-before); margin-bottom: var(--h3-after); }
+.rendered h4, .rendered h5, .rendered h6 { font-size: 1em; margin-top: var(--h4-before); margin-bottom: var(--h4-after); }
+.rendered p, .rendered ul, .rendered ol, .rendered blockquote { margin-top: var(--p-before); margin-bottom: var(--p-after); }
+.rendered pre.code { margin-top: var(--code-around); margin-bottom: var(--code-around); }
+.rendered table { margin-top: var(--table-around); margin-bottom: var(--table-around); }
+.rendered hr { border: none; border-top: 1px solid var(--grid); margin-top: var(--hr-around); margin-bottom: var(--hr-around); }
+.rendered img, .rendered .math.display, .rendered .mermaid-block, .rendered .attachment-card, .rendered .action-card-host { margin-top: var(--object-around); margin-bottom: var(--object-around); }
+.rendered .todo-block, .rendered .db-block { margin-top: var(--panel-around); margin-bottom: var(--panel-around); }
+.rendered > :first-child { margin-top: 0; }
+/* As wide as they are, at the left of the column. */
+.rendered > .attachment-card { max-width: 30rem; margin-left: max(0px, (100% - var(--note-width)) / 2); }
+.rendered blockquote > :first-child { margin-top: 0; }
+.rendered blockquote > :last-child { margin-bottom: 0; }
+
+.rendered ul, .rendered ol { padding-left: var(--marks); }
+.rendered li { margin: var(--item-gap) 0; }
+.rendered li > ul, .rendered li > ol { margin-top: var(--item-gap); margin-bottom: var(--item-gap); }
+/* (The same with blank lines between the items as without, as on the desktop.) */
+.rendered li > p:has(+ ul), .rendered li > p:has(+ ol) { margin-bottom: var(--item-gap); }
+.rendered li > :first-child { margin-top: 0; }
+.rendered li > p:last-child { margin-bottom: 0; }
 .rendered li::marker { color: var(--text); }
-.rendered ol > li::marker { font-weight: 400; }
-.rendered blockquote { padding: 0.1em 0 0.1em 0.9em; margin: 0.3em auto; }
-.rendered blockquote::before { width: 3px; border-radius: 0; background: currentColor; top: 0.1em; bottom: 0.1em; }
-.rendered pre.code { border-radius: 4px; padding: 1em 1.1em; background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
-.rendered :not(pre) > code { color: var(--del, #eb5757); background: color-mix(in srgb, var(--text) 7%, transparent); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.85em; }
-.rendered hr { border-top: 1px solid var(--grid); margin: 0.9em auto; }
-.rendered table { margin: 0.4em auto 0.6em; }
+.rendered li.task-item { margin-left: calc(-1 * var(--marks)); }
+.rendered li.task-item > ul, .rendered li.task-item > ol { margin-left: var(--marks); }
+.rendered blockquote { padding: 0 0 0 calc(0.9 * var(--em) + 3px); }
+.rendered blockquote::before { width: 3px; background: currentColor; top: 0; bottom: 0; }
+.rendered pre.code { border-radius: 4px; padding: var(--em) calc(1.1 * var(--em)); background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); font-size: 0.88em; line-height: calc(1.5 * var(--em)); }
+.rendered pre.code code { font-size: 1em; }
+/* The colours of code, shown or edited (ui/codecolors.js). */
+.hl-keyword { color: light-dark(#8e44ad, #c792ea); }
+.hl-string { color: light-dark(#1e8449, #7ec699); }
+.hl-number { color: light-dark(#c04b00, #f6a06b); }
+.hl-comment { color: var(--muted); font-style: italic; }
+.rendered :not(pre) > code, .cm-inline-code { font-family: var(--mono); color: var(--del, #eb5757); background: color-mix(in srgb, var(--text) 7%, transparent); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.85em; }
 .rendered th, .rendered td, .cm-rendered-table th, .cm-rendered-table td { border: 1px solid var(--grid); padding: 0.4em 0.65em; }
 .rendered th, .cm-rendered-table th { background: none; color: var(--muted); font-weight: 500; text-align: left; }
 .rendered tr:hover td { background: var(--hover-soft); }
+
+/* The same blocks in the editor: its lines have no margins (ui/heights.js); the space is in the
+   blank lines between them (.cm-gap), or above a block that follows without one (.cm-tight). */
+.cm-live .cm-line.cm-h { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.cm-live .cm-line.cm-title { font-size: var(--title-size); font-weight: 700; line-height: 1.2; }
+.cm-live .cm-title span { font-size: inherit; font-weight: inherit; }
+.cm-live .cm-h .cm-widgetBuffer { height: 0.8em; vertical-align: baseline; } /* (as high as it is by default, it makes the line higher) */
+.cm-live .cm-gap, .cm-live .cm-tight, .cm-live .cm-tight-end { --after: 0px; --before: 0px; }
+.cm-live .cm-line.cm-gap { height: max(var(--after), var(--before)); line-height: 0; font-size: 0; }
+.cm-live .cm-line.cm-gap-more { height: calc(0.35 * var(--em)); }
+.cm-live .cm-line.cm-tight { padding-top: max(var(--after), var(--before)); }
+.cm-live .cm-line.cm-tight-end { padding-bottom: max(var(--after), var(--before)); }
+.cm-live .cm-line.cm-item-next { padding-top: var(--item-gap); }
+.cm-a-title { --after: var(--title-after) !important; }
+.cm-a-h1 { --after: var(--h1-after) !important; } .cm-b-h1 { --before: var(--h1-before) !important; }
+.cm-a-h2 { --after: var(--h2-after) !important; } .cm-b-h2 { --before: var(--h2-before) !important; }
+.cm-a-h3 { --after: var(--h3-after) !important; } .cm-b-h3 { --before: var(--h3-before) !important; }
+.cm-a-h4 { --after: var(--h4-after) !important; } .cm-b-h4 { --before: var(--h4-before) !important; }
+.cm-a-item { --after: var(--item-gap) !important; } .cm-b-item { --before: var(--item-gap) !important; }
+.cm-a-p, .cm-a-list, .cm-a-quote, .cm-a-html { --after: var(--p-after) !important; }
+.cm-b-p, .cm-b-list, .cm-b-quote, .cm-b-html { --before: var(--p-before) !important; }
+.cm-a-code { --after: var(--code-around) !important; } .cm-b-code { --before: var(--code-around) !important; }
+.cm-a-table { --after: var(--table-around) !important; } .cm-b-table { --before: var(--table-around) !important; }
+.cm-a-hr { --after: var(--hr-around) !important; } .cm-b-hr { --before: var(--hr-around) !important; }
+.cm-a-image, .cm-a-card, .cm-a-math, .cm-a-diagram, .cm-a-action { --after: var(--object-around) !important; }
+.cm-b-image, .cm-b-card, .cm-b-math, .cm-b-diagram, .cm-b-action { --before: var(--object-around) !important; }
+.cm-a-todo, .cm-a-db { --after: var(--panel-around) !important; } .cm-b-todo, .cm-b-db { --before: var(--panel-around) !important; }
+
+.cm-live .cm-line.cm-quote { border-left: 3px solid currentColor; padding-left: calc(0.9 * var(--em)); }
+.cm-live .cm-line.cm-codeblock { font-family: var(--mono); font-size: 0.88em; line-height: calc(1.5 * var(--em)); padding-left: calc(1.1 * var(--em)); padding-right: calc(1.1 * var(--em)); background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
+.cm-live .cm-line.cm-code-top, .cm-live .cm-line.cm-code-bottom { height: var(--em); line-height: var(--em); font-size: 0.72em; color: var(--muted); }
+.cm-live .cm-line.cm-code-top { border-radius: 4px 4px 0 0; position: relative; }
+.cm-live .cm-line.cm-code-bottom { border-radius: 0 0 4px 4px; }
+.cm-live .cm-line.cm-code-top[data-lang]::after { content: attr(data-lang); position: absolute; top: 0.45em; right: 0.9em; font-family: var(--sans); }
+.cm-live .cm-line.cm-image-line { line-height: 0; }
+.cm-live .cm-line.cm-image-line .cm-rendered { line-height: 1.5; }
+.cm-live .cm-line.cm-image-line .cm-widgetBuffer { height: 0; vertical-align: top; }
+.cm-live .cm-line.cm-setext { height: 0; line-height: 0; font-size: 0; }
+.cm-rendered-hr { position: relative; }
+.cm-rendered-hr::after { content: ""; position: absolute; inset: -0.5em 0; } /* something to click on */
+.cm-rendered-hr hr { border: none; border-top: 1px solid var(--grid); margin: 0; }
+/* A list's bullets and numbers, in their column whether the line is edited or not. */
+.cm-list-mark { display: inline-block; box-sizing: border-box; min-width: var(--marks); padding-right: 0.3em; text-align: right; white-space: pre; }
+.cm-list-mark, .cm-list-mark span { color: var(--text); }
+.cm-bullet { position: relative; height: 1em; }
+.cm-bullet::before { content: ""; position: absolute; left: 0.6em; top: 0.5em; width: 0.34em; height: 0.34em; border-radius: 50%; background: currentColor; }
+/* Marks shown on the line being edited ("## ", "> "): in the margin, so that the text stays where it is. */
+.cm-hang { display: inline-flex; width: 0; justify-content: flex-end; white-space: pre; color: var(--muted); font-weight: 400; }
+.cm-live .cm-h .cm-hang { font-size: 0.6em; font-weight: 400; }
+/* (Where there is little room, the block's handle is there.) */
+.note-panel.compact .cm-hang, .note-panel.compact .cm-hang span { color: transparent; }
+@media (pointer: coarse) { .cm-hang, .cm-hang span { color: transparent; } }
 /* To-dos: a rounded square that fills with the accent; done items read muted and struck through. */
 .rendered input.task, input.cm-task {
-    appearance: none; -webkit-appearance: none; width: 1em; height: 1em; min-height: 0; flex: none; padding: 0; margin: 0 0.5em 0 0; vertical-align: -0.13em;
+    appearance: none; -webkit-appearance: none; width: 1em; height: 1em; min-height: 0; flex: none; padding: 0; margin: 0 0.55em 0 0.25em; vertical-align: -0.13em;
     border: 1.5px solid color-mix(in srgb, var(--text) 55%, transparent); border-radius: 3px; background: var(--view-bg); cursor: pointer; position: relative; transition: background 0.1s, border-color 0.1s;
 }
 .rendered input.task:hover, input.cm-task:hover { background: var(--hover-soft); }
@@ -921,15 +999,12 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 }
 .rendered li.task-item.checked > p, .rendered li.task-item:has(> input.task:checked) { color: var(--muted); }
 .rendered li.task-item:has(> input.task:checked) { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+/* Not what is nested under it (an inline block: the line through does not go on into it). */
+.rendered li.task-item:has(> input.task:checked) > ul, .rendered li.task-item:has(> input.task:checked) > ol { display: inline-block; width: calc(100% - var(--marks)); vertical-align: top; box-sizing: border-box; color: var(--text); margin-top: 0; margin-bottom: 0; }
+.rendered li.task-item:has(> input.task:checked) > :is(ul, ol) > li:last-child { margin-bottom: 0; }
 .cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
 .todo-item .todo-text { line-height: 1.5; }
 .block-label, .db-title, .cm-todo-head .block-label { font-size: 0.75rem; color: var(--muted); letter-spacing: 0.01em; }
-/* Editor lines: headings with room above, quotes with a thin bar in the text colour. */
-.cm-live .cm-line.cm-h1 { padding-top: 0.9em; padding-bottom: 0.1em; }
-.cm-live .cm-line.cm-h2 { padding-top: 0.75em; padding-bottom: 0.05em; }
-.cm-live .cm-line.cm-h3 { padding-top: 0.6em; }
-.cm-live .cm-line.cm-quote { border-left: 3px solid currentColor; color: var(--text); padding-left: 0.9em; }
-.cm-live .cm-line.cm-codeblock { background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
 /* Database: light grid, muted header, a tint on the row under the pointer. */
 .db-table th, .db-table td { border-color: var(--grid) !important; }
 .db-table thead th { color: var(--muted); font-weight: 500; background: none; }
@@ -937,8 +1012,6 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .db-table td, .db-table th { height: 2.05rem; }
 
 /* ---- Actions: cards, the destination dropdown (docs/todo.md) ---- */
-.action-card-host { margin: 0.3rem 0; }
-.cm-action-host { padding: 0.3rem 0; } /* not a margin: see ui/heights.js */
 .action-card {
     display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap; padding: 0.3rem 0.6rem;
     border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-family: var(--sans);

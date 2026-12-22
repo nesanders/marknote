@@ -56,8 +56,7 @@ class BulletWidget extends WidgetType {
     }
     toDOM() {
         const s = document.createElement('span');
-        s.className = 'cm-bullet';
-        s.textContent = '•';
+        s.className = 'cm-list-mark cm-bullet';
         return s;
     }
 }
@@ -148,10 +147,31 @@ class RenderedWidget extends WidgetType {
     }
 }
 
+/** Markup shown on the line being edited, in the margin: the text stays where it is. */
+const hang = Decoration.mark({ class: 'cm-hang' });
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const line = (cls) => Decoration.line({ class: cls });
 const mark = (cls) => Decoration.mark({ class: cls });
+
+/** The spaces before a line inside a list, as wide as its text is indented when the note is shown. */
+const indented = (depth) => Decoration.mark({ class: 'cm-list-indent', attributes: { style: `width: calc(var(--marks) * ${depth})` } });
+
+/** The lines of a list item after its first one (more paragraphs, lines that go on): as far in as its text. */
+function continuationLines(state, item, depth, add) {
+    const { doc } = state;
+    const inner = [];
+    for (let c = item.firstChild; c; c = c.nextSibling) if (/^(BulletList|OrderedList|FencedCode|Table)$/.test(c.name)) inner.push(c);
+    const last = doc.lineAt(item.to).number;
+    for (let n = doc.lineAt(item.from).number + 1; n <= last; ++n) {
+        const ln = doc.line(n);
+        if (inner.some((c) => ln.to > c.from && ln.from < c.to)) continue; // (its own lines: ListMark, FencedCode)
+        const text = ln.text.search(/\S/);
+        if (text < 0 || ln.text[text] === '>') continue;
+        if (text > 0) add(ln.from, ln.from + text, indented(depth));
+        else add(ln.from, ln.from, Decoration.line({ attributes: { style: `padding-left: calc(var(--marks) * ${depth})` } }));
+    }
+}
 
 // ---- decoration builder ------------------------------------------------------
 
@@ -192,17 +212,25 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
     tree.iterate({
         enter(node) {
             const { from, to, name } = node;
-            const heading = /^ATXHeading(\d)$/.exec(name);
+            const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(name);
             if (heading) {
                 add(from, from, line(`cm-h cm-h${heading[1]}`));
                 return;
             }
             switch (name) {
             case 'HeaderMark': {
-                if (node.node.parent?.name.startsWith('ATXHeading') && !isActive(from)) {
-                    const end = state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to;
-                    add(from, end, hidden);
+                const parent = node.node.parent;
+                if (parent?.name.startsWith('SetextHeading') && !isActive(from) && !isActive(parent.from)) {
+                    // The line of "---" under a heading written that way.
+                    add(state.doc.lineAt(from).from, state.doc.lineAt(from).from, line('cm-setext'));
+                    add(from, to, hidden);
+                    return;
                 }
+                if (!parent?.name.startsWith('ATXHeading')) return;
+                const opening = from === parent.from; // (else the closing "##" some write)
+                const end = opening && state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to;
+                if (!isActive(from)) add(from, end, hidden);
+                else if (opening && parent.to > end) add(from, end, hang);
                 return;
             }
             case 'EmphasisMark':
@@ -259,9 +287,17 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 }
                 if (marks.length >= 2) alt = state.sliceDoc(marks[0].to, marks[1].from);
                 if (url !== null && !touches(state, from, to)) {
+                    const ln = state.doc.lineAt(from);
+                    if (ln.from === from && ln.to === to) add(from, from, line('cm-image-line'));
                     add(from, to, Decoration.replace({ widget: new RenderedWidget('image', url.replace(/^<|>$/g, ''), { alt, resolve: resolveImage }) }));
                 }
                 return false;
+            }
+            case 'ListItem': {
+                let depth = 0; // (of the lists it is in)
+                for (let p = node.node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth += 1;
+                continuationLines(state, node.node, depth, add);
+                return;
             }
             case 'ListMark': {
                 // Nested items: widen their leading spaces to a checkbox's width
@@ -270,23 +306,21 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 let depth = -1;
                 for (let p = node.node.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth += 1;
                 if (depth > 0 && from > ln.from && !state.sliceDoc(ln.from, from).trim()) {
-                    add(ln.from, from, Decoration.mark({ class: 'cm-list-indent', attributes: { style: `width: ${depth * 1.75}em` } }));
+                    add(ln.from, from, indented(depth));
                 }
-                if (node.node.parent?.getChild('Task')) add(ln.from, ln.from, line('cm-task-line'));
-                if (isActive(from)) return;
-                const item = node.node.parent;
-                const text = state.sliceDoc(from, to);
-                const task = item?.getChild('Task');
-                if (task) {
-                    add(from, Math.min(to + 1, task.from), hidden);
-                } else if (/^[-*+]$/.test(text)) {
-                    add(from, to, bullet);
-                }
+                const task = node.node.parent?.getChild('Task');
+                if (task) add(ln.from, ln.from, line('cm-task-line'));
+                // The mark and the space after it are one column, so that the texts line up
+                // (and stay where they are when the line is edited).
+                const end = state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to;
+                if (task) add(from, Math.min(end, task.from), isActive(from) ? hang : hidden);
+                else if (!isActive(from) && /^[-*+]$/.test(state.sliceDoc(from, to))) add(from, end, bullet);
+                else add(from, end, mark('cm-list-mark'));
                 return;
             }
             case 'TaskMarker': {
                 const checked = /x/i.test(state.sliceDoc(from, to));
-                add(from, to, Decoration.replace({ widget: new CheckboxWidget(checked) }));
+                add(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to, Decoration.replace({ widget: new CheckboxWidget(checked) }));
                 if (checked) {
                     const ln = state.doc.lineAt(from);
                     if (to + 1 < ln.to) add(to + 1, ln.to, mark('cm-done'));
@@ -300,11 +334,15 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 return;
             }
             case 'QuoteMark':
-                if (!isActive(from)) add(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to, hidden);
+                add(from, state.sliceDoc(to, to + 1) === ' ' ? to + 1 : to, isActive(from) ? hang : hidden);
                 return;
-            case 'HorizontalRule':
-                if (!isActive(from)) add(from, to, Decoration.replace({ widget: new RenderedWidget('hr', '---') }));
+            case 'HorizontalRule': {
+                if (isActive(from)) return;
+                const ln = state.doc.lineAt(from);
+                const whole = node.node.parent?.name === 'Document';
+                add(whole ? ln.from : from, whole ? ln.to : to, Decoration.replace({ widget: new RenderedWidget('hr', '---'), block: whole }));
                 return;
+            }
             case 'FencedCode': {
                 codeRanges.push([from, to]);
                 const info = node.node.getChild('CodeInfo');
@@ -314,8 +352,28 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                     add(from, to, Decoration.replace({ widget: new RenderedWidget('mermaid', state.sliceDoc(text.from, text.to)), block: true }));
                     return false;
                 }
-                for (let n = state.doc.lineAt(from).number; n <= state.doc.lineAt(to).number; ++n) {
-                    add(state.doc.line(n).from, state.doc.line(n).from, line('cm-codeblock'));
+                const firstLine = state.doc.lineAt(from);
+                const lastLine = state.doc.lineAt(to);
+                let depth = 0;
+                for (let p = node.node.parent; p; p = p.parent) if (p.name === 'ListItem') depth += 1;
+                // In a list item: a box as far in as the item's text.
+                const box = depth ? Decoration.line({ class: 'cm-codeblock', attributes: { style: `margin-left: calc(var(--marks) * ${depth})` } }) : line('cm-codeblock');
+                const indent = from - firstLine.from;
+                for (let n = firstLine.number; n <= lastLine.number; ++n) {
+                    const ln = state.doc.line(n);
+                    add(ln.from, ln.from, box);
+                    if (depth && n > firstLine.number) add(ln.from, ln.from + Math.min(indent, /^ */.exec(ln.text)[0].length), hidden);
+                }
+                // The fences are the room above and below the code, as when it is shown; their
+                // text is there while the block is edited.
+                const closed = lastLine.number > firstLine.number && node.node.getChildren('CodeMark').length > 1;
+                const editing = touches(state, from, to);
+                add(firstLine.from, firstLine.from, Decoration.line({ class: 'cm-code-top', attributes: lang && !editing ? { 'data-lang': lang } : {} }));
+                if (closed) add(lastLine.from, lastLine.from, line('cm-code-bottom'));
+                if (depth && indent) add(firstLine.from, from, hidden);
+                if (!editing) {
+                    add(from, firstLine.to, hidden);
+                    if (closed) add(lastLine.from + /^[\s>]*/.exec(lastLine.text)[0].length, lastLine.to, hidden);
                 }
                 return false;
             }

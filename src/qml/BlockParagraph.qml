@@ -12,8 +12,8 @@ BlockTemplate {
     isFinalBlock: true
 
     // Tight and even, as in Notion: about 4px between blocks.
-    topMargin: Math.round(Kirigami.Units.smallSpacing * 0.75)
-    bottomMargin: Math.round(Kirigami.Units.smallSpacing * 0.75)
+    topMargin: root.isItemText ? EditorActions.itemPadding : Math.round(Kirigami.Units.smallSpacing * 0.75)
+    bottomMargin: root.isItemText ? EditorActions.itemPadding : Math.round(Kirigami.Units.smallSpacing * 0.75)
 
     readonly property var blockData: root.block.data
 
@@ -24,5 +24,6 @@ BlockTemplate {
         delegateModel: root.delegateModel
         block: root.block
         index: root.index
+        hangsMark: root.isTopLevel
     }
 }
