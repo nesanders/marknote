@@ -405,6 +405,105 @@ async function settled(page) {
     }
 }
 
+/** A note looks the same shown and edited: every text at the same place; and it stays put while the caret moves, and scrolled where it is. */
+async function demoSameLook(browser, errors) {
+    const { png } = await import('./png.js');
+    const body = ['# T01 title', 'T02 paragraph with **bold** and `code`.', '## T03 section', 'T04 under it.', '- T05 bullet\n- T06 bullet\n  - T07 nested\n    - T08 deeper\n- T09 bullet',
+        '- T10 loose\n\n- T11 loose\n\n  T12 its second paragraph', '1. T13 one\n2. T14 two', '- [ ] T15 check\n  - [ ] T16 nested check\n- [x] T17 done', '> T18 quote\n>\n> T19 its second paragraph\n>\n> - T20 list in it',
+        '```js\nconst a = "T21";\nconst b = "T22";\n```', 'T23 after the code.', '---', 'T24 after the rule.', '#### T25 fourth', '| T26 | b |\n| --- | --- |\n| T27 | d |', 'T28 after the table.',
+        '<!-- marknote-todo -->\n- [ ] T29 to do 📅 2026-12-01\n- [ ] T30 to do\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] done ✅ 2026-11-30\n\n</details>', 'T31 after the to-dos.',
+        '## T32 tight\nT33 right under it.\n### T34 tight\n- T35 bullet', 'T36 written\n===', '$$\nx^2\n$$', 'T37 after the formula.', '[📎 a.pdf](a.pdf)', 'T38 after the attachment.',
+        `![x](data:image/png;base64,${Buffer.from(png(80, 90)).toString('base64')})`, 'T39 after the image.',
+        '<!-- marknote-db {"columns":{"Name":{"type":"text"}}} -->\n| Name |\n| --- |\n| a |', 'T40 last.'].join('\n\n');
+    for (const width of [1440, 390]) {
+        const page = await browser.newPage({ viewport: { width, height: 2600 } });
+        watch(page, errors);
+        await page.goto(BASE + '?demo');
+        await page.click('.notebook:has-text("Personal")');
+        await page.click('.tree-panel .toolbar [aria-label="New note"]');
+        await page.fill('.dialog input', 'Same look');
+        await page.click('.dialog button.primary');
+        await page.waitForSelector('.cm-content');
+        const caret = (pos) => page.evaluate((p) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ selection: { anchor: p ?? v.state.doc.length } }); }, pos);
+        await page.evaluate((t) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.length } }); }, body);
+        await settled(page);
+        await page.waitForTimeout(300);
+        // Where each text is, from the first one.
+        const texts = (sel) => page.evaluate((sel) => {
+            const w = document.createTreeWalker(document.querySelector(sel), NodeFilter.SHOW_TEXT);
+            const out = {};
+            for (let n; (n = w.nextNode());) {
+                const m = /T\d\d/.exec(n.data);
+                if (!m) continue;
+                const r = document.createRange();
+                r.setStart(n, m.index);
+                r.setEnd(n, m.index + 3);
+                const c = r.getBoundingClientRect();
+                out[m[0]] = { x: c.left, y: (c.top + c.bottom) / 2, size: parseFloat(getComputedStyle(n.parentElement).fontSize) };
+            }
+            for (const k of Object.keys(out).reverse()) out[k].y -= out.T01.y;
+            return out;
+        }, sel);
+        const same = (a, b, what) => {
+            assert.deepEqual(Object.keys(a), Object.keys(b), what);
+            const off = Object.keys(a).filter((k) => Math.abs(a[k].x - b[k].x) > 1.5 || Math.abs(a[k].y - b[k].y) > 4 || Math.abs(a[k].size - b[k].size) > 0.1);
+            assert.deepEqual(off.map((k) => `${k} ${JSON.stringify(a[k])} ${JSON.stringify(b[k])}`), [], what);
+        };
+        const edited = await texts('.cm-content');
+        assert.equal(Object.keys(edited).length, 40);
+        const bar = () => page.evaluate(() => document.querySelector('.note-panel > .toolbar').offsetHeight);
+        const height = await bar();
+        // The caret on a line shows its Markdown, and moves nothing. (But a table is edited as its source, and the line of "===" under T36 shows.)
+        for (const k of Object.keys(edited).filter((k) => !['T26', 'T27', 'T36'].includes(k))) {
+            await caret(body.indexOf(k) + 1);
+            same(await texts('.cm-content'), edited, `${width}: the caret in ${k} moves nothing`);
+        }
+        // Up and Down go from block to block, not into the space between them.
+        await caret(body.indexOf('T02'));
+        await page.locator('.cm-content').focus();
+        const line = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; return v.state.doc.lineAt(v.state.selection.main.head).text; });
+        for (const want of ['## T03 section', 'T04 under it.', '- T05 bullet']) {
+            await page.keyboard.press('ArrowDown');
+            assert.equal(await line(), want);
+        }
+        await page.keyboard.press('ArrowUp');
+        assert.equal(await line(), 'T04 under it.');
+        // Typing does not change the height of the top bar ("Editing…", "Saved").
+        await page.keyboard.type('x');
+        assert.equal(await bar(), height);
+        await page.keyboard.press('Backspace');
+        await setMode(page, 'Viewing');
+        await page.waitForSelector('.rendered .attachment-card');
+        await page.waitForTimeout(400);
+        assert.equal(await bar(), height);
+        same(await texts('.rendered'), edited, `${width}: shown and edited`);
+        await shot(page, `same-look-${width}`);
+        // Scrolled down: it stays there.
+        await page.setViewportSize({ width, height: 700 });
+        const place = (sel) => page.evaluate((sel) => {
+            const box = document.querySelector(sel);
+            const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode());) {
+                if (!n.data.includes('T23')) continue;
+                const r = document.createRange();
+                r.selectNodeContents(n);
+                return Math.round(r.getBoundingClientRect().top - box.getBoundingClientRect().top);
+            }
+        }, sel);
+        await page.evaluate(() => { document.querySelector('.rendered').scrollTop = 600; });
+        const at = [await place('.rendered')];
+        assert.ok(at[0] > 0 && at[0] < 400, `T23 is on screen: ${at[0]}`);
+        await setMode(page, 'Editing');
+        await page.waitForTimeout(300);
+        at.push(await place('.cm-scroller'));
+        await setMode(page, 'Viewing');
+        await page.waitForTimeout(300);
+        at.push(await place('.rendered'));
+        assert.ok(at.every((y) => Math.abs(y - at[0]) < 6), `${width}: a note stays where it is scrolled to: ${at}`);
+        await page.close();
+    }
+}
+
 // Below blocks that change their size late, or have room around them, a click lands on the line
 // under it, and Shift+Home selects back to that line's start (ui/heights.js).
 async function demoCaretBelowBlocks(browser, errors) {
@@ -2336,7 +2435,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

@@ -107,6 +107,31 @@ class DoneWidget extends WidgetType {
     }
 }
 
+/** "+ Add item" under the open items, as in the rendered block and on the desktop. */
+class AddWidget extends WidgetType {
+    eq() {
+        return true;
+    }
+    toDOM(view) {
+        const el = document.createElement('div');
+        el.className = 'todo-add cm-todo-add';
+        el.textContent = 'Add item';
+        el.setAttribute('role', 'button');
+        el.addEventListener('mousedown', (e) => e.preventDefault());
+        el.addEventListener('click', () => {
+            // After the last open item (it is put at the end of that item's lines, or the marker's).
+            const line = view.state.doc.lineAt(view.posAtDOM(el));
+            const insert = '\n- [ ] ';
+            view.dispatch({ changes: { from: line.to, insert }, selection: { anchor: line.to + insert.length }, scrollIntoView: true, userEvent: 'input' });
+            view.focus();
+        });
+        return el;
+    }
+    ignoreEvent() {
+        return true;
+    }
+}
+
 class EndWidget extends WidgetType {
     eq() {
         return true;
@@ -218,16 +243,18 @@ function build(state) {
             const text = ln.text;
             const due = DUE_TOKEN.exec(text);
             if (due) add(ln.from + due.index, ln.from + due.index + due[0].length, Decoration.replace({ widget: new DueWidget(due[1], today, it.checked) }));
-            else if (!it.checked && cursorLines.has(it.line)) add(ln.to, ln.to, Decoration.widget({ widget: new DueWidget(null, today), side: 1 }));
+            else if (!it.checked) add(ln.to, ln.to, Decoration.widget({ widget: new DueWidget(null, today), side: 1 }));
             // A row id (" ^a3f9", docs/todo.md) is shown only while the cursor is on the line.
             const id = !cursorLines.has(it.line) && ID_TOKEN.exec(text);
             if (id) add(ln.from + id.index, ln.to, Decoration.replace({}));
             const done = DONE_TOKEN.exec(text);
             if (done) add(ln.from + done.index, ln.from + done.index + done[0].length, Decoration.replace({ widget: new DoneDateWidget(done[1], today) }));
         }
+        const lastOpen = block.open.length ? block.open[block.open.length - 1] : null;
+        const addAt = L(lastOpen ? lastOpen.line + lastOpen.extra.length : block.start).to;
+        add(addAt, addAt, Decoration.widget({ widget: new AddWidget(), block: true, side: 1 }));
         if (block.doneStart < 0) continue;
         // From just after the open list to just before the first done item: the fold header.
-        const lastOpen = block.open.length ? block.open[block.open.length - 1] : null;
         const headFrom = lastOpen ? lastOpen.line + lastOpen.extra.length + 1 : block.start + 1;
         const isOpen = open.includes(marker.from);
         const widget = new DoneWidget(block.done.length, isOpen, marker.from);

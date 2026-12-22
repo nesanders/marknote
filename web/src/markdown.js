@@ -42,7 +42,7 @@ md.core.ruler.after('inline', 'marknote_tasks', (state) => {
         t.children[0].content = t.children[0].content.replace(/^\[[ xX]\][ \t]/, '');
         const box = new state.Token('html_inline', '', 0);
         const line = tokens[i - 2].map ? tokens[i - 2].map[0] + (state.env?.lineOffset ?? 0) : -1;
-        box.content = `<input type="checkbox" class="task" data-line="${line}"${m[1] === ' ' ? '' : ' checked'}> `;
+        box.content = `<input type="checkbox" class="task" data-line="${line}"${m[1] === ' ' ? '' : ' checked'}>`;
         t.children.unshift(box);
         tokens[i - 2].attrJoin('class', 'task-item');
     }
@@ -202,7 +202,7 @@ function renderTodo(block, today) {
         + `<div class="todo-head"><span class="block-label">To-do</span><button type="button" class="todo-sort" data-todo-sort="${sort ? 'manual' : 'due'}" data-line="${block.start}" `
         + `title="Change the order">${sort ? 'By due date' : 'Manual order'}</button></div>`
         + `<ul class="todo-list">${block.open.map((it) => todoItem(it, today)).join('')}</ul>`
-        + `<input type="text" class="todo-new" data-todo-add="${block.start}" placeholder="Add item" aria-label="Add item" enterkeyhint="done">`;
+        + `<div class="todo-add"><input type="text" class="todo-new" data-todo-add="${block.start}" placeholder="Add item" aria-label="Add item" enterkeyhint="done"></div>`;
     if (block.done.length) {
         html += `<details class="todo-done" data-done-line="${block.start}"><summary>Done (${block.done.length})</summary>`
             + `<ul class="todo-list">${block.done.map((it) => todoItem(it, today)).join('')}</ul></details>`;
