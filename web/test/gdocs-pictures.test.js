@@ -338,8 +338,8 @@ test('random work with pictures on both sides settles, and loses nobody\'s', asy
         const again = await syncNote(end.text, end.api, { now: () => '2026-11-30T12:00:00Z', pictures: { ...pictures, upload: () => assert.fail(`sent again: ${where}`), info: () => null } });
         assert.ok(!again.docChanged, where);
         // The same pictures in the same order; those of others are still there unless they took them out.
-        const { objects } = end.api.docs.get(end.docId);
-        const wrapped = Object.entries(objects).filter(([id]) => !end.api.pictures(end.docId).includes(id)).map(([, o]) => end.api.images.get(o.uri).src);
+        const { objects, chars } = end.api.docs.get(end.docId);
+        const wrapped = chars.flatMap((ch) => ch.para?.positioned ?? []).map((id) => end.api.images.get(objects[id].uri).src);
         const inDoc = [...end.doc.matchAll(/<([a-e]+\.png)>/g)].map((m) => m[1]);
         const inNote = [...end.note.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
         const running = inNote.filter((src) => inDoc.includes(src));

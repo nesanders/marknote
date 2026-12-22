@@ -27,7 +27,7 @@ QList<QPair<QString, QString>> getParams()
     return {{u"includeTabsContent"_s, u"true"_s}, {u"suggestionsViewMode"_s, u"SUGGESTIONS_INLINE"_s}, {u"commentsViewMode"_s, u"COMMENTS_VIEW_MODE_INCLUDED"_s}};
 }
 
-Doc readDoc(const QJsonObject &json)
+Doc readDoc(const QJsonObject &json, const CharOf &charOf)
 {
     Doc d;
     const QJsonArray tabs = json.value(u"tabs"_s).toArray();
@@ -65,8 +65,13 @@ Doc readDoc(const QJsonObject &json)
                         break;
                     }
                 }
+                const QString object = el.value(u"inlineObjectElement"_s).toObject().value(u"inlineObjectId"_s).toString();
+                const QChar ch = charOf && !object.isEmpty() ? charOf(object) : QChar();
                 for (int at = si; at < el.value(u"endIndex"_s).toInt(); ++at) {
-                    push(QChar(0xFFFC), at, inner);
+                    if (ch.isNull() && inner.value(u"suggestedInsertionIds"_s).toArray().isEmpty()) {
+                        d.hidden.insert(int(d.text.size()));
+                    }
+                    push(ch.isNull() ? QChar(0xFFFC) : ch, at, inner);
                 }
             }
         }
@@ -74,7 +79,7 @@ Doc readDoc(const QJsonObject &json)
                            se.value(u"startIndex"_s).toInt(), se.value(u"endIndex"_s).toInt()};
     }
     for (int i = 0; i < d.text.size(); ++i) {
-        if (!d.ins.at(i).isEmpty()) {
+        if (!d.ins.at(i).isEmpty() || d.hidden.contains(i)) {
             continue;
         }
         d.committed += d.text.at(i);
@@ -144,7 +149,6 @@ Doc withoutBlankLines(const Doc &doc, const QString &noteText, const QString &ba
     }
     const QSet<int> isNew = unmatched(mine, lines(base));
     Doc out = doc;
-    out.hidden.clear();
     out.cAt.clear();
     out.committed.clear();
     int k = 0;

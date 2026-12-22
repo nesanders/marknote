@@ -4,6 +4,7 @@
 #include "gdocslink.h"
 #include "commandmanager.h"
 #include "gdocsfake.h"
+#include "gdocspicturefiles.h"
 #include "mdtreemodel.h"
 #include "notehistory.h"
 #include "notemetadata/frontmatter.h"
@@ -391,7 +392,8 @@ void GoogleDocLink::start(bool publishing)
     const QString input = m_input;
     const QString title = m_title;
     const QString notePath = m_model->rootItem() ? TreeItem::notePath(m_model->rootItem()->doc()) : QString();
-    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing, notePath]() {
+    const QString folder = QFileInfo(m_notePath.startsWith(u"file:"_s) ? QUrl(m_notePath).toLocalFile() : m_notePath).absolutePath();
+    m_watcher.setFuture(QtConcurrent::run([shared, tokens, input, title, publishing, notePath, folder]() {
         // A network client lives on the thread that uses it.
         std::unique_ptr<GDocs::NetworkApi> network;
         GDocs::Api *api = shared;
@@ -400,7 +402,10 @@ void GoogleDocLink::start(bool publishing)
             api = network.get();
         }
         Outcome out;
-        out.result = publishing ? GDocs::publish(input, title, *api) : GDocs::syncNote(input, *api);
+        GDocs::PictureFiles pictures(*api, folder);
+        GDocs::SyncOptions options;
+        options.pictures = &pictures;
+        out.result = publishing ? GDocs::publish(input, title, *api, options) : GDocs::syncNote(input, *api, options);
         if (out.result.ok && out.result.noteChanged && !out.result.text.isEmpty()) {
             out.parsed = TreeItem::parseMarkdown(out.result.text, notePath);
         }

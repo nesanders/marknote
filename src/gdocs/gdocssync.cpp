@@ -4,6 +4,7 @@
 #include "gdocssync.h"
 #include "gdocsdiff.h"
 #include "gdocsdoc.h"
+#include "gdocspictures.h"
 #include "gdocsproject.h"
 #include "reviewblock.h"
 #include "sync/textmerge.h"
@@ -12,6 +13,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QSet>
 #include <QUrl>
@@ -109,7 +111,7 @@ int paraAt(const Projection &p, int i)
     return p.paras.size() - 1;
 }
 
-QString toMarkdown(const QString &text, const Para &para)
+QString toMarkdown(const QString &text, const Para &para, const Pictures &pics)
 {
     QString out;
     for (const QChar ch : text) {
@@ -119,6 +121,8 @@ QString toMarkdown(const QString &text, const Para &para)
             out += u'\n' + (para.kind == u"list"_s ? QString(para.prefix.size(), u' ') : para.kind == u"quote"_s ? u"> "_s : QString());
         } else if (ch == QChar(0xFFFC)) {
             continue;
+        } else if (const QString picture = pics.markdown(ch); !picture.isNull()) {
+            out += para.code ? QString() : picture;
         } else {
             out += para.code ? QString(ch) : escaped(QString(ch));
         }
@@ -151,7 +155,7 @@ Hunk afterParagraphAbove(const Hunk &h, const Projection &p, const Committed &pc
 }
 
 /// Applies hunks (committed coordinates of the projection) to the Markdown body.
-QString noteEdits(const QString &body, const Projection &p, const Committed &pc, const QList<Hunk> &hunks)
+QString noteEdits(const QString &body, const Projection &p, const Committed &pc, const QList<Hunk> &hunks, const Pictures &pics)
 {
     QSet<int> deleted;
     for (const Hunk &h : hunks) {
@@ -222,7 +226,7 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
     }
     for (const Insert &ins : std::as_const(inserts)) {
         const int pos = p.md0.at(ins.i);
-        const QString md = toMarkdown(ins.text, p.paras.at(ins.para));
+        const QString md = toMarkdown(ins.text, p.paras.at(ins.para), pics);
         bool merged = false;
         for (Edit &e : edits) {
             if (e.start == pos && e.text.isEmpty() && e.end > e.start) {
@@ -270,10 +274,15 @@ QList<QPair<int, int>> noteRuns(const Projection &p, const Committed &pc, int fr
 using NoteId = std::function<QString(const QString &)>;
 
 /// Adds one suggested insertion of the Doc: its paragraphs as paragraphs where the note can show them so, else with spaces.
-std::optional<QString> pullInsertion(const QString &body, const Projection &p, const Committed &pc, const DocInsertion &ins, const QString &id, const NoteId &noteId)
+std::optional<QString> pullInsertion(const QString &body, const Projection &p, const Committed &pc, const DocInsertion &ins, const QString &id, const NoteId &noteId, const Pictures &pics)
 {
-    const auto md = [](const QString &t) {
-        return escaped(t).replace(u"++}"_s, u"++\\}"_s);
+    const auto md = [&pics](const QString &t) {
+        QString out;
+        for (const QChar ch : t) {
+            const QString picture = pics.markdown(ch);
+            out += picture.isNull() ? escaped(QString(ch)) : picture;
+        }
+        return out.replace(u"++}"_s, u"++\\}"_s);
     };
     const int k = ins.pos;
     QString text = ins.text;
@@ -345,7 +354,7 @@ std::optional<QString> pullInsertion(const QString &body, const Projection &p, c
     return out;
 }
 
-std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &s, const QString &id, const NoteId &noteId)
+std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &s, const QString &id, const NoteId &noteId, const Pictures &pics)
 {
     struct Item {
         bool del;
@@ -369,7 +378,7 @@ std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &
     QString out = body;
     bool placed = false;
     for (const Item &it : std::as_const(items)) {
-        const Projection p = project(out);
+        const Projection p = project(out, pics.chars());
         const Committed pc = committed(p);
         if (it.del) {
             QList<QPair<int, int>> runs = noteRuns(p, pc, it.d.first, it.d.second);
@@ -381,7 +390,7 @@ std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &
                 }
             }
         } else {
-            if (const auto r = pullInsertion(out, p, pc, it.ins, id, noteId)) {
+            if (const auto r = pullInsertion(out, p, pc, it.ins, id, noteId, pics)) {
                 out = *r;
                 placed = true;
             }
@@ -393,7 +402,7 @@ std::optional<QString> pullSuggestion(const QString &body, const DocSuggestion &
     return out;
 }
 
-QString pullAnchor(const QString &body, const Doc &doc, const DocComment &g, const QString &id)
+QString pullAnchor(const QString &body, const Doc &doc, const DocComment &g, const QString &id, const Pictures &pics)
 {
     QHash<int, int> cIndex;
     for (int k = 0; k < doc.cAt.size(); ++k) {
@@ -414,7 +423,7 @@ QString pullAnchor(const QString &body, const Doc &doc, const DocComment &g, con
     }
     std::reverse(ranges.begin(), ranges.end());
     for (const auto &[from, to] : std::as_const(ranges)) {
-        const Projection p = project(out);
+        const Projection p = project(out, pics.chars());
         const Committed pc = committed(p);
         QList<QPair<int, int>> byLine;
         for (const auto &r : noteRuns(p, pc, from, to)) {
@@ -448,7 +457,7 @@ QList<QPair<int, int>> docRanges(const Doc &doc, int from, int to)
     return out;
 }
 
-QJsonArray textRequests(const Doc &doc, QList<Hunk> hunks)
+QJsonArray textRequests(const Doc &doc, QList<Hunk> hunks, const Pictures &pics)
 {
     QJsonArray reqs;
     std::stable_sort(hunks.begin(), hunks.end(), [](const Hunk &a, const Hunk &b) {
@@ -474,10 +483,10 @@ QJsonArray textRequests(const Doc &doc, QList<Hunk> hunks)
         }
         const int cut = line < 0 ? 0 : int(QString(h.text + u'\n').indexOf(u'\n'));
         if (cut < h.text.size()) {
-            reqs.append(insertText(docIndexOf(doc, h.from), h.text.mid(cut)));
+            pics.insert(reqs, docIndexOf(doc, h.from), h.text.mid(cut));
         }
         if (cut) {
-            reqs.append(insertText(doc.idx.at(line), h.text.left(cut)));
+            pics.insert(reqs, doc.idx.at(line), h.text.left(cut));
         }
     }
     return reqs;
@@ -690,8 +699,8 @@ QJsonArray styleRequests(const Doc &doc, const Projection &p, const Committed &p
     return reqs;
 }
 
-/// An insertion placed among the Doc's suggestions at the same place: after the last of those the note has it after.
-QJsonObject amongSuggestions(const Doc &doc, int k, const QStringList &after, const QString &text)
+/// An insertion (its index and text) placed among the Doc's suggestions at the same place: after the last of those the note has it after.
+QPair<int, QString> amongSuggestions(const Doc &doc, int k, const QStringList &after, const QString &text)
 {
     const auto isAfter = [&](int i) {
         const QStringList &ins = doc.ins.at(i);
@@ -722,16 +731,16 @@ QJsonObject amongSuggestions(const Doc &doc, int k, const QStringList &after, co
             }
         }
         if (below >= 0) {
-            return insertText(doc.idx.at(below) + 1, text.mid(1) + u'\n');
+            return {doc.idx.at(below) + 1, text.mid(1) + u'\n'};
         }
     }
     if (prior >= 0) {
-        return insertText(doc.idx.at(prior) + 1, text);
+        return {doc.idx.at(prior) + 1, text};
     }
-    return insertText(first >= 0 ? doc.idx.at(first) : docIndexOf(doc, k), text);
+    return {first >= 0 ? doc.idx.at(first) : docIndexOf(doc, k), text};
 }
 
-QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString &id, const std::function<QStringList(const QString &)> &googleIds)
+QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString &id, const std::function<QStringList(const QString &)> &googleIds, const Pictures &pics)
 {
     QList<int> before;
     int c = 0;
@@ -784,7 +793,8 @@ QJsonArray suggestionRequests(const Doc &doc, const Projection &p, const QString
                 reqs.append(QJsonObject{{u"deleteContentRange"_s, QJsonObject{{u"range"_s, range(a, b)}}}});
             }
         } else {
-            reqs.append(amongSuggestions(doc, it.at, it.after, it.text));
+            const auto [index, text] = amongSuggestions(doc, it.at, it.after, it.text);
+            pics.insert(reqs, index, text);
         }
     }
     return reqs;
@@ -1012,11 +1022,36 @@ QString renameSuggestion(QString body, const QString &id, const QString &to)
     return body;
 }
 
+/// The characters of pictures in the note's suggested text that the Doc may not have yet.
+QString unsentPictures(const Projection &p, const QJsonObject &data)
+{
+    QString out;
+    if (p.images.isEmpty()) {
+        return out;
+    }
+    const QJsonObject all = data.value(u"suggestions"_s).toObject();
+    QHash<QString, bool> resend; // suggestion → whether it goes to the Doc
+    for (int i = 0; i < p.text.size(); ++i) {
+        const Sugg &s = p.sugg.at(i);
+        if (s.type != u"insert"_s) {
+            continue;
+        }
+        if (!resend.contains(s.id)) {
+            const QJsonObject entry = all.value(s.id).toObject();
+            resend.insert(s.id, entry.value(u"google"_s).toArray().isEmpty() || normalSig(entry.value(u"sig"_s).toString()) != noteSig(p, s.id));
+        }
+        if (resend.value(s.id)) {
+            out += p.text.at(i);
+        }
+    }
+    return out;
+}
+
 /// Takes a suggestion out of the note (rejected), its suggested paragraphs with their breaks.
-void dropSuggestion(QString &body, QJsonObject &data, const QString &id)
+void dropSuggestion(QString &body, QJsonObject &data, const QString &id, const Pictures &pics)
 {
     static const QRegularExpression start(u"^\\s*(?:(?:[-*+]|\\d+[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)?(?:\\{==)?\\{\\+\\+"_s);
-    const Projection p = project(body);
+    const Projection p = project(body, pics.chars());
     for (int pi = p.paras.size() - 1; pi > 0; --pi) {
         const Para &para = p.paras.at(pi);
         bool its = para.suggested;
@@ -1229,6 +1264,13 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     }
     const QString docId = link.value(u"docId"_s).toString();
     bool docChanged = false;
+    Pictures pics(link, opts.pictures, now);
+    std::optional<QJsonObject> json; // the Doc as last read
+    const auto over = qScopeGuard([&opts]() {
+        if (opts.pictures) {
+            opts.pictures->done();
+        }
+    });
     Doc doc;
     std::function<Doc(const Doc &)> view = [](const Doc &d) {
         return d; // from step 3 on: without the blank lines only the Doc has
@@ -1252,6 +1294,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         } else {
             g.remove(u"unstyled"_s);
         }
+        pics.keep(g, json ? &*json : nullptr);
         // Synced: the Doc and the note agree, so that is the base. Pending: our edits went to
         // the Doc but it differs from the note (someone typed there meanwhile): the base is
         // what we sent, so the next sync takes only the other edits and does not read our own
@@ -1276,6 +1319,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     const auto failed = [&](const ApiError &e) {
         if (docChanged) {
             // What was sent: the next sync goes on from there.
+            json.reset();
             SyncResult r = finish(u"pending"_s);
             r.error = e;
             return r;
@@ -1287,15 +1331,20 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         return r;
     };
     ApiError err;
+    const auto read = [&]() {
+        return readDoc(*json, [&pics](const QString &id) {
+            return pics.charOf(id);
+        });
+    };
     const auto fetch = [&]() -> bool {
-        const auto j = api.get(docId, &err);
-        if (!j) {
+        json = api.get(docId, &err);
+        if (!json) {
             if (err.status == 404) {
                 err.message = QStringLiteral("The linked Google Doc was not found: it may have been deleted, or you no longer have access to it. Use Stop syncing to unlink this note (it keeps its text).");
             }
             return false;
         }
-        doc = view(readDoc(*j));
+        doc = view(read());
         return true;
     };
     const auto update = [&](const QJsonArray &reqs, const QJsonObject &wc = {}) -> std::optional<QJsonObject> {
@@ -1304,6 +1353,8 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     if (!fetch()) {
         return failed(err);
     }
+    pics.find(*json);
+    doc = read();
 
     // 1. The outbox.
     const QJsonArray outbox = link.value(u"outbox"_s).toArray();
@@ -1349,6 +1400,11 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         }
     }
 
+    const auto assign = [&]() {
+        pics.assign(body, {data.value(u"google"_s).toObject().value(u"base"_s).toString(), doc.text});
+    };
+    assign();
+
     // 2. Linked suggestions resolved in the Doc.
     {
         QSet<QString> inDoc;
@@ -1367,7 +1423,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 return doc.threads.value(g).status == u"ACCEPTED"_s;
             });
             if (!accepted) {
-                dropSuggestion(body, data, it.key());
+                dropSuggestion(body, data, it.key(), pics);
                 continue;
             }
             restyle = true;
@@ -1380,35 +1436,61 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
     }
 
     // 3. Text: merge on committed text.
-    const QJsonObject g0 = data.value(u"google"_s).toObject();
-    const QString base = g0.contains(u"base"_s) && !g0.value(u"base"_s).isNull() ? g0.value(u"base"_s).toString() : doc.committed;
-    p = project(body);
-    pc = committed(p);
-    const Doc whole = doc;
-    view = [&pc, base](const Doc &d) {
-        return withoutBlankLines(d, pc.text, base);
-    };
-    doc = view(whole);
-    const QList<Hunk> theirs = theirsOnto(base, pc.text, doc.committed);
-    if (!theirs.isEmpty()) {
-        body = noteEdits(body, p, pc, theirs);
-        p = project(body);
-        pc = committed(p);
-        doc = view(whole);
-    }
-    // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
-    const QList<Hunk> ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
+    const QString noted = body;
+    const QJsonValue agreedOn = data.value(u"google"_s).toObject().value(u"base"_s);
     const bool styleAll = unstyled || opts.publishing;
-    if (!ours.isEmpty()) {
-        if (!update(textRequests(doc, ours), QJsonObject{{u"targetRevisionId"_s, doc.revisionId}})) {
+    QString base;
+    QList<Hunk> ours;
+    for (;;) {
+        body = noted;
+        assign();
+        const Doc whole = read();
+        base = pics.running(agreedOn.isString() ? agreedOn.toString() : whole.committed);
+        p = project(body, pics.chars());
+        pc = committed(p);
+        view = [&pc, base](const Doc &d) {
+            return withoutBlankLines(d, pc.text, base);
+        };
+        doc = view(whole);
+        const QList<Hunk> theirs = theirsOnto(base, pc.text, doc.committed);
+        if (!theirs.isEmpty()) {
+            body = noteEdits(body, p, pc, theirs, pics);
+            p = project(body, pics.chars());
+            pc = committed(p);
+            doc = view(whole);
+        }
+        // Never the Doc's last newline: Google refuses to delete it (both texts end with one).
+        ours = diff(doc.committed.left(doc.committed.size() - 1), pc.text.left(pc.text.size() - 1));
+        QString news = unsentPictures(p, data);
+        for (const Hunk &h : std::as_const(ours)) {
+            news += h.text;
+        }
+        const Pictures::Upload upload = pics.upload(news, &err);
+        if (upload == Pictures::Upload::Failed) {
             return failed(err);
         }
+        if (upload == Pictures::Upload::Missing) {
+            continue; // a picture that cannot be sent goes as its description: from the start, without it
+        }
+        if (ours.isEmpty()) {
+            break;
+        }
+        const QJsonArray reqs = textRequests(doc, ours, pics);
+        const auto r = update(reqs, QJsonObject{{u"targetRevisionId"_s, doc.revisionId}});
+        if (!r) {
+            if (!requestError(err) || !pics.refused(reqs)) {
+                return failed(err);
+            }
+            continue;
+        }
+        pics.sent(reqs, *r);
         docChanged = true;
         pushed = true;
         unstyled = true;
         if (!fetch()) {
             return failed(err);
         }
+        break;
     }
     if (!ours.isEmpty() || restyle || styleAll) {
         QSet<int> touched = styleAll ? QSet<int>() : touchedParas(p, pc, ours);
@@ -1438,7 +1520,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         // A linked suggestion changed on one side since the last sync (typing on in
         // a suggested insertion, say): the other side's copy is replaced.
         QHash<QString, DocSuggestion> inDoc = suggestionMap(doc);
-        p = project(body);
+        p = project(body, pics.chars());
         bool replaced = false;
         const NoteId noteId = [&data](const QString &gid) {
             const QJsonObject all = data.value(u"suggestions"_s).toObject();
@@ -1476,11 +1558,11 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 // other side of text typed beside them: take it in again, if that puts it right.
                 QString again = body;
                 QJsonObject unused = data;
-                dropSuggestion(again, unused, id);
+                dropSuggestion(again, unused, id, pics);
                 for (const QString &g : gids) {
-                    again = pullSuggestion(again, inDoc.value(g), id, noteId).value_or(again);
+                    again = pullSuggestion(again, inDoc.value(g), id, noteId, pics).value_or(again);
                 }
-                const Projection ap = project(again);
+                const Projection ap = project(again, pics.chars());
                 if (noteSig(ap, id, shapeOf) == theirShape && notePlaces(ap, id) == theirPlaces) {
                     body = again;
                     p = ap;
@@ -1494,8 +1576,8 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             }
             if (mine != theirs && entry.contains(u"sig"_s) && theirs != normalSig(entry.value(u"sig"_s).toString())) {
                 // Changed in the Doc: drop the note's copy; it comes back below, as the Doc has it.
-                dropSuggestion(body, data, id);
-                p = project(body);
+                dropSuggestion(body, data, id, pics);
+                p = project(body, pics.chars());
                 continue;
             }
             // Changed in the note: withdraw the Doc's copy; the note's is sent below.
@@ -1542,7 +1624,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 continue;
             }
             const QString id = idFor(s.id, u"s"_s, taken);
-            const auto nb = pullSuggestion(body, s, id, noteId);
+            const auto nb = pullSuggestion(body, s, id, noteId, pics);
             if (!nb) {
                 continue;
             }
@@ -1554,7 +1636,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                                    {u"time"_s, known && !thread.time.isEmpty() ? thread.time : now()}});
             data.insert(u"suggestions"_s, all);
         }
-        p = project(body);
+        p = project(body, pics.chars());
         pc = committed(p);
         QStringList noteIds;
         for (const Sugg &s : std::as_const(p.sugg)) {
@@ -1569,16 +1651,28 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
             if (!entry.value(u"google"_s).toArray().isEmpty()) {
                 continue;
             }
-            const QJsonArray reqs = suggestionRequests(doc, p, id, [&all](const QString &other) {
+            QString suggested;
+            for (int i = 0; i < p.text.size(); ++i) {
+                if (p.sugg.at(i).id == id && p.sugg.at(i).type == u"insert"_s) {
+                    suggested += p.text.at(i);
+                }
+            }
+            const Pictures::Upload upload = pics.upload(suggested, &err);
+            if (upload != Pictures::Upload::Ready) {
+                return upload == Pictures::Upload::Failed ? failed(err) : finish(u"pending"_s);
+            }
+            const auto googleIds = [&all](const QString &other) {
                 return strings(all.value(other).toObject().value(u"google"_s));
-            });
+            };
+            const QJsonArray reqs = suggestionRequests(doc, p, id, googleIds, pics);
             if (reqs.isEmpty()) {
                 continue;
             }
             const auto r = update(reqs, QJsonObject{{u"writeMode"_s, u"SUGGEST"_s}});
             if (!r) {
-                return failed(err);
+                return requestError(err) && pics.refused(reqs) ? finish(u"pending"_s) : failed(err);
             }
+            pics.sent(reqs, *r);
             docChanged = true;
             QStringList gids;
             for (const QJsonValue &x : r->value(u"suggestionResponses"_s).toArray()) {
@@ -1613,7 +1707,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 all2.remove(id);
                 all2.insert(owner, with(all.value(owner).toObject(), u"google"_s, QJsonArray::fromStringList(joined)));
                 body = renameSuggestion(body, id, owner);
-                p = project(body);
+                p = project(body, pics.chars());
                 pc = committed(p);
             }
             data.insert(u"suggestions"_s, all2);
@@ -1623,7 +1717,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         }
 
         // What each linked suggestion is now, on both sides (to tell later which side changed it).
-        p = project(body);
+        p = project(body, pics.chars());
         inDoc = suggestionMap(doc);
         const QJsonObject all = data.value(u"suggestions"_s).toObject();
         for (auto it = all.begin(); it != all.end(); ++it) {
@@ -1755,7 +1849,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
                 return m.id == x;
             });
         });
-        body = pullAnchor(body, doc, g, id);
+        body = pullAnchor(body, doc, g, id, pics);
         QJsonArray posts;
         for (const DocPost &x : g.posts) {
             if (!x.deleted && (!x.text.isEmpty() || x.action.isEmpty())) {
@@ -1765,7 +1859,7 @@ SyncResult syncNote(const QString &text, Api &api, const SyncOptions &opts)
         comments->insert(id, QJsonObject{{u"google"_s, g.id}, {u"gstatus"_s, g.status}, {u"posts"_s, posts}, {u"quote"_s, g.quote}, {u"status"_s, g.status}});
     }
     // New in the note.
-    p = project(body);
+    p = project(body, pics.chars());
     pc = committed(p);
     const QStringList keys2 = comments->keys();
     for (const QString &id : keys2) {

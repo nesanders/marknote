@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QPair>
 #include <QString>
@@ -61,6 +62,11 @@ struct Sugg {
     QString id;
 };
 
+struct Image {
+    QString src; ///< as written
+    QString alt;
+};
+
 struct Projection {
     QString text; ///< suggested insertions included; ends with "\n"
     QList<int> md0; ///< an insertion before character i goes at md0[i]
@@ -70,6 +76,7 @@ struct Projection {
     QList<Span> spans;
     QList<Anchor> anchors;
     QList<Wrapper> wrappers;
+    QList<Image> images;
 };
 
 struct Committed {
@@ -77,6 +84,10 @@ struct Committed {
     QList<int> at; ///< projection index of committed character k
 };
 
-Projection project(const QString &body);
+/// The destination of an image in the note → the character it is in the text (empty: nothing).
+using PictureChars = QHash<QString, QString>;
+
+/// @p pictures: images not in it are their alt text.
+Projection project(const QString &body, const PictureChars &pictures = {});
 Committed committed(const Projection &p);
 }

@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
+#include <QRandomGenerator>
 #include <QUrlQuery>
 
 using namespace Qt::Literals::StringLiterals;
@@ -35,18 +36,39 @@ NetworkApi::NetworkApi(TokenProvider tokens, const QString &base)
 
 NetworkApi::~NetworkApi() = default;
 
+std::optional<QString> Api::importDoc(const QString &, const QByteArray &, const QJsonObject &, ApiError *error)
+{
+    *error = ApiError{u"Google Drive: not available"_s, 403, false, false};
+    return std::nullopt;
+}
+
+QStringList Api::oldFiles(const QJsonObject &, int)
+{
+    return {};
+}
+
+bool Api::deleteForever(const QString &)
+{
+    return false;
+}
+
 std::optional<QJsonObject> NetworkApi::send(const QByteArray &verb, const QString &path, const QList<QPair<QString, QString>> &query, const QJsonObject *body, ApiError *error)
+{
+    const QByteArray payload = body ? QJsonDocument(*body).toJson(QJsonDocument::Compact) : QByteArray();
+    return send(verb, QUrl(m_base + path), query, payload, body ? QByteArray("application/json") : QByteArray(), error);
+}
+
+std::optional<QJsonObject>
+NetworkApi::send(const QByteArray &verb, QUrl url, const QList<QPair<QString, QString>> &query, const QByteArray &payload, const QByteArray &type, ApiError *error)
 {
     if (!m_nam) {
         m_nam = std::make_unique<QNetworkAccessManager>();
     }
-    QUrl url(m_base + path);
     if (!query.isEmpty()) {
         QUrlQuery q;
         q.setQueryItems(query);
         url.setQuery(q);
     }
-    const QByteArray payload = body ? QJsonDocument(*body).toJson(QJsonDocument::Compact) : QByteArray();
     bool refreshed = false;
     for (int attempt = 0;; ++attempt) {
         QString tokenError;
@@ -57,10 +79,11 @@ std::optional<QJsonObject> NetworkApi::send(const QByteArray &verb, const QStrin
         }
         QNetworkRequest request(url);
         request.setRawHeader("Authorization", "Bearer " + token.toUtf8());
-        if (body) {
-            request.setHeader(QNetworkRequest::ContentTypeHeader, u"application/json"_s);
+        if (!type.isEmpty()) {
+            request.setHeader(QNetworkRequest::ContentTypeHeader, type);
         }
-        request.setTransferTimeout(60000);
+        // (Without any progress; and pictures take Google longer.)
+        request.setTransferTimeout(payload.size() > 100000 ? 180000 : 60000);
         QNetworkReply *reply = m_nam->sendCustomRequest(request, verb, payload);
         QEventLoop loop;
         QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
@@ -118,5 +141,44 @@ std::optional<QJsonObject> NetworkApi::batchUpdate(const QString &docId, const Q
         body.insert(u"writeControl"_s, writeControl);
     }
     return send("POST", u"/documents/"_s + QString::fromLatin1(QUrl::toPercentEncoding(docId)) + u":batchUpdate"_s, {}, &body, error);
+}
+
+std::optional<QString> NetworkApi::importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error)
+{
+    const QByteArray boundary = "marknote" + QByteArray::number(QRandomGenerator::global()->generate64());
+    const QJsonObject metadata{{u"name"_s, name}, {u"mimeType"_s, u"application/vnd.google-apps.document"_s}, {u"appProperties"_s, marks}};
+    const QByteArray body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + QJsonDocument(metadata).toJson(QJsonDocument::Compact) + "\r\n--" + boundary
+        + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" + html + "\r\n--" + boundary + "--\r\n";
+    const auto r = send("POST",
+                        QUrl(QString::fromLatin1(DriveBase) + u"/upload/drive/v3/files"_s),
+                        {{u"uploadType"_s, u"multipart"_s}, {u"fields"_s, u"id"_s}},
+                        body,
+                        "multipart/related; boundary=" + boundary,
+                        error);
+    return r ? std::optional(r->value(u"id"_s).toString()) : std::nullopt;
+}
+
+QStringList NetworkApi::oldFiles(const QJsonObject &marks, int seconds)
+{
+    QStringList q; // (the app's own words: nothing to escape)
+    for (auto it = marks.begin(); it != marks.end(); ++it) {
+        q << u"appProperties has { key='%1' and value='%2' }"_s.arg(it.key(), it.value().toString());
+    }
+    ApiError error;
+    const auto r = send("GET", QUrl(QString::fromLatin1(DriveBase) + u"/drive/v3/files"_s), {{u"q"_s, q.join(u" and "_s)}, {u"fields"_s, u"files(id,createdTime)"_s}, {u"spaces"_s, u"drive"_s}}, {}, {}, &error);
+    QStringList out;
+    const QDateTime before = QDateTime::currentDateTimeUtc().addSecs(-seconds);
+    for (const QJsonValue &f : r.value_or(QJsonObject()).value(u"files"_s).toArray()) {
+        if (QDateTime::fromString(f.toObject().value(u"createdTime"_s).toString(), Qt::ISODateWithMs) < before) {
+            out << f.toObject().value(u"id"_s).toString();
+        }
+    }
+    return out;
+}
+
+bool NetworkApi::deleteForever(const QString &id)
+{
+    ApiError error;
+    return send("DELETE", QUrl(QString::fromLatin1(DriveBase) + u"/drive/v3/files/"_s + QString::fromLatin1(QUrl::toPercentEncoding(id))), {}, {}, {}, &error).has_value();
 }
 }

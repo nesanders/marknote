@@ -4,18 +4,21 @@
 #include "../commands/commandmanager.h"
 #include "../gdocs/gdocsapi.h"
 #include "../gdocs/gdocslink.h"
+#include "../gdocs/gdocspicturefiles.h"
 #include "../gdocs/gdocssync.h"
 #include "../mdtreemodel/mdtreemodel.h"
 #include "../reviewblock.h"
 
 #include <QElapsedTimer>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkProxyFactory>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QUrlQuery>
 #include <QtTest/QtTest>
 #include <md4qt/parser.h>
@@ -49,15 +52,33 @@ public:
             return a.batchUpdate(docId, requests, writeControl, error);
         });
     }
+    std::optional<QString> importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error) override
+    {
+        const auto id = call(error, [&](Api &a) -> std::optional<QJsonObject> {
+            const auto made = a.importDoc(name, html, marks, error);
+            return made ? std::optional(QJsonObject{{u"id"_s, *made}}) : std::nullopt;
+        });
+        return id ? std::optional(id->value(u"id"_s).toString()) : std::nullopt;
+    }
+    QStringList oldFiles(const QJsonObject &marks, int seconds) override
+    {
+        return NetworkApi(token).oldFiles(marks, seconds);
+    }
+    bool deleteForever(const QString &id) override
+    {
+        return NetworkApi(token).deleteForever(id);
+    }
 
 private:
+    static QString token(bool, QString *)
+    {
+        return s_token;
+    }
     template<typename F>
     std::optional<QJsonObject> call(ApiError *error, F f)
     {
         for (int tries = 0;; ++tries) {
-            NetworkApi api([](bool, QString *) {
-                return s_token;
-            });
+            NetworkApi api(token);
             const auto r = f(api);
             if (r || error->status != 429 || tries >= 8) {
                 return r;
@@ -222,6 +243,77 @@ private Q_SLOTS:
         t = settle(suggestLine(t, u"Line 2"_s, u"s2"_s));
         QCOMPARE(visible(t), (QStringList{u"Start."_s, u"{++Line 1++}"_s, u"{++Line 2++}"_s}));
         QCOMPARE(paragraphs(s.docId), (QStringList{u"Start."_s, u"Line 1"_s, u"Line 2"_s}));
+    }
+
+    // A note's pictures in its Doc, each known there by its shape.
+    void pictures()
+    {
+        QTemporaryDir dir;
+        const auto save = [&](const QString &name, int w, int h, const char *format) {
+            QImage image(w, h, QImage::Format_RGB32);
+            image.fill(Qt::darkGreen);
+            return image.save(dir.filePath(name), format);
+        };
+        QVERIFY(save(u"wide.png"_s, 1600, 400, "PNG"));
+        QVERIFY(save(u"tall.jpg"_s, 100, 200, "JPEG"));
+        QFile svg(dir.filePath(u"square.svg"_s));
+        QVERIFY(svg.open(QFile::WriteOnly));
+        svg.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"60\"><rect width=\"60\" height=\"60\" fill=\"green\"/></svg>");
+        svg.close();
+        PictureFiles files(m_api, dir.path());
+        SyncOptions o;
+        o.pictures = &files;
+        const auto shown = [&](const QString &docId) {
+            ApiError e;
+            const QJsonObject tab = m_api.get(docId, &e).value_or(QJsonObject()).value(u"tabs"_s).toArray().at(0).toObject().value(u"documentTab"_s).toObject();
+            QString out;
+            for (const QJsonValue &c : tab.value(u"body"_s).toObject().value(u"content"_s).toArray()) {
+                for (const QJsonValue &el : c.toObject().value(u"paragraph"_s).toObject().value(u"elements"_s).toArray()) {
+                    const QString id = el.toObject().value(u"inlineObjectElement"_s).toObject().value(u"inlineObjectId"_s).toString();
+                    const QJsonObject size = tab.value(u"inlineObjects"_s).toObject().value(id).toObject().value(u"inlineObjectProperties"_s).toObject().value(u"embeddedObject"_s).toObject().value(u"size"_s).toObject();
+                    const double ratio = size.value(u"width"_s).toObject().value(u"magnitude"_s).toDouble() / size.value(u"height"_s).toObject().value(u"magnitude"_s).toDouble();
+                    out += id.isEmpty() ? el.toObject().value(u"textRun"_s).toObject().value(u"content"_s).toString() : u'<' + QString::number(ratio, 'f', 1) + u'>';
+                }
+            }
+            return out;
+        };
+        const auto settled = [&](QString text) {
+            SyncResult r;
+            for (int i = 0; i < 3; ++i) {
+                r = syncNote(text, m_api, o);
+                text = r.text;
+                if (!r.error.message.isEmpty()) {
+                    qWarning() << r.error.status << r.error.message;
+                }
+            }
+            return r.ok && r.error.message.isEmpty() && r.status == u"synced"_s && !r.noteChanged && !r.docChanged ? text : u"not settled: "_s + r.error.message;
+        };
+        const QString note = u"# Trip\n\n![](wide.png)\n\nA ![b](square.svg) c.\n"_s;
+        const SyncResult r = publish(note, u"Marknote desktop live test (safe to delete)"_s, m_api, o);
+        const QString docId = linkOf(r.text).value(u"docId"_s).toString();
+        m_docs << docId;
+        QVERIFY2(r.ok && r.error.message.isEmpty(), qPrintable(r.error.message));
+        QCOMPARE(shown(docId), u"Trip\n<4.0>\nA <1.0> c.\n"_s);
+        QString t = settled(r.text);
+        QCOMPARE(Review::split(t).body, note);
+        const auto edited = [](const QString &text, const QString &from, const QString &to) {
+            const Review::Split sp = Review::split(text);
+            return Review::join(QString(sp.body).replace(from, to), sp.data);
+        };
+        t = settled(edited(edited(t, u"![](wide.png)\n\n"_s, QString()), u" c."_s, u" ![](tall.jpg) c.\n\n![](wide.png)"_s));
+        QCOMPARE(shown(docId), u"Trip\nA <1.0> <0.5> c.\n<4.0>\n"_s);
+        // One that is not the note's stays there.
+        QHash<QString, QString> uris;
+        ApiError e;
+        QVERIFY(files.upload({u"tall.jpg"_s}, &uris, &e));
+        const QJsonObject add{{u"location"_s, QJsonObject{{u"index"_s, 2}}}, {u"uri"_s, uris.value(u"tall.jpg"_s)}, {u"objectSize"_s, QJsonObject{{u"width"_s, QJsonObject{{u"magnitude"_s, 30}, {u"unit"_s, u"PT"_s}}}}}};
+        QVERIFY2(m_api.batchUpdate(docId, QJsonArray{QJsonObject{{u"insertInlineImage"_s, add}}}, {}, &e), qPrintable(e.message));
+        const QString body = Review::split(t).body;
+        t = settled(edited(t, u" c."_s, u" d."_s));
+        QCOMPARE(shown(docId), u"T<0.5>rip\nA <1.0> <0.5> d.\n<4.0>\n"_s);
+        QCOMPARE(Review::split(t).body, QString(body).replace(u" c."_s, u" d."_s));
+        files.done();
+        QCOMPARE(m_api.oldFiles(QJsonObject{{u"marknote"_s, u"temporary-pictures"_s}}, 0), QStringList());
     }
 
     // The open note's link, over the network: how long the window would stand still.

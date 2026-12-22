@@ -9,9 +9,13 @@
 #include "../notehistory.h"
 #include "../reviewblock.h"
 
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QImage>
 #include <QSignalSpy>
 #include <QRandomGenerator>
+#include <QTemporaryDir>
 #include <functional>
 #include <QtTest/QtTest>
 #include <atomic>
@@ -269,6 +273,44 @@ private Q_SLOTS:
 
     // Opening a long linked note, and syncing it, take a moment, not minutes
     // (generous bounds: they catch work that grows with the square of the note).
+    // The open note's pictures are found next to it, whatever its notebook is called.
+    void picturesGoToTheDoc()
+    {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath(u"My notes"_s);
+        QVERIFY(QDir().mkpath(folder + u"/Trip"_s));
+        QImage image(40, 20, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(folder + u"/Trip_1.png"_s));
+        QVERIFY(image.save(folder + u"/Trip/a b.png"_s));
+        const QString md = u"# Trip\n\n![](Trip_1.png)\n\nA ![b](Trip/a%20b.png) c ![d](missing.png).\n"_s;
+        const QString path = folder + u"/Trip.md"_s;
+        QFile f(path);
+        QVERIFY(f.open(QFile::WriteOnly) && f.write(md.toUtf8()) > 0);
+        f.close();
+
+        GDocs::FakeApi api;
+        GoogleDocLink::setApiOverride(&api);
+        {
+            Note n(md);
+            GoogleDocLink link;
+            link.setCommandManager(&n.manager);
+            link.setModel(&n.model);
+            link.setNotePath(QUrl::fromLocalFile(path).toString());
+            link.setTitle(u"Trip"_s);
+            link.setActive(true);
+            link.publish();
+            QTRY_VERIFY_WITH_TIMEOUT(!link.busy() && link.linked(), 10000);
+            QCOMPARE(link.status(), u"synced"_s);
+            QCOMPARE(api.docIds().size(), 1); // the temporary one is gone
+            const QString doc = api.described(api.docIds().first());
+            QCOMPARE(doc.count(u"<data:image/png;base64,"_s), 2);
+            QVERIFY2(doc.contains(u" c d.\n"_s), qPrintable(doc)); // the missing one: its description
+            QCOMPARE(Review::split(n.model.toMarkdown()).body.trimmed(), md.trimmed());
+        }
+        GoogleDocLink::setApiOverride(nullptr);
+    }
+
     void longLinkedNoteIsFast_data()
     {
         QTest::addColumn<QString>("body");

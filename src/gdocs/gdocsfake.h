@@ -23,6 +23,9 @@ public:
     std::optional<QJsonObject> create(const QString &title, ApiError *error) override;
     std::optional<QJsonObject> get(const QString &docId, ApiError *error) override;
     std::optional<QJsonObject> batchUpdate(const QString &docId, const QJsonArray &requests, const QJsonObject &writeControl, ApiError *error) override;
+    /// Only the HTML's pictures, each with the paragraph before it. PNG, JPEG, GIF and web addresses, as Drive takes them.
+    std::optional<QString> importDoc(const QString &name, const QByteArray &html, const QJsonObject &marks, ApiError *error) override;
+    bool deleteForever(const QString &id) override;
 
     /// Whose requests these are (suggestions and posts carry the name).
     void setUser(const QString &name);
@@ -34,6 +37,18 @@ public:
     QString text(const QString &docId) const;
     QString committedText(const QString &docId) const;
     QStringList docIds() const;
+
+    /// A picture that Docs can fetch at this address.
+    void addImage(const QString &uri, const QString &src, double width = 90, double height = 60);
+    /// The ids of the pictures in the text, in order.
+    QStringList pictures(const QString &docId) const;
+    /// The text, with its pictures as <file>.
+    QString described(const QString &docId) const;
+    /// Takes a picture out of the running text, as "Wrap text" does.
+    void wrapText(const QString &docId, const QString &objectId);
+    /// Cuts a picture and pastes it before @p find, which makes it another object.
+    void movePicture(const QString &docId, const QString &objectId, const QString &find);
+
     /// Fails the next call with this error.
     void failNext(const ApiError &error);
     /// Fails the next batchUpdate (reads still work).
@@ -46,7 +61,13 @@ private:
     std::optional<QJsonObject> apply(Document &d, const QJsonObject &r, bool suggest, QJsonArray &created, QJsonArray &updated, ApiError *error);
     QString now();
 
+    struct Picture {
+        QString src;
+        double width = 0;
+        double height = 0;
+    };
     mutable QMutex m_mutex;
+    QHash<QString, Picture> m_images; ///< address → the pictures Docs can fetch
     QMap<QString, Document *> m_docs;
     QStringList m_order;
     QString m_user = QStringLiteral("Me");

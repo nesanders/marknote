@@ -152,6 +152,7 @@ QList<Block> blocksOf(const QString &body)
 struct Projector {
     const QString &s;
     Projection &out;
+    const PictureChars &pictures;
     QHash<int, Review::Mark> marks;
 
     void emit(QChar ch, int a, int b, const Sugg &sugg)
@@ -313,17 +314,23 @@ struct Projector {
                 const int open = c == u'!' ? i + 1 : i;
                 const int close = matching(open, end);
                 if (close > 0 && at(s, close + 1) == u'(') {
-                    const int paren = s.indexOf(u')', close + 2);
+                    static const QRegularExpression angleRe(u"^\\s*<([^<>\\n]*)>"_s);
+                    static const QRegularExpression spaces(u"\\s+"_s);
+                    const auto angle = angleRe.match(s.mid(close + 2, end - close - 2));
+                    const int paren = s.indexOf(u')', close + 2 + int(angle.capturedLength(0)));
                     if (paren > 0 && paren < end) {
-                        QString url = s.mid(close + 2, paren - close - 2).trimmed();
-                        url = url.split(QRegularExpression(u"\\s+"_s)).value(0);
-                        if (url.startsWith(u'<')) {
-                            url.remove(0, 1);
-                        }
-                        if (url.endsWith(u'>')) {
-                            url.chop(1);
-                        }
+                        const QString url = angle.hasMatch() ? angle.captured(1) : s.mid(close + 2, paren - close - 2).trimmed().split(spaces).value(0);
                         const int start = out.text.size();
+                        if (c == u'!') {
+                            out.images << Image{url, s.mid(open + 1, close - open - 1)};
+                            if (const auto picture = pictures.constFind(url); picture != pictures.cend()) {
+                                if (!picture->isEmpty()) {
+                                    emit(picture->at(0), i, paren + 1, sugg);
+                                }
+                                i = paren + 1;
+                                continue;
+                            }
+                        }
                         Style st = style;
                         if (c != u'!') {
                             st.link = url;
@@ -403,10 +410,10 @@ void markSuggestedParagraphs(Projection &out)
 }
 }
 
-Projection project(const QString &body)
+Projection project(const QString &body, const PictureChars &pictures)
 {
     Projection out;
-    Projector pr{body, out, {}};
+    Projector pr{body, out, pictures, {}};
     for (const Review::Mark &m : Review::parseMarks(body)) {
         if (m.parent.isEmpty()) {
             pr.marks.insert(m.start, m);
