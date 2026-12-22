@@ -980,7 +980,7 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .cm-list-mark { display: inline-block; box-sizing: border-box; min-width: var(--marks); padding-right: 0.3em; text-align: right; white-space: pre; }
 .cm-list-mark, .cm-list-mark span { color: var(--text); }
 .cm-bullet { position: relative; height: 1em; }
-.cm-bullet::before { content: ""; position: absolute; left: 0.62em; top: 0.46em; width: 0.31em; height: 0.31em; border-radius: 50%; background: currentColor; }
+.cm-bullet::before { content: ""; position: absolute; left: 0.6em; top: 0.5em; width: 0.34em; height: 0.34em; border-radius: 50%; background: currentColor; }
 /* Marks shown on the line being edited ("## ", "> "): in the margin, so that the text stays where it is. */
 .cm-hang { display: inline-flex; width: 0; justify-content: flex-end; white-space: pre; color: var(--muted); font-weight: 400; }
 .cm-live .cm-h .cm-hang { font-size: 0.6em; font-weight: 400; }
@@ -999,6 +999,9 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 }
 .rendered li.task-item.checked > p, .rendered li.task-item:has(> input.task:checked) { color: var(--muted); }
 .rendered li.task-item:has(> input.task:checked) { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
+/* Not what is nested under it (an inline block: the line through does not go on into it). */
+.rendered li.task-item:has(> input.task:checked) > ul, .rendered li.task-item:has(> input.task:checked) > ol { display: inline-block; width: calc(100% - var(--marks)); vertical-align: top; box-sizing: border-box; color: var(--text); margin-top: 0; margin-bottom: 0; }
+.rendered li.task-item:has(> input.task:checked) > :is(ul, ol) > li:last-child { margin-bottom: 0; }
 .cm-done { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 70%, transparent); }
 .todo-item .todo-text { line-height: 1.5; }
 .block-label, .db-title, .cm-todo-head .block-label { font-size: 0.75rem; color: var(--muted); letter-spacing: 0.01em; }

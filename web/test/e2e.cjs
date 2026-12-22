@@ -409,7 +409,7 @@ async function settled(page) {
 async function demoSameLook(browser, errors) {
     const { png } = await import('./png.js');
     const body = ['# T01 title', 'T02 paragraph with **bold** and `code`.', '## T03 section', 'T04 under it.', '- T05 bullet\n- T06 bullet\n  - T07 nested\n    - T08 deeper\n- T09 bullet',
-        '- T10 loose\n\n- T11 loose\n\n  T12 its second paragraph', '1. T13 one\n2. T14 two', '- [ ] T15 check\n  - [ ] T16 nested check\n- [x] T17 done', '> T18 quote\n>\n> T19 its second paragraph\n>\n> - T20 list in it',
+        '- T10 loose\n\n- T11 loose\n\n  T12 its second paragraph', '1. T13 one\n2. T14 two', '- [x] T15 check\n  - [ ] T16 nested check\n- [x] T17 done', '> T18 quote\n>\n> T19 its second paragraph\n>\n> - T20 list in it',
         '```js\nconst a = "T21";\nconst b = "T22";\n```', 'T23 after the code.', '---', 'T24 after the rule.', '#### T25 fourth', '| T26 | b |\n| --- | --- |\n| T27 | d |', 'T28 after the table.',
         '<!-- marknote-todo -->\n- [ ] T29 to do 📅 2026-12-01\n- [ ] T30 to do\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] done ✅ 2026-11-30\n\n</details>', 'T31 after the to-dos.',
         '## T32 tight\nT33 right under it.\n### T34 tight\n- T35 bullet', 'T36 written\n===', '$$\nx^2\n$$', 'T37 after the formula.', '[📎 a.pdf](a.pdf)', 'T38 after the attachment.',

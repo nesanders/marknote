@@ -37,7 +37,7 @@ const markdownStyle = HighlightStyle.define([
     { tag: t.strikethrough, textDecoration: 'line-through' },
     { tag: t.link, color: 'var(--accent-strong)' },
     { tag: t.url, color: 'var(--muted)' },
-    { tag: t.monospace, fontFamily: 'var(--mono)', fontSize: '0.92em' },
+    { tag: t.monospace, fontFamily: 'var(--mono)' },
     { tag: [t.processingInstruction, t.contentSeparator, t.meta], color: 'var(--muted)' },
     ...codeTags,
 ]);
