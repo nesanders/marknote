@@ -227,6 +227,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         pending.current = null;
         const release = () => pending.current === null && library.typing.delete(item.id);
         const edit = asEdit(body);
+        const was = base.current;
         base.current = body;
         setStatus('Saving…');
         try {
@@ -239,8 +240,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             setStatus(r.queued ? `Saved on this device; will upload ${r.error ? 'later' : 'when online'}` : 'Saved');
         } catch (e) {
             // (Not even on this device: it stays here, to be saved with the next change.)
-            const now = library.text(item.id);
-            if (now !== undefined) base.current = FM.split(now).body;
+            if (library.text(item.id) !== edit.full) base.current = was;
             pending.current ??= body;
             library.typing.add(item.id);
             setStatus('');

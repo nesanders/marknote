@@ -109,7 +109,7 @@ export async function round(seed, steps = 60, { devices: deviceCount = 2, tabs: 
         } catch (error) {
             if (tab.gone) return;
             say(`  ${tab.name} could not save ${e.id}: ${error.message}`);
-            if (tab.editor === e) [e.pending, e.base] = [true, tab.lib.text(e.id) ?? base];
+            if (tab.editor === e) [e.pending, e.base] = [true, tab.lib.text(e.id) === doc ? doc : base];
         }
     };
     const openTab = async (dev) => {
@@ -268,6 +268,7 @@ export async function round(seed, steps = 60, { devices: deviceCount = 2, tabs: 
         for (const tab of allTabs()) {
             tab.lib.created.clear(); // (a new note may be missing in a listing for a minute)
             await save(tab);
+            await Promise.allSettled([...tab.lib.saveChains.values()]);
             await refresh(tab);
             takeText(tab);
         }
