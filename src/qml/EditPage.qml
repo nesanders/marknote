@@ -1108,8 +1108,11 @@ Kirigami.Page {
         }
         function onExternalChangesMerged(conflictCopy: string): void {
             if (conflictCopy.length > 0) {
+                // (It stays until it is closed: whoever is typing does not look for a short message.)
                 const name = conflictCopy.split("/").pop().replace(/\.md$/, "");
-                applicationWindow().showPassiveNotification(KI18n.i18nc("@info %1 a note", "This note was also changed on another device while you were typing. Your version stays here; the other one was saved as “%1”.", name), "long");
+                root.syncBannerWarning = true;
+                root.syncBannerCopy = conflictCopy.startsWith(NavigationController.notebookPath + "/") ? conflictCopy.substring(NavigationController.notebookPath.length + 1) : "";
+                root.syncBannerText = KI18n.i18nc("@info %1 a note", "This note was also changed on another device while you were typing. Your version stays here; the other one was saved as “%1”.", name);
             } else {
                 applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Changes from another device were merged into this note."));
             }

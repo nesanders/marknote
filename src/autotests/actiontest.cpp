@@ -244,7 +244,7 @@ private Q_SLOTS:
         QFile file(QStringLiteral(ACTION_FIXTURES));
         QVERIFY(file.open(QIODevice::ReadOnly));
         const auto cases = QJsonDocument::fromJson(file.readAll()).object()[u"cases"_s].toArray();
-        QCOMPARE(cases.size(), 61);
+        QCOMPARE(cases.size(), 70);
         for (const auto &c : cases) {
             QTest::newRow(qPrintable(c[u"kind"_s].toString() + u": "_s + c[u"name"_s].toString())) << c.toObject();
         }
@@ -606,10 +606,12 @@ private Q_SLOTS:
                  u"<!-- marknote-todo -->\n- [ ] a\n- [ ] o\n- [ ] t\n- [ ] b\n\ntext\n"_s);
         const QString two = QString(base).replace(u"- [ ] b\n"_s, u"- [ ] b\n- [ ] o1\n- [ ] o2\n"_s);
         QCOMPARE(TextMerge::mergeLines(base, two, theirs).text, u"<!-- marknote-todo -->\n- [ ] a\n- [ ] b\n- [ ] o1\n- [ ] o2\n- [ ] theirs\n\ntext\n"_s);
-        // Not a task line, not in a to-do block, or one side also changes the line next to it: a conflict as before.
+        // Not a task line, not in a to-do block, a conflict as before.
         QVERIFY(!TextMerge::mergeLines(base, QString(base).replace(u"- [ ] b\n"_s, u"- [ ] b\nplain\n"_s), theirs).clean);
         QVERIFY(!TextMerge::mergeLines(u"- [ ] a\n"_s, u"- [ ] a\n- [ ] o\n"_s, u"- [ ] a\n- [ ] t\n"_s).clean);
-        QVERIFY(!TextMerge::mergeLines(base, QString(base).replace(u"- [ ] b\n"_s, u"- [ ] ours\n"_s), theirs).clean);
+        // One side changes the item the other adds after: two items.
+        QCOMPARE(TextMerge::mergeLines(base, QString(base).replace(u"- [ ] b\n"_s, u"- [ ] ours\n"_s), theirs).text,
+                 u"<!-- marknote-todo -->\n- [ ] a\n- [ ] ours\n- [ ] theirs\n\ntext\n"_s);
         // Far enough apart is an ordinary merge.
         QCOMPARE(TextMerge::mergeLines(base, QString(ours).replace(u"- [ ] a\n"_s, QString()), theirs).text, u"<!-- marknote-todo -->\n- [ ] b\n- [ ] ours\n- [ ] theirs\n\ntext\n"_s);
         // A last line without a line break is not glued to the other side's.

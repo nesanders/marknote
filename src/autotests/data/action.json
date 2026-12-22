@@ -758,12 +758,12 @@
       "expected": "<!-- marknote-todo -->\n- [ ] Ours ^our1\n- [ ] Theirs ^the1\n\n# After\n"
     },
     {
-      "name": "both append but one also edits the line above: still a conflict",
+      "name": "both append and one also edits the line above: all of it",
       "kind": "merge",
       "base": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
       "ours": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One changed ^one1\n- [ ] Ours ^our1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
       "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
-      "expected": null
+      "expected": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One changed ^one1\n- [ ] Ours ^our1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n"
     },
     {
       "name": "both insert plain text at the same place: still a conflict",
@@ -796,6 +796,78 @@
       "ours": "# Inbox!\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
       "theirs": "# Inbox\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n",
       "expected": "# Inbox!\n\n<!-- marknote-todo -->\n- [ ] One ^one1\n- [ ] Theirs ^the1\n\n<details>\n<summary>Done (1)</summary>\n\n- [x] Old ✅ 2026-12-01 ^old1\n\n</details>\n"
+    },
+    {
+      "name": "an item edited here, one added right above it there",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha typed\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] New\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "expected": "# L\n\n<!-- marknote-todo -->\n- [ ] New\n- [ ] Alpha typed\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n"
+    },
+    {
+      "name": "an item edited here, the one below it there",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha typed\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta too\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "expected": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha typed\n- [ ] Beta too\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n"
+    },
+    {
+      "name": "an item removed here, the next one ticked there",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [x] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "expected": "# L\n\n<!-- marknote-todo -->\n- [x] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n"
+    },
+    {
+      "name": "the same item edited on both sides: a conflict",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha typed\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha other\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "expected": null
+    },
+    {
+      "name": "nothing is put between an item and its notes",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta typed\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n- [ ] New\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "expected": null
+    },
+    {
+      "name": "lines of a text next to each other: a conflict",
+      "kind": "merge",
+      "base": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext two\n",
+      "ours": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext 1\ntext two\n",
+      "theirs": "# L\n\n<!-- marknote-todo -->\n- [ ] Alpha\n- [ ] Beta\n  a note\n- [ ] Gamma\n\ntext one\ntext 2\n",
+      "expected": null
+    },
+    {
+      "name": "database rows next to each other",
+      "kind": "merge",
+      "base": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |\n",
+      "ours": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 10 |\n| b | 2 |\n| c | 3 |\n",
+      "theirs": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 1 |\n| b | 20 |\n| new | 5 |\n| c | 3 |\n",
+      "expected": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 10 |\n| b | 20 |\n| new | 5 |\n| c | 3 |\n"
+    },
+    {
+      "name": "a column added there and a row edited here: a conflict",
+      "kind": "merge",
+      "base": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |\n",
+      "ours": "<!-- marknote-db {} -->\n| Name | N |\n| --- | --- |\n| a | 10 |\n| b | 2 |\n| c | 3 |\n",
+      "theirs": "<!-- marknote-db {} -->\n| Name | N | x |\n| --- | --- | --- |\n| a | 1 | x |\n| b | 2 | x |\n| c | 3 | x |\n",
+      "expected": null
+    },
+    {
+      "name": "a numbered list",
+      "kind": "merge",
+      "base": "1. one\n2. two\n3. three\n",
+      "ours": "1. ONE\n2. two\n3. three\n",
+      "theirs": "1. one\n2. TWO\n3. three\n",
+      "expected": "1. ONE\n2. TWO\n3. three\n"
     }
   ]
 }
