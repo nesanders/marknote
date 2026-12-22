@@ -412,6 +412,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 
 .toasts { position: fixed; bottom: calc(1rem + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 0.4rem; z-index: 30; width: min(30rem, calc(100% - 2rem)); }
 .toast { background: #31363b; color: #fcfcfc; border-radius: 8px; padding: 0.6rem 0.9rem; box-shadow: var(--shadow); font-size: 0.92rem; }
+.toast.update { display: flex; align-items: center; gap: 0.6rem; }
+.toast.update span { flex: 1; }
+.toast.update button { color: inherit; background: none; border: 1px solid currentColor; }
 .toast.warning { background: #8a5a00; }
 .toast.error { background: var(--danger); }
 

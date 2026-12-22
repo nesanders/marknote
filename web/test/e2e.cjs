@@ -393,6 +393,17 @@ async function demoHeadingKeys(browser, errors) {
     await ctx.close();
 }
 
+/** Waits until the note's text stays where it is (diagrams and formulas are drawn later). */
+async function settled(page) {
+    let same = 0;
+    for (let last = ''; same < 5;) {
+        await page.waitForTimeout(150);
+        const now = await page.evaluate(() => document.querySelector('.cm-content').getBoundingClientRect().height + ':' + document.querySelectorAll('.cm-rendered-mermaid pre, .cm-rendered-math:not(:has(.katex))').length);
+        same = now === last && now.endsWith(':0') ? same + 1 : 0;
+        last = now;
+    }
+}
+
 // Below blocks that change their size late, or have room around them, a click lands on the line
 // under it, and Shift+Home selects back to that line's start (ui/heights.js).
 async function demoCaretBelowBlocks(browser, errors) {
@@ -420,7 +431,7 @@ async function demoCaretBelowBlocks(browser, errors) {
     for (const [kind, block] of Object.entries(blocks)) {
         const text = `# T\n\n${block}\n\n${block}\n\n${block}\n\n## Overall\n\nReads strongly as written\nIntro r* So pithy as to be hard to follow\n`;
         await page.evaluate((t) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.length } }); }, text);
-        await page.waitForTimeout(700);
+        await settled(page);
         const at = (s, d) => page.evaluate(([s, d]) => { const v = document.querySelector('.cm-content').cmTile.view; const c = v.coordsAtPos(v.state.doc.toString().indexOf(s) + d, 1); return { x: c.left, top: c.top, bottom: c.bottom }; }, [s, d]);
         const sel = () => page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const m = v.state.selection.main; return { line: v.state.doc.lineAt(m.head).text, text: v.state.sliceDoc(m.from, m.to) }; });
         const margins = await page.evaluate(() => [...document.querySelector('.cm-content').children].filter((e) => { const s = getComputedStyle(e); return parseFloat(s.marginTop) || parseFloat(s.marginBottom); }).map((e) => e.className));
@@ -436,6 +447,36 @@ async function demoCaretBelowBlocks(browser, errors) {
         await page.keyboard.press('Shift+Home');
         assert.equal((await sel()).text, 'Intro r', `${kind}: Shift+Home`);
     }
+
+    // A long line over several rows, a file above it, at each end of what can follow it.
+    const long = "* 2.2.5.Context - I think I disagree with the framing that only market signals (e.g. competitive pressure) can 'discipline' an agency/or firm's behaviors. Citizens can also provide feedback to democratic institutions, e.g. through votes!";
+    for (const after of ['', '\n', '\n\nMore', '\n## Next', '\n\n<!-- marknote-review {"comments":{}} -->\n']) {
+        await page.evaluate((t) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: t.indexOf('votes!') + 4 } }); v.focus(); }, `# T\n\n${blocks.attachment}\n\n## Overall\n\n${long}${after}`);
+        await page.waitForTimeout(400);
+        await page.keyboard.press('Shift+Home');
+        const picked = await page.evaluate(() => { const v = document.querySelector('.cm-content').cmTile.view; const m = v.state.selection.main; return v.state.sliceDoc(m.from, m.to); });
+        assert.match(picked, /^[a-z].*vote$|^vote$/, `Shift+Home in a long line before ${JSON.stringify(after)}`);
+    }
+
+    // Any text can be typed: a decoration that fails undoes the edit.
+    const failed = await page.evaluate(() => {
+        const v = document.querySelector('.cm-content').cmTile.view;
+        const out = [];
+        for (const text of ['[](x)', '![](x)', '- [x] \n- [ ] ', '``', '****', '~~~~', '> ', '$$', '[📎]()', '{++++}{#s1}', '{==a==}{#c1}', '| a |\n| -']) {
+            for (let n = 1; n <= text.length; ++n) {
+                const all = `# T\n\n${text.slice(0, n)}\n\nEnd`;
+                for (const caret of [0, 5 + n]) {
+                    try {
+                        v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: all }, selection: { anchor: caret } });
+                    } catch (e) {
+                        out.push(`${JSON.stringify(text.slice(0, n))}: ${e.message}`);
+                    }
+                }
+            }
+        }
+        return out;
+    });
+    assert.deepEqual(failed, []);
 
     // Any mix of blocks, next to each other or not, one of them being edited, scrolled or not:
     // every line on screen is where the editor takes it to be.
@@ -468,6 +509,55 @@ async function demoCaretBelowBlocks(browser, errors) {
         }
     }
     await ctx.close();
+}
+
+// A new version: an untouched page loads it by itself, one in use offers it; never the old files again.
+async function appUpdates(browser, errors) {
+    const fs = require('node:fs');
+    const http = require('node:http');
+    const dist = path.join(__dirname, '..', 'dist');
+    let build = 'one';
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+    // Like GitHub Pages: the browser may keep each file for ten minutes.
+    const server = http.createServer((req, res) => {
+        const name = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/\/$/, '/index.html');
+        const file = path.join(dist, name);
+        if (!file.startsWith(dist) || !fs.existsSync(file)) return res.writeHead(404).end();
+        let body = fs.readFileSync(file);
+        if (name === '/sw.js') body = body.toString().replace(/const VERSION = '[^']*'/, `const VERSION = '${build}'`);
+        if (name === '/app.css') body = body.toString() + `\n:root { --build: ${build}; }`;
+        res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'max-age=600' }).end(body);
+    });
+    await new Promise((r) => server.listen(0, 'localhost', r));
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    const url = `http://localhost:${server.address().port}/?demo`;
+    const running = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--build').trim());
+    try {
+        await page.goto(url);
+        await page.waitForFunction(() => navigator.serviceWorker.controller);
+        assert.equal(await running(), 'one');
+        // Opened after an update, not touched: the new version without doing anything.
+        build = 'two';
+        await page.goto(url);
+        await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--build').trim() === 'two', null, { timeout: 15000 });
+        // In use when an update comes: it asks.
+        await page.click('.notebook:has-text("Projects")');
+        build = 'three';
+        await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r.update()));
+        await page.waitForSelector('.toast.update');
+        assert.equal(await running(), 'two');
+        await shot(page, 'app-update');
+        await Promise.all([page.waitForNavigation(), page.click('.toast.update button:has-text("Reload")')]);
+        await page.waitForSelector('.notebook');
+        assert.equal(await running(), 'three');
+        await page.click('[aria-label="Settings"]');
+        assert.match(await page.textContent('dialog, [role=dialog]'), /Version [0-9a-f]{7}/);
+    } finally {
+        await ctx.close();
+        server.close();
+    }
 }
 
 async function demoFormatKeys(browser, errors) {
@@ -2065,7 +2155,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['real mode', realMode]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode]];
     let failed = false;
     for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
         try {
