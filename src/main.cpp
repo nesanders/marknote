@@ -26,11 +26,13 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QtSystemDetection>
 
 #include "../marknote-version.h"
 #include "colorschemer.h"
+#include "hangrecorder.h"
 #include "sketchhistory.h"
 #include <marknotesettings.h>
 
@@ -193,6 +195,8 @@ int main(int argc, char *argv[])
 #endif
 #endif
 
+    HangRecorder::instance()->start(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/hangs.txt"_s, qEnvironmentVariableIsSet("MARKNOTE_HANG_MS") ? std::max(20, qEnvironmentVariableIntValue("MARKNOTE_HANG_MS")) : 300);
+
     if (parser.positionalArguments().length() > 0) {
         QUrl url(parser.positionalArguments()[0]);
         const auto path = url.isLocalFile() ? url.toLocalFile() : parser.positionalArguments()[0];
@@ -221,5 +225,7 @@ int main(int argc, char *argv[])
 #endif
     }
 
-    return app.exec();
+    const int result = app.exec();
+    HangRecorder::instance()->stop();
+    return result;
 }

@@ -164,6 +164,12 @@ ecm_add_test(typeaheadtest.cpp
     NAME_PREFIX "marknote-"
 )
 
+ecm_add_test(hangrecordertest.cpp
+    TEST_NAME hangrecordertest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
 ecm_add_test(attachmenttest.cpp
     TEST_NAME attachmenttest
     LINK_LIBRARIES marknote_static Qt::Test

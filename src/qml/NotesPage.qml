@@ -1180,7 +1180,10 @@ Kirigami.ScrollablePage {
             required property var kDescendantHasSiblings
 
             readonly property string normPath: root.cleanPath(path)
-            readonly property bool isRelevant: normPath !== root.normRoot && normPath.startsWith(root.normRoot)
+            // Not compared with the notebook's path: that changes just after the model is
+            // reset, so for a moment no row was relevant, all were 0 high, and the list
+            // made every row there is (a big notebook took seconds to open).
+            readonly property bool isRelevant: normPath.length > 0
             readonly property int visualLevel: Math.max(1, (normPath.match(/\//g) || []).length - root.rootDepth)
             readonly property string parentDir: normPath.substring(0, normPath.lastIndexOf("/"))
             // Dolphin-style single line with columns when the list is wide enough.
