@@ -26,7 +26,11 @@ const RECOVERY_AD = enc.encode('marknote-vault-v1:recovery');
 const NOTE_AD = enc.encode('marknote-note-v1');
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
-const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
+const b64 = (bytes) => {
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+};
 const unb64 = (text) => Uint8Array.from(atob(text.replace(/\s/g, '')), (c) => c.charCodeAt(0));
 
 export const VAULT_PATH = '.marknote/vault.json';

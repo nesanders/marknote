@@ -314,6 +314,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const [screen, setScreen] = useState('notebooks'); // narrow layout: notebooks | tree | note
     const [notebook, setNotebook] = useState(null);
     const [noteId, setNoteId] = useState(null);
+    const openId = useRef(null);
+    const viewKeys = useRef(new Map()); // a note made offline keeps its open view (caret, undo) once it is uploaded
+    openId.current = noteId;
     const [link, setLink] = useState(INCOMING_LINK); // a note link still to open
     const [editing, setEditing] = useState(true); // notes open in Editing mode
     const [focusNote, setFocusNote] = useState(null); // the note whose editor takes the focus on opening
@@ -350,7 +353,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         const conflicts = (e) => toast(e.detail.length === 1
             ? `“${library.items.get(e.detail[0].id) ? e.detail[0].title.replace(/ \(conflict [^)]*\)$/, '') : 'A note'}” was also changed on another device while you were offline. Your version stays in the note; the other device’s version was saved as “${e.detail[0].title}”.`
             : `${e.detail.length} notes were also changed on another device while you were offline. Your versions stay in the notes; the other device’s versions were saved as conflict copies.`, 'warning');
-        const replaced = (e) => setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
+        const replaced = (e) => {
+            viewKeys.current.set(e.detail.to, viewKeys.current.get(e.detail.from) ?? e.detail.from);
+            setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
+        };
         library.addEventListener('auth-required', authReq);
         library.addEventListener('conflicts', conflicts);
         library.addEventListener('replaced', replaced);
@@ -412,6 +418,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
                         history.pushState({ screen: 'tree' }, '');
                         setScreen('tree');
                     }
+                } else if (openId.current && library.items.has(openId.current)) {
+                    // a note was opened while the notebook was loading
                 } else if (settings.lastNote && library.items.has(settings.lastNote)) {
                     showNote(settings.lastNote);
                 } else if (!wide) {
@@ -939,7 +947,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     );
 
     const notePanel = note ? (
-        <NoteView key={note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
+        <NoteView key={viewKeys.current.get(note.id) ?? note.id} library={library} item={note} editing={editing} setEditing={setEditing} focusOnOpen={focusNote === note.id} revision={rev}
             live={settings.editorMode !== 'source'} setLive={(on) => setSettings((s) => ({ ...s, editorMode: on ? 'live' : 'source' }))}
             showBack={!wide} onBack={() => history.back()} toast={toast} onOpenPath={openPath} onOpenItem={openNote}
             onMenu={() => itemMenu(note)} onIcon={() => pickIcon(note)} onTags={() => editTags(note)}

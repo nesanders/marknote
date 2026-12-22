@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'preact/hooks';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
-import { Compartment, EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
@@ -380,7 +380,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
         while (from < doc.length && from < value.length && doc[from] === value[from]) ++from;
         let end = 0;
         while (end < doc.length - from && end < value.length - from && doc[doc.length - 1 - end] === value[value.length - 1 - end]) ++end;
-        view.dispatch({ changes: { from, to: doc.length - end, insert: value.slice(from, value.length - end) } });
+        view.dispatch({ changes: { from, to: doc.length - end, insert: value.slice(from, value.length - end) }, annotations: Transaction.addToHistory.of(false) });
     }, [value]);
 
     return <div class="editor" ref={host} />;

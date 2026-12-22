@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Transaction } from '@codemirror/state';
 import * as FM from '../frontmatter.js';
 import { renderMarkdown } from '../markdown.js';
 import * as Todo from '../todo.js';
@@ -215,12 +216,15 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         const body = pending.current;
         if (body === null || body === undefined) return;
         pending.current = null;
+        const release = () => pending.current === null && library.typing.delete(item.id);
         // Front matter may have changed meanwhile (tags, icon): join with the latest.
         const latest = FM.split(library.text(item.id) ?? '');
         const full = FM.join(latest.raw, body);
         setStatus('Saving…');
         try {
-            const r = await library.saveNote(item.id, full);
+            const saving = library.saveNote(item.id, full);
+            release(); // (from here on the save itself keeps a refresh away)
+            const r = await saving;
             if (r.merged) {
                 takeMerge(body);
                 setStatus('Saved');
@@ -234,7 +238,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                 setStatus('Saved');
             }
         } catch (e) {
-            pending.current = body;
+            pending.current ??= body;
+            library.typing.add(item.id);
             setStatus('');
             toast(`Could not save: ${e.message}`, 'error');
         }
@@ -250,7 +255,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if (view) {
             const doc = view.state.doc.toString();
             const changes = theirsOnto(savedBody, doc, FM.split(merged ?? '').body).map((h) => ({ from: h.from, to: h.to, insert: h.text }));
-            if (changes.length) view.dispatch({ changes });
+            if (changes.length) view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
         }
         if (!pending.current && merged !== undefined) setText(merged);
     };
@@ -281,6 +286,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const onChange = (body) => {
         setDocText(body);
         pending.current = body;
+        library.typing.add(item.id);
         setStatus('Editing…');
         clearTimeout(timer.current);
         timer.current = setTimeout(flush, SAVE_DELAY);

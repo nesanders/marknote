@@ -176,8 +176,9 @@ export function plain(s) {
 /** {data, line}: the review data of a text and its line index ({} and -1 without one). */
 export function readData(text) {
     const ls = lines(text);
+    const last = ls.findLastIndex((l) => l.text.trim());
     for (let i = ls.length - 1; i >= 0; --i) {
-        if (ls[i].code) continue;
+        if (ls[i].code && i !== last) continue; // (the last line is the data line also below a code fence that is not closed)
         const m = DATA_RE.exec(ls[i].text);
         if (!m) continue;
         try {
