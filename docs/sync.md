@@ -103,8 +103,10 @@ and tabs: nothing typed may get lost, doubled or stuck.
 
 ## Refreshing
 
-A refresh lists the notebook again and fetches notes whose md5 changed. It never
-takes a note back to an older state:
+A refresh lists the notebook again and fetches notes whose md5 changed. It runs
+when a notebook is opened, when the connection is back, when the page is looked
+at again, and every two minutes while it is. It never takes a note back to an
+older state:
 
 - A note with a save in progress, or an edit waiting in the outbox, keeps this
   device's text and its base version. The upload merges if Drive changed.

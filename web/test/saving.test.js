@@ -298,3 +298,34 @@ test('md5 is what Drive computes', () => {
         assert.equal(md5(text), createHash('md5').update(text).digest('hex'));
     }
 });
+
+test('looking for changes made elsewhere: when it is time, one at a time, and quietly', async () => {
+    const s = setup();
+    const lib = await s.tab();
+    let asked = 0;
+    lib.addEventListener('auth-required', () => ++asked);
+    const calls = () => s.drive.calls;
+    await s.drive.updateFile(s.note.id, TEXT.replace('two', 'TWO'));
+    const before = calls();
+    await lib.lookForChanges(60000);
+    assert.equal(calls(), before, 'just looked');
+    await Promise.all([lib.lookForChanges(0), lib.lookForChanges(0)]);
+    assert.equal(lib.texts.get(s.note.id), TEXT.replace('two', 'TWO'));
+    const listed = calls();
+    assert.equal(listed - before, 2, 'one listing and the note, not two of each');
+    // Offline: nothing happens, and it works again later without a reload.
+    s.net.offline = true;
+    await lib.lookForChanges(0);
+    assert.equal(lib.online, false);
+    s.net.offline = false;
+    await s.drive.updateFile(s.note.id, TEXT.replace('two', 'zwei'));
+    await lib.lookForChanges(0);
+    assert.ok(lib.online);
+    assert.equal(lib.texts.get(s.note.id), TEXT.replace('two', 'zwei'));
+    // The sign-in ran out: it is not asked for because of this.
+    lib.drive = new Proxy(lib.drive, { get: (o, k) => (k === 'token' ? () => null : o[k]) });
+    const quiet = calls();
+    await lib.lookForChanges(0);
+    assert.equal(calls(), quiet);
+    assert.equal(asked, 0);
+});

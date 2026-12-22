@@ -1722,6 +1722,95 @@ async function demoImagePaste(browser, errors) {
     await ctx.close();
 }
 
+/** A linked note's pictures go to its Doc, in a form Google Docs takes (docs/gdocs.md, "Pictures"). */
+async function demoGoogleDocPictures(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Personal")');
+    await page.click('.tree-panel .toolbar [aria-label="New note"]');
+    await page.fill('.dialog input', 'Album');
+    await page.click('.dialog button.primary');
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.press('Control+End');
+    await page.keyboard.insertText('\nMine: ');
+    /** Pastes a drawing of w by h: an SVG, or noise (which does not compress) in one of the browser's formats. */
+    const paste = async (type, w, h) => {
+        const before = await page.evaluate(() => window.marknoteDemo.drive.nodes.size);
+        await page.evaluate(async ([type, w, h]) => {
+            let blob;
+            if (type === 'image/svg+xml') blob = new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="green"/></svg>`], { type });
+            else {
+                const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+                const g = canvas.getContext('2d');
+                const pixels = g.createImageData(w, h);
+                for (let i = 0; i < pixels.data.length; i += 65536) crypto.getRandomValues(pixels.data.subarray(i, i + 65536));
+                for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255;
+                g.putImageData(pixels, 0, 0);
+                blob = await new Promise((r) => canvas.toBlob(r, type));
+            }
+            const dt = new DataTransfer();
+            dt.items.add(new File([blob], `drawing.${{ 'image/svg+xml': 'svg', 'image/webp': 'webp', 'image/png': 'png' }[type]}`, { type }));
+            document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        }, [type, w, h]);
+        await page.waitForFunction((n) => window.marknoteDemo.drive.nodes.size > n, before, { timeout: 15000 });
+        await page.waitForTimeout(300);
+    };
+    await paste('image/png', 40, 20);
+    await page.click('.rv-toggle');
+    await page.click('.rv-gdoc button:has-text("Share as Google Doc")');
+    await page.waitForSelector('.dialog .share-doc-url');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    const docId = await page.evaluate(() => [...window.marknoteDemo.docs.docs.keys()][0]);
+    /** What the Doc shows: its text, and each picture as the browser decodes it. */
+    const pictures = () => page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        const d = docs.docs.get(id);
+        return Promise.all(docs.pictures(id).map(async (o) => {
+            const { src } = docs.images.get(d.objects[o].uri);
+            const img = new Image();
+            img.src = src;
+            await img.decode();
+            return `${src.slice(5, src.indexOf(';'))} ${img.naturalWidth}x${img.naturalHeight}${src.length > 4e6 ? ' too large' : ''}`;
+        }));
+    }, docId);
+    const until = async (want) => {
+        for (let i = 0; i < 100 && JSON.stringify(await pictures()) !== JSON.stringify(want); ++i) await page.waitForTimeout(100);
+        assert.deepEqual(await pictures(), want);
+    };
+    await until(['image/png 40x20']);
+    await page.click('.cm-content');
+    await page.keyboard.press('Control+End');
+    await paste('image/svg+xml', 100, 50);
+    await paste('image/webp', 60, 30);
+    await paste('image/png', 2600, 1300);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await until(['image/png 40x20', 'image/png 100x50', 'image/png 60x30', 'image/jpeg 2000x1000']);
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    assert.equal(await page.evaluate(() => window.marknoteDemo.docs.docs.size), 1, 'the temporary Docs are gone');
+    const inNote = () => page.evaluate(() => ([...window.marknoteDemo.drive.nodes.values()].find((n) => n.name === 'Album.md').content.split('<!-- marknote-review')[0].match(/!\[/g) ?? []).length);
+    const untilInNote = async (n) => {
+        for (let i = 0; i < 80 && (await inNote()) !== n; ++i) await page.waitForTimeout(100);
+        assert.equal(await inNote(), n, 'pictures in the saved note');
+    };
+    await untilInNote(4);
+    // Ben puts one in the Doc, and takes the first one out.
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        docs.addImage('https://pics.example/ben', 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 10, 10);
+        await docs.as('Ben', async () => {
+            await docs.batchUpdate(id, [{ insertInlineImage: { location: { index: 2 }, uri: 'https://pics.example/ben' } }]);
+            const at = docs.indexOf(id, 'Mine: ') + 6;
+            await docs.batchUpdate(id, [{ deleteContentRange: { range: { startIndex: at, endIndex: at + 1 } } }]);
+        });
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await untilInNote(3);
+    await until(['image/gif 1x1', 'image/png 100x50', 'image/png 60x30', 'image/jpeg 2000x1000']);
+    await ctx.close();
+}
+
 async function demoBlockMenu(browser, errors) {
     const ctx = await browser.newContext({ ...devices['Pixel 7'] });
     const page = await ctx.newPage();
@@ -2219,6 +2308,19 @@ async function realMode(browser, errors) {
     assert.match(google.byName('From the web.md').content, /Written offline/);
     await page.waitForFunction(() => !document.querySelector('.banner'), null, { timeout: 8000 });
 
+    // Changed on another device while this page was out of sight: shown when it is looked at again.
+    const shownAs = (state) => page.evaluate((v) => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v });
+        document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+    await shownAs('hidden');
+    await page.waitForTimeout(5100);
+    const web = google.byName('From the web.md');
+    web.content += '\n\nAdded on the desktop\n';
+    web.md5Checksum = md5(web.content);
+    await shownAs('visible');
+    await page.waitForSelector('.note-panel :text("Added on the desktop")', { timeout: 8000 });
+
     // Reload: notes are shown at once from this device's copy, the token is still valid.
     await page.reload();
     await page.waitForSelector('.row:has-text("From the web")');
@@ -2234,9 +2336,10 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
-    for (const [name, fn] of steps.filter(([n]) => !process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY))) {
+    const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
+    for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {
         try {
             await fn(browser, errors);
             console.log(`ok - ${name}`);

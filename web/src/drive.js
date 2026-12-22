@@ -206,6 +206,33 @@ export class DriveApi {
         });
     }
 
+    /** A Google Doc made of an HTML file, in My Drive; returns its id. `marks`: properties only this app sees. */
+    async importDoc(name, html, marks = {}) {
+        const boundary = 'marknote' + crypto.getRandomValues(new Uint32Array(2)).join('');
+        const metadata = JSON.stringify({ name, mimeType: 'application/vnd.google-apps.document', appProperties: marks });
+        const r = await this.request('POST', '/upload/drive/v3/files', {
+            query: { uploadType: 'multipart', fields: 'id' },
+            body: new Blob([
+                `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n`,
+                `--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${boundary}--\r\n`,
+            ]),
+            headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+        });
+        return r.id;
+    }
+
+    /** Ids of this app's files with these properties, made more than this many seconds ago. */
+    async oldFiles(marks, seconds) {
+        const q = Object.entries(marks).map(([k, v]) => `appProperties has { key='${DriveApi.escape(k)}' and value='${DriveApi.escape(v)}' }`);
+        const r = await this.request('GET', '/drive/v3/files', { query: { q: q.join(' and '), fields: 'files(id,createdTime)', spaces: 'drive' } });
+        return (r.files ?? []).filter((f) => Date.now() - Date.parse(f.createdTime) > seconds * 1000).map((f) => f.id);
+    }
+
+    /** Not to the trash: only for the app's own temporary files. */
+    deleteForever(fileId) {
+        return this.request('DELETE', `/drive/v3/files/${encodeURIComponent(fileId)}`);
+    }
+
     async updateFile(fileId, text, mimeType = 'text/markdown') {
         return this.request('PATCH', `/upload/drive/v3/files/${encodeURIComponent(fileId)}`, {
             query: { uploadType: 'media', fields: FIELDS },

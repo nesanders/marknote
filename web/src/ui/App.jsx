@@ -307,6 +307,8 @@ function useLibraryRevision(library) {
     return rev;
 }
 
+const LOOK_EVERY = 120000; // ms between looks for changes made elsewhere
+
 function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const rev = useLibraryRevision(library);
     const wide = useWide();
@@ -363,6 +365,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             library.setOnline(true);
             library.refresh().catch(() => {});
         };
+        // What other devices did meanwhile, when this page is looked at again, and while it is.
+        const look = (age) => () => document.visibilityState === 'visible' && !DEMO && library.lookForChanges(age);
+        const [shown, focused] = [look(5000), look(30000)];
+        document.addEventListener('visibilitychange', shown);
+        addEventListener('focus', focused);
+        const looking = setInterval(look(LOOK_EVERY), LOOK_EVERY / 4);
         addEventListener('online', online);
         addEventListener('offline', () => library.setOnline(false));
         library.countPending();
@@ -372,6 +380,9 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             library.removeEventListener('conflicts', conflicts);
             library.removeEventListener('replaced', replaced);
             removeEventListener('online', online);
+            document.removeEventListener('visibilitychange', shown);
+            removeEventListener('focus', focused);
+            clearInterval(looking);
         };
     }, [library]);
 
@@ -1014,7 +1025,7 @@ export function App() {
             });
             drive.latency = 120;
             const lib = new Library({ drive, store: new MemoryStore(), rootPath: 'Marknote' });
-            lib.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
+            lib.docs = drive.docs = new FakeDocs(); // Google Docs links (docs/gdocs.md), in memory
             window.marknoteDemo = { drive, docs: lib.docs }; // for the end-to-end tests
             return lib;
         }

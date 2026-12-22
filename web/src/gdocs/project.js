@@ -21,8 +21,9 @@ export const LINE_BREAK = '\u000b';
 const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
 
 /**
- * Projects a note body. Returns
- * {text, md0, md1, sugg, paras, spans, anchors, wrappers}:
+ * Projects a note body. `pictures`: a Map from the destination of an image to
+ * the character it is in the text ('': nothing); any other image is its alt
+ * text. Returns {text, md0, md1, sugg, paras, spans, anchors, wrappers, images}:
  * - text: the Doc's text (suggested insertions included), ending with "\n";
  * - md0[i], md1[i]: the note range character i stands for (an insertion
  *   before i goes at md0[i]; deleting i deletes [md0, md1));
@@ -31,10 +32,11 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  * - spans: [{start, end, bold|italic|strike|code|link}];
  * - anchors: [{id, start, end}] comment anchors;
  * - wrappers: [{start, end, md: [[a, b], …]}]: syntax (emphasis, markers)
- *   to delete when all of its text [start, end) is deleted.
+ *   to delete when all of its text [start, end) is deleted;
+ * - images: [{src, alt}], as written.
  */
-export function project(body) {
-    const out = { text: '', md0: [], md1: [], sugg: [], paras: [], spans: [], anchors: [], wrappers: [] };
+export function project(body, pictures = null) {
+    const out = { text: '', md0: [], md1: [], sugg: [], paras: [], spans: [], anchors: [], wrappers: [], images: [], pictures };
     const marks = new Map(parseMarks(body).filter((m) => !m.parent).map((m) => [m.start, m]));
     const blocks = blocksOf(body);
     const emit = (ch, a, b, sugg = null) => {
@@ -241,10 +243,20 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
             const open = c === '!' ? i + 1 : i;
             const close = matching(s, open, end);
             if (close > 0 && s[close + 1] === '(') {
-                const paren = s.indexOf(')', close + 2);
+                const angle = /^\s*<([^<>\n]*)>/.exec(s.slice(close + 2, end));
+                const paren = s.indexOf(')', close + 2 + (angle?.[0].length ?? 0));
                 if (paren > 0 && paren < end) {
-                    const url = s.slice(close + 2, paren).trim().split(/\s+/)[0].replace(/^<|>$/g, '');
+                    const url = angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0];
                     const start = out.text.length;
+                    if (c === '!') {
+                        out.images.push({ src: url, alt: s.slice(open + 1, close) });
+                        const ch = out.pictures?.get(url);
+                        if (ch !== undefined) {
+                            if (ch) emit(ch, i, paren + 1, sugg);
+                            i = paren + 1;
+                            continue;
+                        }
+                    }
                     inline(s, open + 1, close, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
                     if (c !== '!') spanFrom(start, { link: url });
                     out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [close, paren + 1]] });

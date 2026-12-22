@@ -25,6 +25,7 @@ import * as Actions from './actions.js';
 import * as Vault from './vault.js';
 import { md5 as md5Of } from './md5.js';
 import { mergeNote } from './merge.js';
+import { PictureFiles } from './gdocs/picturefiles.js';
 
 // This device's history of a note (docs/sync.md).
 const UPLOADS_KEPT = 50; // md5s of versions this device uploaded
@@ -308,6 +309,8 @@ export class Library extends EventTarget {
         this.typing = new Set(); // ids of notes with typing not handed to saveNote yet
         this.merged = new Map(); // id -> {from, to}: a merge made of a save, for saves already waiting behind it
         this.edits = 0; // counts changes made here to the tree…
+        this.refreshing = 0; // refreshes going on
+        this.lookedAt = 0; // when the last one ended
         this.touched = new Map(); // …id -> the count when it was made, renamed or moved here
         this.trashed = new Map(); // …and when it was trashed here
         this.created = new Map(); // id -> when it was created here (a listing can lack it for a moment)
@@ -568,15 +571,31 @@ export class Library extends EventTarget {
     async refresh() {
         const nb = this.notebook;
         if (!nb) return;
-        await this.flushOutbox();
-        await this.guard(async () => {
-            const since = this.edits;
-            const listing = await this.drive.listTree(nb.id);
-            if (this.notebook !== nb) return;
-            await this.applyListing(listing, true, since);
-            await this.store.set('listings', nb.id, listing);
-            if (this.notebook === nb) this.fresh = true;
-        });
+        ++this.refreshing;
+        try {
+            await this.flushOutbox();
+            await this.guard(async () => {
+                const since = this.edits;
+                const listing = await this.drive.listTree(nb.id);
+                if (this.notebook !== nb) return;
+                await this.applyListing(listing, true, since);
+                await this.store.set('listings', nb.id, listing);
+                if (this.notebook === nb) this.fresh = true;
+            });
+        } finally {
+            --this.refreshing;
+            this.lookedAt = Date.now();
+        }
+    }
+
+    /**
+     * Refreshes unless that was done less than `age` ms ago. For the page to
+     * call when it comes into view and now and then: quietly, so it does not
+     * ask to sign in, and what fails is tried again the next time.
+     */
+    async lookForChanges(age) {
+        if (this.refreshing || Date.now() - this.lookedAt < age || this.drive.token?.() === null) return;
+        await this.refresh().catch(() => {});
     }
 
     /**
@@ -1086,9 +1105,8 @@ export class Library extends EventTarget {
         return resolveAssetPath(src, this.pathOf(noteId), this.notebook?.name ?? '', this.files);
     }
 
-    /** An object URL for an image file, from this device's cache or Drive. */
-    async imageUrl(file) {
-        if (this.blobUrls.has(file.id)) return this.blobUrls.get(file.id);
+    /** An image file's content, from this device's cache or Drive. */
+    async imageBlob(file) {
         const key = `blob:${file.id}`;
         let blob = null;
         const cached = await this.store.get('content', key);
@@ -1099,9 +1117,25 @@ export class Library extends EventTarget {
             if (type && blob.type !== type) blob = new Blob([blob], { type });
             await this.store.set('content', key, { md5: file.md5, blob });
         }
-        const url = URL.createObjectURL(blob);
+        return blob;
+    }
+
+    /** An object URL for an image file. */
+    async imageUrl(file) {
+        if (this.blobUrls.has(file.id)) return this.blobUrls.get(file.id);
+        const url = URL.createObjectURL(await this.imageBlob(file));
         this.blobUrls.set(file.id, url);
         return url;
+    }
+
+    /** A note's pictures, for its Google Doc (docs/gdocs.md). */
+    picturesOf(noteId) {
+        this.pictureFiles ??= new PictureFiles(this.drive, this.docs);
+        return this.pictureFiles.for((src) => {
+            const { path } = this.resolveImage(noteId, src);
+            const file = path && isImageName(path) ? this.files.get(path) : null;
+            return file ? { md5: file.md5, blob: () => this.imageBlob(file) } : null;
+        });
     }
 
     /**

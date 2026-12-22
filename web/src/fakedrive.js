@@ -137,6 +137,24 @@ export class FakeDrive {
         return this.view(this.add(parentId, name, mimeType, text, undefined, id));
     }
 
+    /** As in DriveApi; `docs` is the FakeDocs these Docs are in. */
+    async importDoc(name, html, marks = {}) {
+        await this.tick();
+        const id = this.docs.importHtml(name, html);
+        this.imported = [...(this.imported ?? []), { id, marks }];
+        return id;
+    }
+
+    async oldFiles() {
+        await this.tick();
+        return [];
+    }
+
+    async deleteForever(fileId) {
+        await this.tick();
+        if (!this.docs?.docs.delete(fileId)) this.nodes.delete(fileId);
+    }
+
     async updateFile(fileId, text) {
         await this.tick();
         const node = this.live(fileId);

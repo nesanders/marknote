@@ -8,12 +8,17 @@
 
 import { myers } from './diff.js';
 
-const OBJECT = '￼';
+const OBJECT = '\ufffc';
 
 /** The Docs API's parameters for documents.get. */
 export const GET_PARAMS = { includeTabsContent: 'true', suggestionsViewMode: 'SUGGESTIONS_INLINE', commentsViewMode: 'COMMENTS_VIEW_MODE_INCLUDED' };
 
-export function readDoc(json) {
+/**
+ * charOf(object id): the character of a picture the note has too (./pictures.js).
+ * Everything else that is not text (other people's pictures, people, dates, …)
+ * is left out of `committed`: a note cannot hold it, so it stays in the Doc.
+ */
+export function readDoc(json, charOf = () => undefined) {
     const tab = json.tabs?.[0]?.documentTab ?? json;
     const content = tab.body?.content ?? [];
     let text = '';
@@ -21,6 +26,7 @@ export function readDoc(json) {
     const ins = [];
     const del = [];
     const paras = [];
+    const hidden = new Set();
     const push = (ch, at, el) => {
         text += ch;
         idx.push(at);
@@ -37,7 +43,11 @@ export function readDoc(json) {
                 for (let k = 0; k < c.length; ++k) push(c[k], el.startIndex + k, el.textRun);
             } else {
                 const inner = el.inlineObjectElement ?? el.person ?? el.richLink ?? el.dateElement ?? el.horizontalRule ?? el.pageBreak ?? el.footnoteReference ?? el.equation ?? el.autoText ?? el.columnBreak ?? el.dropdown ?? {};
-                for (let at = el.startIndex; at < el.endIndex; ++at) push(OBJECT, at, inner);
+                const ch = charOf(el.inlineObjectElement?.inlineObjectId);
+                for (let at = el.startIndex; at < el.endIndex; ++at) {
+                    if (ch === undefined && !inner.suggestedInsertionIds?.length) hidden.add(text.length);
+                    push(ch ?? OBJECT, at, inner);
+                }
             }
         }
         paras.push({ start, end: text.length, style: p.paragraphStyle ?? {}, bullet: p.bullet ?? null, startIndex: se.startIndex, endIndex: se.endIndex });
@@ -45,7 +55,7 @@ export function readDoc(json) {
     const committedText = [];
     const cAt = [];
     for (let i = 0; i < text.length; ++i) {
-        if (ins[i]) continue;
+        if (ins[i] || hidden.has(i)) continue;
         committedText.push(text[i]);
         cAt.push(i);
     }
@@ -74,7 +84,7 @@ export function readDoc(json) {
         author: s.headPost?.author?.displayName ?? '',
         time: s.headPost?.createTime ?? '',
     }]));
-    return { text, idx, ins, del, paras, committed: committedText.join(''), cAt, comments, threads, revisionId: json.revisionId ?? '', title: json.title ?? '', endIndex: content.length ? content[content.length - 1].endIndex : 1 };
+    return { text, idx, ins, del, paras, hidden, committed: committedText.join(''), cAt, comments, threads, revisionId: json.revisionId ?? '', title: json.title ?? '', endIndex: content.length ? content[content.length - 1].endIndex : 1 };
 }
 
 /**
@@ -93,13 +103,13 @@ export function withoutBlankLines(doc, noteText, base) {
     const extra = unmatched(noteText);
     if (!extra.size) return doc;
     const isNew = unmatched(base);
-    const hidden = new Set();
+    const hidden = new Set(doc.hidden);
     let k = 0;
     mine.forEach((l, i) => {
         if (!l.trim() && extra.has(i) && isNew.has(i)) for (let c = 0; c < l.length; ++c) hidden.add(doc.cAt[k + c]);
         k += l.length;
     });
-    if (!hidden.size) return doc;
+    if (hidden.size === doc.hidden.size) return doc;
     const cAt = doc.cAt.filter((i) => !hidden.has(i));
     return { ...doc, cAt, committed: cAt.map((i) => doc.text[i]).join(''), hidden };
 }

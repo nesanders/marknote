@@ -721,13 +721,13 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     };
     // The Doc's link and sharing, after publishing or from the panel (ShareDocDialog).
     const [shareUrl, setShareUrl] = useState('');
-    const runSync = async (how = (input) => syncNote(input, library.docs)) => {
+    const runSync = async (how = syncNote) => {
         if (!library.docs || syncing.current) return;
         syncing.current = true;
         setGstate((g) => ({ ...g, status: 'syncing', error: '' }));
         const input = currentBody();
         try {
-            const r = await how(input);
+            const r = await how(input, library.docs, { pictures: library.picturesOf(item.id) });
             const placed = r.noteChanged ? adopt(input, r.text) : true;
             if (r.error) throw r.error; // refused halfway: what was sent is noted, the next sync goes on
             setGstate({ status: placed ? r.status : 'pending', at: new Date(), error: '', busy: false });
@@ -786,7 +786,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         onPublish: async () => {
             if (library.vault) return;
             setGstate({ status: 'syncing', at: null, error: '', busy: true });
-            const r = await runSync((input) => publish(input, item.title, library.docs));
+            const r = await runSync((input, docs, opts) => publish(input, item.title, docs, opts));
             const made = r && linkOf(r.text);
             if (made) {
                 flush(); // the link is saved now, so the menus know (no second Doc)
