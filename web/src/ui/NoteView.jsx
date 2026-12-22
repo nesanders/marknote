@@ -67,6 +67,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const base = useRef(null); // the library's text that the text on screen was made from (its body)
     const timer = useRef(null);
     const draftTimer = useRef(null);
+    const mergeSaid = useRef(0);
     const viewRef = useRef(null);
     const pendingFind = useRef(false); // Search pressed while reading: open it once the editor is there
     const [styleOpen, setStyleOpen] = useState(false);
@@ -259,7 +260,8 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
 
     /** What the user should know about a save. */
     const report = (r) => {
-        if (r.merged) toast('This note was also changed on another device: both changes are in it now.');
+        if (r.merged && Date.now() - mergeSaid.current > 5000) toast('This note was also changed on another device: both changes are in it now.');
+        if (r.merged) mergeSaid.current = Date.now(); // (once, also when the next save is merged with it too)
         if (r.conflictCopy) toast(conflictMessage(r.conflictCopy), 'warning');
         if (r.recreated) toast('This note was deleted on another device. What you wrote is kept: the note is back on Google Drive.', 'warning');
         if (r.error) toast(`Not on Google Drive yet: ${r.error} The change is kept on this device.`, 'error');

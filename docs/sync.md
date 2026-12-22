@@ -10,16 +10,31 @@ Each note has a history record in IndexedDB (store `history`, key: the Drive
 file id). It is kept on this device only, never uploaded:
 
 - `uploads`: the md5s of the last 50 versions that this device uploaded, newest
-  last. Each one records which page (tab) uploaded it, because all tabs share
-  this record.
+  last. Each one records whose edit it was (page and note id) and when it was
+  made, because all tabs share this record. A merge is nobody's: it has more in
+  it than what that page wrote.
 - `bases`: the texts of the last 5 Drive versions that this device saw before
   newer ones replaced them. They are the common ancestors for merging, for
   example for an edit queued offline, whose cache entry holds the queued text.
 - `snapshots`: earlier texts of the note (see Version history below).
 
 The `content` cache holds the last version this device saw on Drive: its md5
-and its text. When an edit is queued, it holds the queued text instead and is
-marked `dirty`.
+and its text. (Earlier versions of the app put a queued text there and marked it
+`dirty`. Such a text is queued again.)
+
+What is not on Drive yet is kept in two places:
+
+- `outbox` holds edits that wait for an upload. `save:<note id>:<page>` is a
+  page's newest text of a note. Each tab has its own entry, so no tab writes over
+  another's. `local-…` is a note that Drive does not have yet, under its
+  temporary id. Every entry has a stamp that changes with its text, and is only
+  removed if the stamp is still the one that was uploaded.
+- `listings` also holds drafts, `draft:<page>:<note id>`: what is being typed and
+  is not on Drive or in the outbox yet. A draft is written 0.4 s after typing
+  starts, then again and again while it goes on, and once more when a save
+  starts. It is removed when the save is done or queued. An open page holds the
+  Web Lock `marknote-page-<page>`. The next page that opens a notebook, or
+  uploads the outbox, puts drafts of pages that are gone in the outbox.
 
 In encrypted notebooks (docs/encryption.md), snapshots and bases are stored as
 the files are stored on Drive, encrypted.
@@ -31,12 +46,15 @@ text on screen was made from. Before writing, the app reads the file's current
 md5 on Drive:
 
 1. If Drive has the base version, the text is uploaded.
-2. If Drive has a version that this page uploaded itself (it is listed in
-   `uploads`), no one else is involved, and the text is uploaded. A stale
-   `item.md5` can be left behind by a refresh, a slow listing, or a reopened
-   cached listing. Before this rule, such a stale md5 caused false "changed on
-   another device" conflicts. An upload from another tab counts as another
-   device.
+2. If Drive has a version that this page made itself, no one else is involved,
+   and the text is uploaded. Without this rule there were false "changed on
+   another device" conflicts. An edit from another tab counts as another device.
+   There are two ways to know:
+   - It is the newest of this device's `uploads`, and it was this page's edit.
+   - It is one of the texts that this page's text was made from. Every edit
+     carries fingerprints of those texts (its lineage). This covers an upload
+     that arrived although its answer got lost, and an edit taken over from
+     another tab.
 3. Otherwise another device changed the note, and the two edits are merged:
    - If both texts are the same (after decryption), there is nothing to do.
    - Three-way merge, line by line, using the base text. The base comes from
@@ -60,9 +78,28 @@ md5 on Drive:
      device's version is saved next to the note as
      `Name (conflict yyyy-MM-dd HHmm).md`. The desktop app does the same.
 
+If the note is not on Drive any more, or in its trash, edits win, as in the
+desktop app: it is made anew in the same folder. `renamed:<old id>` in `listings`
+says which file a note is now, for edits still under its old id. This is also
+how a note made offline gets its real id.
+
 Edits queued offline go through the same steps when the outbox is flushed. A
 successful save drops the note's queued edit, because the new save already
-contains it.
+contains it. Uploads of one note take turns over all tabs (Web Lock
+`marknote-note-<id>`). While edits wait, the app tries again by itself, first
+after a second and then less and less often, at most every five minutes. An
+error other than being offline or signed out is shown, and the edit is kept.
+
+A new note is made with an id that Drive gave out before
+(`files/generateIds`). If the answer gets lost, making it again is refused with
+error 409, and the file that is there is used. There is never a second one.
+
+An editor tells the library which text its own was made from. If the note's text
+is another one by then (a merge, or an action card that changed it), the two are
+merged before they are saved.
+
+`web/test/random-sync.mjs` checks all of this with random work of several devices
+and tabs: nothing typed may get lost, doubled or stuck.
 
 ## Refreshing
 
@@ -80,6 +117,7 @@ takes a note back to an older state:
   replaced text is kept as a snapshot.
 - Items already shown are updated in place. An upload that finishes during a
   refresh therefore updates the item that the next save uses.
+- A note made here less than a minute ago stays, even if the listing lacks it.
 
 The note view never replaces the editor's text while it has typing that is not
 saved yet. When it does take a new text, it changes only the part that differs.

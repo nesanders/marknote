@@ -38,8 +38,7 @@ function watch(page, errors) {
 function fakeGoogle() {
     let next = 1;
     const nodes = new Map([['root', { id: 'root', name: 'root', mimeType: 'application/vnd.google-apps.folder', parents: [] }]]);
-    const add = (parent, name, mimeType, content) => {
-        const id = 'g' + next++;
+    const add = (parent, name, mimeType, content, id = 'g' + next++) => {
         const now = new Date().toISOString();
         const n = { id, name, mimeType, parents: [parent], createdTime: now, modifiedTime: now, trashed: false };
         if (content !== undefined) {
@@ -55,7 +54,7 @@ function fakeGoogle() {
     add(nb.id, '.directory', 'text/plain', '[Desktop Entry]\nX-MarkNote-Color=#3a8a55\nX-Marknote-Emoji=💼\n');
     add(nb.id, 'Plan.md', 'text/markdown', '---\nid: 01ABC\ntags: [work]\n---\n\n# Plan\n\n- [ ] Ship the web app\n\n![chart](Plan_1.svg)\n');
     add(nb.id, 'Plan_1.svg', 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>');
-    const view = ({ content, trashed, ...rest }) => rest;
+    const view = ({ content, ...rest }) => rest;
     const requests = [];
     async function handle(route) {
         const req = route.request();
@@ -73,6 +72,7 @@ function fakeGoogle() {
             const files = [...nodes.values()].filter((n) => !n.trashed && n.parents.includes(parent) && (!name || n.name === name) && (!q.includes('mimeType =') || n.mimeType === FOLDER));
             return json({ files: files.map(view) });
         }
+        if (p === '/drive/v3/files/generateIds') return json({ ids: Array.from({ length: Number(url.searchParams.get('count')) }, () => 'g' + next++) });
         if (p === '/drive/v3/files' && req.method() === 'POST') {
             const body = JSON.parse(req.postData());
             return json(view(add(body.parents[0], body.name, body.mimeType)));
@@ -82,7 +82,8 @@ function fakeGoogle() {
             const parts = raw.split(/--marknote\d+/);
             const meta = JSON.parse(parts[1].split('\r\n\r\n')[1]);
             const content = parts[2].split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, '');
-            return json(view(add(meta.parents[0], meta.name, meta.mimeType, content)));
+            if (nodes.has(meta.id)) return json({ error: { message: 'A file already exists with the provided ID.' } }, 409);
+            return json(view(add(meta.parents[0], meta.name, meta.mimeType, content, meta.id)));
         }
         let m = /^\/upload\/drive\/v3\/files\/([^/]+)$/.exec(p);
         if (m && req.method() === 'PATCH') {
@@ -95,7 +96,7 @@ function fakeGoogle() {
         m = /^\/drive\/v3\/files\/([^/]+)$/.exec(p);
         if (m) {
             const n = nodes.get(m[1]);
-            if (!n || n.trashed) return json({ error: { message: 'File not found' } }, 404);
+            if (!n) return json({ error: { message: 'File not found' } }, 404);
             if (req.method() === 'GET') {
                 if (url.searchParams.get('alt') === 'media') return route.fulfill({ status: 200, contentType: n.mimeType, body: n.content });
                 return json(view(n));

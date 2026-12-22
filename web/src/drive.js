@@ -32,7 +32,7 @@ const whole = (content) => content.catch((e) => {
 
 // How long to wait for an answer before a request counts as lost: a minute,
 // and for files as long as they take on a very slow connection.
-const patience = (body, raw) => 60000 + (raw ? 240000 : 0) + (body?.size ?? 0) / 10;
+const patience = (body, raw) => 60000 + (raw ? 240000 : 0) + Math.ceil((body?.size ?? 0) / 10);
 
 export class DriveApi {
     /** @param tokenProvider () => string|null, the current access token */

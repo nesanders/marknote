@@ -315,6 +315,7 @@ export class Library extends EventTarget {
         this.renamedIds = new Map(); // id of a note not on Drive yet -> its id there
         this.waiting = new Map(); // id -> {key, stamp}: the queued edit that the text here is, or was made from
         this.lineage = new Map(); // id -> fingerprints of the texts (as stored) that the text here was made from and that may be on Drive without this page knowing
+        this.tried = new Map(); // id -> {merge, ours}: fingerprint of a merge sent to Drive, whose answer may not come back, and the text here it was made from
         this.drafts = new Map(); // id -> number of its newest draft
         this.fileIds = []; // ids from Drive for notes still to be made
         this.online = true;
@@ -640,9 +641,11 @@ export class Library extends EventTarget {
         const queued = new Map(); // note id -> op
         for (const { key, value } of await this.store.all('outbox')) {
             const op = { ...value, key };
+            const file = await this.store.get('listings', RENAMED_KEY + op.id); // it is another file by now
+            if (file && this.items.get(op.id) === undefined) Object.assign(op, { id: file.id, baseMd5: '' });
             if (this.trashed.has(op.id)) continue;
             const other = queued.get(op.id);
-            const mine = (o) => (o.session === this.session ? 1 : 0);
+            const mine = (o) => (this.waiting.get(o.id)?.key === o.key ? 2 : o.session === this.session ? 1 : 0);
             if (!other || mine(op) - mine(other) > 0 || (mine(op) === mine(other) && op.at >= other.at)) queued.set(op.id, op);
         }
         if (this.notebook !== nb) return;
@@ -1184,7 +1187,7 @@ export class Library extends EventTarget {
         const encoded = this.encode(text, id);
         encoded.catch(() => {});
         const at = Date.now();
-        const draft = this.writeDraft(item, encoded);
+        const draft = this.writeDraft(item, encoded, { whole: !clashes.length });
         // The text before this edit, now and then, for Version History.
         const before = this.raws.get(id);
         if (before !== undefined) this.snapshot(id, before, { reason: 'edit', every: EDIT_SNAPSHOT_EVERY }).catch(() => {});
@@ -1204,7 +1207,7 @@ export class Library extends EventTarget {
                 let current = this.items.get(this.currentId(id)) ?? item;
                 const renamed = this.renamedIds.has(id);
                 if (renamed && !this.items.has(this.currentId(id))) {
-                    current = { ...item, id: this.currentId(id), md5: '' }; // (and its notebook was left)
+                    current = item; // (and its notebook was left)
                 } else if (renamed) {
                     // It got its id on Drive while this waited, and its newest text went along (becomes()).
                     for (const other of clashes) await this.keepCopy(current, other, await encoded);
@@ -1234,10 +1237,10 @@ export class Library extends EventTarget {
                 if (open) this.raws.set(id, raw);
                 try {
                     for (const other of clashes) copies.push(await this.keepCopy(current, other, raw));
-                    const r = await this.upload(current, raw, current.md5, { session: this.session, notebookId: item.notebookId, at, ...(renamed ? { lineage: this.lineageOf(id) } : {}) });
+                    const r = await this.upload(current, raw, current.md5, { session: this.session, notebookId: item.notebookId, at, file: this.currentId(current.id) });
                     return { ...r, ...(joined ? { merged: true } : {}), ...(copies.length ? { conflictCopy: copies[0] } : {}) };
                 } catch (e) {
-                    await this.queueSave(current, raw); // kept on this device; a flush uploads it
+                    await this.queueSave(current, raw, at); // kept on this device; a flush uploads it
                     const later = isRetryable(e) || e instanceof LockedError;
                     if (later) this.flushLater();
                     return { queued: true, ...(later ? {} : { error: e.message }), ...(joined ? { merged: true } : {}), ...(copies.length ? { conflictCopy: copies[0] } : {}) };
@@ -1294,8 +1297,9 @@ export class Library extends EventTarget {
     // Uploading. An edit is {session, notebookId, lineage}: the page that made
     // it, and fingerprints of earlier texts (as stored) that it was made from and
     // that may have reached Drive without an answer coming back; `at`: when it
-    // was made. `base`, for a
-    // note that is another file by now: {id, md5} of the version it was made from, or its text: {raw}.
+    // was made. `file`: the note's id on Drive, which this page may not know yet.
+    // `base`, for a note that is another file by now: {id, md5} of the version
+    // it was made from, or its text: {raw}. Of a queued edit also its key and stamp.
 
     /**
      * Upload a note's stored form (raw: encrypted in an encrypted notebook),
@@ -1307,30 +1311,27 @@ export class Library extends EventTarget {
      * `still`: asked when it is this tab's turn; false when there is nothing left to do.
      */
     async upload(item, raw, baseMd5, edit, still = null) {
-        if (item.id.startsWith('local-')) throw new OfflineError('not uploaded yet');
+        const id = edit.file ?? item.id;
+        if (id.startsWith('local-')) throw new OfflineError('not uploaded yet');
         raw = await this.sealIfNeeded(raw, edit.notebookId);
-        edit = { ...edit, raw };
-        return this.exclusive(`note-${item.id}`, async () => {
+        edit = { ...edit, file: id, raw, who: edit.session && `${edit.session}/${edit.note ?? item.id}` };
+        return this.exclusive(`note-${id}`, async () => {
             if (still && !(await still())) return {};
             return this.guard(async () => {
-                const remote = await this.meta(item.id);
+                const remote = await this.meta(id);
                 if (!remote) {
-                    const file = await this.store.get('listings', RENAMED_KEY + item.id); // by another tab
-                    if (file && (await this.meta(file.id))) {
-                        const r = await this.upload({ ...item, id: file.id }, raw, '', { base: { id: item.id, md5: baseMd5 }, ...edit });
-                        if (this.isMine(item.id, edit)) await this.clearQueued(item.id);
-                        return r;
-                    }
+                    const other = await this.store.get('listings', RENAMED_KEY + id); // made anew by another tab
+                    if (other && (await this.meta(other.id))) return this.upload(item, raw, baseMd5, { base: { id, md5: baseMd5 }, ...edit, file: other.id }, still);
                     return this.recreate(item, raw, edit);
                 }
+                // A page's later text is there: this one is part of it.
+                if ((await this.history(id)).uploads.some((u) => edit.who && u.by === edit.who && u.made > edit.at)) return {};
                 item.name ||= remote.name;
                 item.driveParentId ??= remote.parents?.[0];
-                // A page's later text is there: this one is part of it.
-                if ((await this.history(item.id)).uploads.some((u) => u.by === edit.session && u.made > edit.at)) return {};
                 const remoteMd5 = remote.md5Checksum ?? '';
                 // Drive has another version than this edit is based on. If this
                 // page uploaded that version itself, no one else was involved.
-                if (remoteMd5 !== baseMd5 && !(await this.isOwnUpload(item.id, remoteMd5, { session: edit.session }))) {
+                if (remoteMd5 !== baseMd5 && !(await this.isOwnUpload(id, remoteMd5, edit.who))) {
                     return this.reconcile(item, raw, baseMd5, remoteMd5, edit);
                 }
                 await this.put(item, raw, edit);
@@ -1381,18 +1382,24 @@ export class Library extends EventTarget {
 
     /** Writes a note's stored form to Drive and remembers that this device did. merge: more than the edit's own text. */
     async put(item, raw, edit, merge = false) {
+        const id = edit.file;
         if (edit.stamp === undefined && !merge) {
             // Known to be there only once the answer is back; and what is typed meanwhile is made from it.
             this.addLineage(item.id, raw);
             const key = `${DRAFT_KEY}${this.session}:${item.id}`;
             await this.store.edit('listings', key, (draft) => (draft ? { ...draft, lineage: [...draft.lineage, fingerprint(raw)] } : undefined));
         }
-        const file = await this.drive.updateFile(item.id, raw);
+        if (merge) {
+            const tried = { merge: fingerprint(raw), ours: edit.raw };
+            if (edit.stamp === undefined) this.tried.set(item.id, tried);
+            else if (edit.key) await this.store.edit('outbox', edit.key, (op) => (op && (op.stamp ?? null) === edit.stamp ? { ...op, tried } : undefined));
+        }
+        const file = await this.drive.updateFile(id, raw);
         const md5 = file.md5Checksum ?? '';
-        const prev = await this.store.get('content', item.id);
-        if (prev && !prev.dirty && prev.md5 && prev.md5 !== md5) await this.rememberBase(item.id, prev.md5, prev.text);
-        await this.store.set('content', item.id, { md5, text: raw });
-        await this.recordUpload(item.id, md5, file.modifiedTime ?? null, merge ? null : edit.session, edit.at);
+        const prev = await this.store.get('content', id);
+        if (prev && !prev.dirty && prev.md5 && prev.md5 !== md5) await this.rememberBase(id, prev.md5, prev.text);
+        await this.store.set('content', id, { md5, text: raw });
+        await this.recordUpload(id, md5, file.modifiedTime ?? null, merge ? null : edit.who, edit.at);
         await this.settle(item, { md5, modified: file.modifiedTime ? new Date(file.modifiedTime) : new Date() }, raw, edit);
     }
 
@@ -1424,6 +1431,7 @@ export class Library extends EventTarget {
         }
         if (!mine) return;
         this.lineage.set(id, [fingerprint(raw)]);
+        this.tried.delete(id);
         await this.clearQueued(id);
     }
 
@@ -1435,11 +1443,12 @@ export class Library extends EventTarget {
     /** Another device changed the note since `baseMd5`: merge, or keep both. */
     async reconcile(item, ours, baseMd5, remoteMd5, edit) {
         const nb = edit.notebookId;
-        const theirs = await this.drive.getText(item.id);
+        const id = edit.file;
+        const theirs = await this.drive.getText(id);
         const oursPlain = await this.decode(ours, nb);
         const theirsPlain = theirs === ours ? oursPlain : await this.decode(theirs, nb);
         const adoptTheirs = async () => {
-            await this.store.set('content', item.id, { md5: remoteMd5, text: theirs });
+            await this.store.set('content', id, { md5: remoteMd5, text: theirs });
             await this.settle(item, { md5: remoteMd5 }, theirs, edit);
         };
         if (theirs === ours || (theirsPlain !== undefined && theirsPlain === oursPlain)) {
@@ -1453,9 +1462,11 @@ export class Library extends EventTarget {
         }
         // Without the key there is no telling what changed: wait until the notebook is unlocked.
         if ((oursPlain === undefined || theirsPlain === undefined) && !this.keys.has(nb)) throw new LockedError();
-        await this.snapshot(item.id, theirs, { md5: remoteMd5, reason: 'other-device' });
+        await this.snapshot(id, theirs, { md5: remoteMd5, reason: 'other-device' });
         // A three-way merge with the version both edits started from.
-        const baseRaw = edit.base?.raw ?? (await this.baseText(edit.base?.id ?? item.id, edit.base?.md5 ?? baseMd5));
+        // (Drive may already have our merge of an earlier text of ours, only its answer got lost: then that text is what both have in common.)
+        const tried = edit.stamp === undefined ? this.tried.get(item.id) : edit.tried;
+        const baseRaw = tried?.merge === fingerprint(theirs) ? tried.ours : edit.base?.raw ?? (await this.baseText(edit.base?.id ?? id, edit.base?.md5 ?? baseMd5));
         const basePlain = baseRaw === undefined ? undefined : await this.decode(baseRaw, nb);
         const merged = [basePlain, oursPlain, theirsPlain].includes(undefined) ? null : mergeNote(basePlain, oursPlain, theirsPlain);
         if (merged !== null) {
@@ -1464,7 +1475,7 @@ export class Library extends EventTarget {
                 return { merged: true };
             }
             const raw = await this.sealLike(Vault.isEncryptedNote(ours) ? ours : theirs, merged, nb);
-            await this.snapshot(item.id, ours, { reason: 'before-merge' });
+            await this.snapshot(id, ours, { reason: 'before-merge' });
             await this.put(item, raw, edit, true);
             return { merged: true };
         }
@@ -1490,13 +1501,16 @@ export class Library extends EventTarget {
         const names = edit.notebookId === this.notebook?.id ? this.siblingsNames(parentId) : new Set();
         if (this.items.get(item.id)?.parentId === parentId) names.delete(item.name);
         const file = await this.drive.createFile(folderId, uniqueName(noteName(item.name || 'Untitled'), names), raw);
+        if (edit.file !== item.id) await this.store.set('listings', RENAMED_KEY + edit.file, { id: file.id, at: Date.now() });
         await this.becomes(item.id, file, raw, { ...edit, parentId });
         return { recreated: true };
     }
 
     /** Whether the text here (of note id) is that edit, or was made from it; else an edit that waits is another one. */
     isMine(id, edit) {
-        return edit.stamp === undefined ? edit.session === this.session : edit.stamp === this.waiting.get(id)?.stamp;
+        if (edit.stamp === undefined) return edit.session === this.session;
+        const waiting = this.waiting.get(id);
+        return Boolean(waiting) && (waiting.stamp ?? null) === edit.stamp;
     }
 
     /**
@@ -1509,7 +1523,7 @@ export class Library extends EventTarget {
         const md5 = file.md5Checksum ?? '';
         await this.store.set('content', file.id, { md5, text: raw });
         await this.store.set('listings', RENAMED_KEY + from, { id: file.id, at: Date.now() });
-        await this.recordUpload(file.id, md5, file.modifiedTime ?? null, edit.session, edit.at);
+        await this.recordUpload(file.id, md5, file.modifiedTime ?? null, edit.session && `${edit.session}/${from}`, edit.at);
         await this.store.del('content', from);
         await this.relist(edit.notebookId, parentId ?? edit.notebookId, file, from);
         const mine = this.isMine(from, edit);
@@ -1580,18 +1594,21 @@ export class Library extends EventTarget {
         return run;
     }
 
-    /** by: the page whose edit it is (null: a merge, which has more in it than what that page wrote); made: when, by this device's clock. */
-    recordUpload(id, md5, at = null, by = this.session, made = Date.now()) {
+    /**
+     * by: whose edit it is, as <page>/<the note's id there> (null: a merge, which
+     * has more in it than what was written there); made: when, by this device's clock.
+     */
+    recordUpload(id, md5, at = null, by = `${this.session}/${id}`, made = Date.now()) {
         if (!md5) return Promise.resolve();
         return this.editHistory(id, (h) => {
             h.uploads = [...h.uploads.filter((u) => u.md5 !== md5), { md5, by, at, made }].slice(-UPLOADS_KEPT);
         });
     }
 
-    /** Whether version md5 of a note is an edit of this page (or tab), and this device's newest upload of it. */
-    async isOwnUpload(id, md5, { session = this.session } = {}) {
+    /** Whether version md5 of a note is an edit by `who` (see recordUpload()), and this device's newest upload of it. */
+    async isOwnUpload(id, md5, who) {
         const last = (await this.history(id)).uploads.at(-1); // (an older one can be back because another device put that text back)
-        return Boolean(md5 && session) && last?.md5 === md5 && last.by === session;
+        return Boolean(md5 && who) && last?.md5 === md5 && last.by === who;
     }
 
     /**
@@ -1993,20 +2010,20 @@ export class Library extends EventTarget {
         this.emit('status');
     }
 
-    /** Keeps a save on this device until it can be uploaded. */
-    async queueSave(item, raw) {
+    /** Keeps a save (made at `at`) on this device until it can be uploaded. */
+    async queueSave(item, raw, at) {
         const id = item.id;
         const had = this.waiting.get(id);
         const stamp = newStamp();
         let key = `save:${id}:${this.session}`;
         // A note not on Drive yet: its text there, if this one was made from it.
-        const taken = id.startsWith('local-') && (await this.store.edit('outbox', id, (op) => (op && (op.session === this.session || op.stamp === had?.stamp) ? { ...op, text: raw, session: this.session, stamp, made: Date.now() } : undefined)));
+        const taken = id.startsWith('local-') && (await this.store.edit('outbox', id, (op) => (op && (op.session === this.session || op.stamp === had?.stamp) ? { ...op, text: raw, session: this.session, stamp, made: at } : undefined)));
         if (taken) {
             key = id;
         } else {
             await this.store.set('outbox', key, {
                 type: 'save', id, notebookId: item.notebookId, folderId: item.driveParentId, name: item.name, baseMd5: item.md5,
-                text: raw, lineage: this.lineageOf(id), session: this.session, stamp, at: Date.now(),
+                text: raw, lineage: this.lineageOf(id), tried: this.tried.get(id), session: this.session, stamp, at,
             });
             if (had && had.key !== key) await this.dropQueued(had.key, had.stamp); // this text was made from it
         }
@@ -2051,34 +2068,40 @@ export class Library extends EventTarget {
 
     async flushOnce() {
         await this.recoverDrafts();
-        const ops = (await this.store.all('outbox')).map(({ key, value }) => ({ ...value, key })).sort((a, b) => a.at - b.at);
         const conflicts = [];
+        const done = new Set(); // (one upload can leave another to do: a note's later text once the note is made)
+        let offline = false;
         this.flushError = '';
-        if (ops.length && this.notebook) {
+        for (let ops = await this.queued(done), first = true; ops.length && !offline; ops = await this.queued(done), first = false) {
             // Learn whether the notebook was encrypted meanwhile, before anything readable goes up.
-            try {
-                await this.refreshVault();
-            } catch (e) {
+            if (first && this.notebook) await this.refreshVault().catch((e) => {
                 if (!isRetryable(e)) throw e;
-            }
-        }
-        for (const { id, key } of ops) {
-            // In turn with this note's other saves, with what is queued then (a newer save drops or replaces it).
-            const run = this.inTurn(id, async () => {
-                const op = await this.store.get('outbox', key);
-                if (op) await (op.type === 'create' ? this.flushCreate(op) : this.flushSave({ ...op, key }, conflicts));
             });
-            try {
-                await run;
-            } catch (e) {
-                if (isRetryable(e)) break;
-                if (e instanceof LockedError) continue; // waits for the notebook to be unlocked
-                this.flushError = this.lastError = e.message; // kept: tried again at the next flush
+            for (const { id, key, stamp } of ops) {
+                done.add(`${key} ${stamp}`);
+                // In turn with this note's other saves, with what is queued then (a newer save drops or replaces it).
+                const run = this.inTurn(id, async () => {
+                    const op = await this.store.get('outbox', key);
+                    if (op) await (op.type === 'create' ? this.flushCreate(op) : this.flushSave({ ...op, key }, conflicts));
+                });
+                try {
+                    await run;
+                } catch (e) {
+                    offline = isRetryable(e);
+                    if (offline) break;
+                    if (e instanceof LockedError) continue; // waits for the notebook to be unlocked
+                    this.flushError = this.lastError = e.message; // kept: tried again at the next flush
+                }
             }
         }
         await this.countPending();
         if (conflicts.length) this.emit('conflicts', conflicts);
         return conflicts;
+    }
+
+    /** The queued edits in order, without those in `done`. */
+    async queued(done) {
+        return (await this.store.all('outbox')).map(({ key, value }) => ({ ...value, key })).filter((o) => !done.has(`${o.key} ${o.stamp}`)).sort((a, b) => a.at - b.at);
     }
 
     async flushCreate({ id }) {
@@ -2124,27 +2147,22 @@ export class Library extends EventTarget {
     }
 
     async flushSave(op, conflicts) {
-        let { id, baseMd5 } = op;
+        const { id, baseMd5 } = op;
         let { base } = op;
-        if (id.startsWith('local-')) {
-            const file = await this.store.get('listings', RENAMED_KEY + id);
-            if (file) {
-                [id, baseMd5] = [file.id, ''];
-            } else if (await this.store.get('outbox', id)) {
-                return; // after the note itself
-            } else {
-                // Deleted in another tab, or lost: edits win.
-                await this.store.edit('outbox', op.key, (o) => (o?.stamp === op.stamp ? null : undefined));
-                await this.store.set('outbox', id, { type: 'create', id, notebookId: op.notebookId, parentId: op.folderId === op.notebookId ? null : op.folderId, name: op.name, text: op.text, session: op.session, stamp: op.stamp, at: op.at });
-                return this.flushCreate({ id });
-            }
-        } else {
-            const file = await this.store.get('listings', RENAMED_KEY + id); // made anew by another tab
-            if (file) [base, id, baseMd5] = [{ id, md5: baseMd5 }, file.id, ''];
+        const other = await this.store.get('listings', RENAMED_KEY + id); // it is another file by now
+        if (!other && id.startsWith('local-')) {
+            if (await this.store.get('outbox', id)) return; // after the note itself
+            // Deleted in another tab, or lost: edits win.
+            const { key, folderId, baseMd5: _, ...rest } = op;
+            await this.store.set('outbox', id, { ...rest, type: 'create', parentId: folderId === op.notebookId ? null : folderId });
+            await this.dropQueued(op.key, op.stamp);
+            return this.flushCreate({ id });
         }
-        const item = this.items.get(id) ?? { id, notebookId: op.notebookId, name: op.name ?? '', parentId: null, driveParentId: op.folderId ?? null, md5: baseMd5 };
+        if (other && !id.startsWith('local-')) base = { id, md5: baseMd5 };
+        const file = other?.id ?? id;
+        const item = this.items.get(file) ?? this.items.get(id) ?? { id: file, notebookId: op.notebookId, name: op.name ?? '', parentId: null, driveParentId: op.folderId ?? null, md5: baseMd5 };
         const still = async () => (await this.store.get('outbox', op.key))?.stamp === op.stamp;
-        const r = await this.upload(item, op.text, baseMd5, { session: op.session, notebookId: op.notebookId, lineage: op.lineage, stamp: op.stamp, at: op.made ?? op.at, key: op.key, base }, still);
+        const r = await this.upload(item, op.text, other ? '' : baseMd5, { session: op.session, notebookId: op.notebookId, lineage: op.lineage ?? [], stamp: op.stamp ?? null, at: op.made ?? op.at, key: op.key, tried: op.tried, base, file, note: id }, still);
         if (r.conflictCopy) conflicts.push(r.conflictCopy);
         await this.dropQueued(op.key, op.stamp);
     }
@@ -2162,16 +2180,19 @@ export class Library extends EventTarget {
         if (!item || (this.vault && !this.keys.has(item.notebookId))) return;
         const now = this.texts.get(item.id);
         const both = from === undefined || now === undefined || from === now ? text : mergeNote(from, text, now);
-        // (If it does not merge, nothing says what it was made from: the other text is kept too.)
-        this.writeDraft(both === null ? { ...item, md5: '' } : item, this.encode(both ?? text, item.id));
+        this.writeDraft(item, this.encode(both ?? text, item.id), { whole: both !== null });
     }
 
-    /** Returns the draft's number, for dropDraft(). */
-    writeDraft(item, encoded) {
+    /**
+     * Returns the draft's number, for dropDraft(). `whole`: what the note has
+     * now is in it. Else nothing says what it was made from, so that the other
+     * text is kept too when it is taken up.
+     */
+    writeDraft(item, encoded, { whole = true } = {}) {
         const id = item.id;
         const n = (this.drafts.get(id) ?? 0) + 1;
         this.drafts.set(id, n);
-        const draft = { id, session: this.session, notebookId: item.notebookId, folderId: item.driveParentId, name: item.name, baseMd5: item.md5, lineage: this.lineageOf(id), at: Date.now() };
+        const draft = { id, session: this.session, notebookId: item.notebookId, folderId: item.driveParentId, name: item.name, baseMd5: whole ? item.md5 : '', lineage: whole ? this.lineageOf(id) : [], at: Date.now() };
         this.draftTurn = (this.draftTurn ?? Promise.resolve()).then(async () => {
             const text = await encoded;
             if (this.drafts.get(id) !== n) return;
