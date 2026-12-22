@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QMutex>
 #include <QObject>
 #include <QQmlEngine>
 #include <QUrl>
@@ -36,8 +37,11 @@ public:
 
     int revision() const;
 
-    /// Cached metadata for a note file (local path).
+    /// Cached metadata for a note file (local path). Any thread.
     FrontMatter::Meta metaForFile(const QString &filePath) const;
+    /// The same for a file that was just looked at (a folder's listing): the
+    /// file system is not asked again. A list view of many notes reads this way.
+    FrontMatter::Meta metaForFile(const QString &filePath, qint64 modified, qint64 size) const;
     /// Creation time from front matter, else the file's birth/modification time.
     QDateTime createdForFile(const QString &filePath) const;
 
@@ -73,6 +77,8 @@ public:
 
     /// Files were changed behind our back (e.g. by sync); re-read them.
     Q_INVOKABLE void filesChanged(const QStringList &paths);
+    /// Drops what is remembered of a note's front matter (it was just written).
+    void forget(const QString &path);
 
     /// Manual order of a folder's notes and subfolders (file names, from
     /// "X-Marknote-Order" in its .directory). Names not listed come last.
@@ -117,19 +123,26 @@ private:
     void bump(const QString &path);
 
     struct CacheEntry {
-        QDateTime modified;
+        qint64 modified = 0; ///< FrontMatter::fileModified
         qint64 size = -1;
         FrontMatter::Meta meta;
     };
+    mutable QMutex m_mutex; ///< for m_cache: ActionNotes reads off the GUI thread
     mutable QHash<QString, CacheEntry> m_cache;
 
     struct BodyEntry {
-        QDateTime modified;
+        qint64 modified = 0; ///< FrontMatter::fileModified
         qint64 size = -1;
         QString lowerBody;
     };
     mutable QHash<QString, BodyEntry> m_bodyCache;
-    mutable QHash<QString, QStringList> m_orderCache;
+    struct Order {
+        QStringList names;
+        QHash<QString, int> places; ///< name → its (first) index
+    };
+    const Order &orderOf(const QString &folder) const;
+    const Order &rememberOrder(const QString &folder, const QStringList &names) const;
+    mutable QHash<QString, Order> m_orderCache;
     bool writeOrder(const QString &folder, const QStringList &order);
     int m_revision = 0;
 };

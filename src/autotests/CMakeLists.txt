@@ -194,3 +194,15 @@ ecm_add_test(emojitest.cpp
     LINK_LIBRARIES marknote_static Qt::Test
     NAME_PREFIX "marknote-"
 )
+
+ecm_add_test(notesmodeltest.cpp
+    TEST_NAME notesmodeltest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+
+ecm_add_test(todomodeltest.cpp
+    TEST_NAME todomodeltest
+    LINK_LIBRARIES marknote_static Qt::Test Qt::Quick
+    NAME_PREFIX "marknote-"
+)

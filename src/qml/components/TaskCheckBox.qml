@@ -32,14 +32,17 @@ QQC2.AbstractButton {
             opacity: box.enabled ? 1 : 0.6
             Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
 
-            Kirigami.Icon {
+            // (Made when ticked: a list has many boxes.)
+            Loader {
                 anchors.centerIn: parent
                 width: 14
                 height: 14
-                visible: box.checked
-                source: "checkmark"
-                isMask: true
-                color: Kirigami.Theme.highlightedTextColor
+                active: box.checked
+                sourceComponent: Kirigami.Icon {
+                    source: "checkmark"
+                    isMask: true
+                    color: Kirigami.Theme.highlightedTextColor
+                }
             }
         }
     }

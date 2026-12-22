@@ -106,10 +106,14 @@ StatetfulApp.StatefulWindow {
 
                 // Only create and push if it's not already there
                 if (!alreadyExists) {
-                    let page = component.createObject(pageStack, properties);
+                    const spare = typeName === "RichEditPage" ? root.takeSpare() : null;
+                    let page = spare ?? component.createObject(pageStack, properties);
                     if (page) {
                         root.pageStack.push(page);
                         if (!root.visible) root.visible = true;
+                    }
+                    if (spare) {
+                        spare.shown();
                     }
                 }
             } else if (component.status === Component.Error) {
@@ -119,6 +123,58 @@ StatetfulApp.StatefulWindow {
 
         component.statusChanged.connect(tryPush);
         tryPush();
+    }
+
+    // The page a note is edited in is made ahead of time, bit by bit while
+    // nothing else is to do: made when the first note was opened, it kept the
+    // window from responding for half a second (and again after each change of
+    // notebook, which closes the page). There is one while no note is open. It
+    // is in no window until then: nothing of it shows or takes a shortcut.
+    property var sparePage: null
+    property var spareIncubator: null // while it is being made
+    readonly property bool spareWanted: root.visible && root.pageStack.depth === 1 && NavigationController.notebookPath.length > 0 && NavigationController.notePath.length === 0
+    /// Keeps the page alive that came from here (it has no other owner).
+    property var usedSpare: null
+
+    Timer {
+        interval: 500 // the list of notes first
+        running: root.spareWanted && !root.sparePage && !root.spareIncubator
+        onTriggered: root.makeSpare()
+    }
+
+    function makeSpare(): void {
+        const component = Qt.createComponent("org.kde.marknote", "RichEditPage", Component.Asynchronous, root);
+        const make = () => {
+            if (component.status !== Component.Ready || !root.spareWanted || root.sparePage || root.spareIncubator) {
+                return;
+            }
+            const incubator = component.incubateObject(null, {}, Qt.Asynchronous);
+            const finish = () => {
+                if (incubator.status === Component.Ready) {
+                    root.sparePage = incubator.object;
+                }
+                if (incubator.status !== Component.Loading) {
+                    root.spareIncubator = null;
+                }
+            };
+            root.spareIncubator = incubator;
+            incubator.onStatusChanged = finish;
+            finish();
+        };
+        if (component.status === Component.Loading) {
+            component.statusChanged.connect(make);
+        } else {
+            make();
+        }
+    }
+
+    function takeSpare(): var {
+        if (root.spareIncubator) {
+            root.spareIncubator.forceCompletion(); // what is left of it, now
+        }
+        root.usedSpare = root.sparePage;
+        root.sparePage = null;
+        return root.usedSpare;
     }
 
     pageStack {
@@ -261,6 +317,9 @@ StatetfulApp.StatefulWindow {
         if (typeof page.leaveNote === "function") {
             page.leaveNote();
             page.saved = true;
+        }
+        if (page === root.usedSpare) {
+            root.usedSpare = null;
         }
         page.destroy();
     }

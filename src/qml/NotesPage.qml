@@ -28,6 +28,10 @@ Kirigami.ScrollablePage {
     readonly property bool isWideScreen: !!_window?.isWideScreen // qmllint disable missing-property
     property color backgroundColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.alternateBackgroundColor, 0.6)
     background: Rectangle {color: root.backgroundColor}
+    // The rows' colours, worked out once for all of them.
+    readonly property color rowTextColor: rowColors.textColor
+    readonly property color noteBoxColor: rowColors.boxColor
+    readonly property color noteBoxBorder: rowColors.boxBorder
     readonly property string currentSearchText: FilterState.active ? "x" : ""
     property int defaultPlaceholderWidth: notesList.width - (Kirigami.Units.largeSpacing * 4)
 
@@ -503,10 +507,15 @@ Kirigami.ScrollablePage {
     // Re-run the filter. KDescendantsProxyModel keeps stale expansion state when
     // rows of its source vanish and reappear across several re-filters, so it is
     // rebuilt (reattached) and every folder expanded to show the matches.
+    property bool filtered: false // the rows are those of a filter
     Timer {
         id: filterRefresh
         interval: 120
         onTriggered: {
+            if (!FilterState.active && !root.filtered) {
+                return; // no filter, before or now: another notebook was opened
+            }
+            root.filtered = FilterState.active;
             filterModel.invalidateFilter();
             notesProxyModel.sourceModel = null;
             notesProxyModel.sourceModel = filterModel;
@@ -536,8 +545,10 @@ Kirigami.ScrollablePage {
     /// Every tag in this notebook with its note count, for the filter bar menu.
     property var notebookTags: []
     function refreshTags(): void {
-        root.notebookTags = NavigationController.notebookPath.length > 0
-            ? NoteMetadata.tagsInNotebook(NavigationController.notebookPath) : [];
+        Qt.callLater(root.countTags); // once, when the list has followed whatever changed
+    }
+    function countTags(): void {
+        root.notebookTags = pageNotesModel.tagsInUse();
     }
     Connections {
         target: NavigationController
@@ -596,9 +607,7 @@ Kirigami.ScrollablePage {
         const item = root.findDelegate(absPath);
         if (item) {
             notesList.positionViewAtIndex(item.index, ListView.Contain);
-            item.renameField.enabled = true;
-            item.renameField.forceActiveFocus();
-            item.renameField.selectAll();
+            item.startRename();
         }
     }
 
@@ -736,6 +745,29 @@ Kirigami.ScrollablePage {
         }
     }
 
+    /// A button at the end of a note's or folder's row, seen while the mouse is on the row.
+    component RowButton: ToolButton {
+        required property Item row
+        property bool made: false // (fades in also when it was only just made)
+        readonly property bool shown: Kirigami.Settings.isMobile || row.hovered || down
+
+        display: ToolButton.IconOnly
+        opacity: made && shown ? 1 : 0
+        Behavior on opacity {
+            PropertyAnimation {
+                duration: Kirigami.Units.shortDuration
+            }
+        }
+        icon.width: row.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+        icon.height: row.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+        ToolTip.text: text
+        ToolTip.delay: Kirigami.Units.toolTipDelay
+
+        onPressedChanged: row.buttonHeld = pressed
+        Component.onCompleted: made = true
+        Component.onDestruction: if (row) row.buttonHeld = false
+    }
+
     KItemModels.KDescendantsProxyModel {
         id: notesProxyModel
         sourceModel: filterModel
@@ -744,6 +776,23 @@ Kirigami.ScrollablePage {
     ListView {
         id: notesList
         model: notesProxyModel
+
+        Item {
+            id: rowColors
+            Kirigami.Theme.inherit: false
+            Kirigami.Theme.backgroundColor: root.backgroundColor
+            readonly property color textColor: Kirigami.Theme.textColor
+            readonly property color boxColor: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.12)
+            ToolButton {
+                id: buttonMeasure // of a row (RowButton)
+                visible: false
+                display: ToolButton.IconOnly
+                icon.name: "overflow-menu"
+                icon.width: Config.treeDensity === 2 ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                icon.height: Config.treeDensity === 2 ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+            }
+            readonly property color boxBorder: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.25)
+        }
         anchors.fill: parent
         clip: true
         focus: true
@@ -756,8 +805,23 @@ Kirigami.ScrollablePage {
 
         currentIndex: -1
 
-        populate: Transition {
-            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: Kirigami.Units.shortDuration; easing.type: Easing.OutQuart }
+        // The rows fade in when others are shown (a notebook, a filter). Not a populate transition: while
+        // that runs, a row that has to move (the list gets narrow as a note opens beside it) stays where it was.
+        NumberAnimation {
+            id: fadeIn
+            target: notesList.contentItem
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Kirigami.Units.shortDuration
+            easing.type: Easing.OutQuart
+            running: true
+        }
+        Connections {
+            target: notesProxyModel
+            function onModelReset(): void {
+                fadeIn.restart();
+            }
         }
         add: Transition {
             NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: Kirigami.Units.longDuration; easing.type: Easing.InOutQuart }
@@ -946,11 +1010,7 @@ Kirigami.ScrollablePage {
             Kirigami.Action {
                 text: KI18n.i18nc("@action:inmenu", "Rename")
                 icon.name: "edit-rename"
-                onTriggered: {
-                    folderMenu.delegateItem.renameField.enabled = true;
-                    folderMenu.delegateItem.renameField.forceActiveFocus();
-                    folderMenu.delegateItem.renameField.selectAll();
-                }
+                onTriggered: folderMenu.delegateItem.startRename()
             }
 
             Kirigami.Action {
@@ -1009,11 +1069,7 @@ Kirigami.ScrollablePage {
             Kirigami.Action {
                 text: KI18n.i18nc("@action:inmenu", "Rename")
                 icon.name: "edit-rename"
-                onTriggered: {
-                    menu.delegateItem.renameField.enabled = true;
-                    menu.delegateItem.renameField.forceActiveFocus();
-                    menu.delegateItem.renameField.selectAll();
-                }
+                onTriggered: menu.delegateItem.startRename()
             }
 
             Kirigami.Action {
@@ -1175,8 +1231,22 @@ Kirigami.ScrollablePage {
             required property string createdShort
             required property string noteIcon
             required property bool noteIconIsEmoji
-            property alias renameField: renameField
             property bool isRenaming: false
+            /// The name is a text field now.
+            property bool editingName: false
+
+            function startRename(): void {
+                editingName = true;
+                nameField.item.forceActiveFocus();
+                nameField.item.selectAll();
+            }
+
+            // What a row shows only sometimes (the name field, its buttons, tags, icons) is made
+            // when it is needed: a list of many notes is made anew when it is filtered or opened.
+            /// One of the row's buttons is held down, or its menu is open.
+            property bool buttonHeld: false
+            readonly property bool menuOpen: (menu.opened && menu.delegateItem === delegateItem) || (folderMenu.opened && folderMenu.delegateItem === delegateItem)
+            readonly property bool buttonsNeeded: Kirigami.Settings.isMobile || hovered || activeFocus || buttonHeld || menuOpen
 
             required property int kDescendantLevel
             required property bool kDescendantExpandable
@@ -1212,6 +1282,11 @@ Kirigami.ScrollablePage {
             readonly property var tagList: tags ? Array.from(tags) : []
             readonly property bool showTags: Config.showTagsColumn && !isFolder && tagList.length > 0
             readonly property bool showCreated: Config.showCreatedColumn && createdText.length > 0
+            // Room for the buttons, there or not; keep the tighter rows tight.
+            readonly property real buttonHeight: comfortable ? buttonMeasure.implicitHeight
+                : Math.min(buttonMeasure.implicitHeight, Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * (compact ? 1 : 2))
+            /// Height of the second line (narrowMeta).
+            readonly property int metaHeight: Math.round(Kirigami.Units.gridUnit * (comfortable ? 1.1 : 0.85))
             // Arrived from the sync destination and not opened since (folders: how many inside).
             readonly property int syncUnseen: SyncManager.activityRevision >= 0 && isRelevant
                 ? (isFolder ? SyncManager.unseenIn(normPath) : (SyncManager.isUnseen(normPath) ? 1 : 0)) : 0
@@ -1225,8 +1300,9 @@ Kirigami.ScrollablePage {
             height: isRelevant ? implicitHeight : 0
             enabled: isRelevant
 
+            property bool completed: false
             function updateColor(): void {
-                if (!delegateItem.background || !ApplicationWindow.window) {
+                if (!delegateItem.completed || !delegateItem.background || !ApplicationWindow.window) {
                     return;
                 }
 
@@ -1248,6 +1324,7 @@ Kirigami.ScrollablePage {
             onBackgroundChanged: updateColor();
 
             Component.onCompleted: {
+                completed = true;
                 updateColor();
                 if (kDescendantExpandable) pageNotesModel.fetchMore(path);
             }
@@ -1267,13 +1344,11 @@ Kirigami.ScrollablePage {
             Keys.onLeftPressed: if (kDescendantExpandable && kDescendantExpanded) {
                 notesProxyModel.toggleChildren(index);
             }
-            Keys.onReturnPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
-            Keys.onEnterPressed: if (!delegateItem.isRenaming && !renameField.enabled) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
+            Keys.onReturnPressed: if (!delegateItem.isRenaming && !delegateItem.editingName) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
+            Keys.onEnterPressed: if (!delegateItem.isRenaming && !delegateItem.editingName) { root.activateItem(delegateItem.index, isFolder && kDescendantExpandable, path) }
             Keys.onPressed: (event) => {
-                if (event.key === Qt.Key_F2 && !renameField.enabled) {
-                    renameField.enabled = true;
-                    renameField.forceActiveFocus();
-                    renameField.selectAll();
+                if (event.key === Qt.Key_F2 && !delegateItem.editingName) {
+                    delegateItem.startRename();
                     event.accepted = true;
                 } else if (event.key === Qt.Key_Menu) {
                     delegateItem.openContextMenu();
@@ -1370,15 +1445,17 @@ Kirigami.ScrollablePage {
             }
 
             // Insertion line for manual order.
-            Rectangle {
+            Loader {
                 z: 100
-                visible: delegateItem.isDropTarget && delegateItem.dropZone !== "into"
+                active: delegateItem.isDropTarget && delegateItem.dropZone !== "into"
                 x: Kirigami.Units.gridUnit * delegateItem.visualLevel
                 width: parent.width - x - Kirigami.Units.smallSpacing
                 height: 2
-                radius: 1
                 y: delegateItem.dropZone === "before" ? 0 : parent.height - height
-                color: Kirigami.Theme.highlightColor
+                sourceComponent: Rectangle {
+                    radius: 1
+                    color: Kirigami.Theme.highlightColor
+                }
             }
 
             ContextMenu.onRequested: (position) => delegateItem.openContextMenu()
@@ -1408,30 +1485,36 @@ Kirigami.ScrollablePage {
                     // Two-line rows: level with the title (the text block is centred,
                     // so lift the icon by the height of the second line).
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.bottomMargin: delegateItem.narrowMeta ? metaRow.Layout.preferredHeight + textColumn.spacing : 0
+                    Layout.bottomMargin: delegateItem.narrowMeta ? delegateItem.metaHeight + textColumn.spacing : 0
 
-                    Label {
+                    Loader {
                         anchors.centerIn: parent
-                        visible: delegateItem.noteIconIsEmoji
-                        text: delegateItem.noteIcon
-                        font.pixelSize: Kirigami.Units.iconSizes.small
-                        textFormat: Text.PlainText
+                        active: delegateItem.noteIconIsEmoji
+                        sourceComponent: Label {
+                            text: delegateItem.noteIcon
+                            font.pixelSize: Kirigami.Units.iconSizes.small
+                            textFormat: Text.PlainText
+                        }
                     }
-                    Kirigami.Icon {
+                    Loader {
                         anchors.fill: parent
-                        visible: !delegateItem.noteIconIsEmoji && (delegateItem.noteIcon.length > 0 || delegateItem.isFolder)
-                        source: delegateItem.noteIcon.length > 0 ? delegateItem.noteIcon : "folder"
+                        active: !delegateItem.noteIconIsEmoji && (delegateItem.noteIcon.length > 0 || delegateItem.isFolder)
+                        sourceComponent: Kirigami.Icon {
+                            source: delegateItem.noteIcon.length > 0 ? delegateItem.noteIcon : "folder"
+                        }
                     }
                     // A note without an icon: a plain grey box.
-                    Rectangle {
+                    Loader {
                         anchors.centerIn: parent
-                        visible: !delegateItem.noteIconIsEmoji && delegateItem.noteIcon.length === 0 && !delegateItem.isFolder
                         width: Math.round(parent.width * 0.7)
                         height: width
-                        radius: Math.max(2, width / 5)
-                        color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.12)
-                        border.width: 1
-                        border.color: Kirigami.ColorUtils.linearInterpolation(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.25)
+                        active: !delegateItem.noteIconIsEmoji && delegateItem.noteIcon.length === 0 && !delegateItem.isFolder
+                        sourceComponent: Rectangle {
+                            radius: Math.max(2, width / 5)
+                            color: root.noteBoxColor
+                            border.width: 1
+                            border.color: root.noteBoxBorder
+                        }
                     }
                 }
 
@@ -1439,13 +1522,8 @@ Kirigami.ScrollablePage {
                     id: textColumn
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
+                    Layout.topMargin: spacing
                     spacing: delegateItem.comfortable ? Math.round(Kirigami.Units.smallSpacing / 2) : 0
-
-                    Item{
-                        id: textcolorItem
-                        Kirigami.Theme.inherit: false
-                        property color textcolor: Kirigami.Theme.textColor
-                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1459,270 +1537,265 @@ Kirigami.ScrollablePage {
 
                             text: delegateItem.name
                             elide: Qt.ElideRight
-                            visible: !renameField.enabled
-                            color: textcolorItem.textcolor
+                            visible: !delegateItem.editingName
+                            color: root.rowTextColor
                             font.weight: delegateItem.isFolder || delegateItem.syncUnseen > 0 ? Font.DemiBold : Font.Normal
                         }
 
                         // "Updated" marker, like unread mail.
-                        Rectangle {
-                            id: unseenDot
-                            visible: delegateItem.syncUnseen > 0 && !renameField.enabled
+                        Loader {
+                            active: delegateItem.syncUnseen > 0 && !delegateItem.editingName
+                            visible: active
                             Layout.alignment: Qt.AlignVCenter
                             Layout.rightMargin: delegateItem.isFolder ? 0 : Kirigami.Units.smallSpacing
-                            implicitWidth: delegateItem.isFolder ? Math.max(height, folderCount.implicitWidth + Kirigami.Units.smallSpacing * 2) : Math.round(Kirigami.Units.gridUnit * 0.45)
-                            implicitHeight: delegateItem.isFolder ? Math.round(Kirigami.Units.gridUnit * 0.9) : Math.round(Kirigami.Units.gridUnit * 0.45)
-                            radius: height / 2
-                            color: Kirigami.Theme.highlightColor
-                            Label {
-                                id: folderCount
-                                visible: delegateItem.isFolder
-                                anchors.centerIn: parent
-                                text: delegateItem.syncUnseen
-                                color: Kirigami.Theme.highlightedTextColor
-                                font: Kirigami.Theme.smallFont
+                            sourceComponent: Rectangle {
+                                implicitWidth: delegateItem.isFolder ? Math.max(height, folderCount.implicitWidth + Kirigami.Units.smallSpacing * 2) : Math.round(Kirigami.Units.gridUnit * 0.45)
+                                implicitHeight: delegateItem.isFolder ? Math.round(Kirigami.Units.gridUnit * 0.9) : Math.round(Kirigami.Units.gridUnit * 0.45)
+                                radius: height / 2
+                                color: Kirigami.Theme.highlightColor
+                                Label {
+                                    id: folderCount
+                                    visible: delegateItem.isFolder
+                                    anchors.centerIn: parent
+                                    text: delegateItem.syncUnseen
+                                    color: Kirigami.Theme.highlightedTextColor
+                                    font: Kirigami.Theme.smallFont
+                                }
+                                HoverHandler { id: unseenHover }
+                                ToolTip.visible: unseenHover.hovered
+                                ToolTip.text: delegateItem.isFolder
+                                    ? KI18n.i18ncp("@info:tooltip", "1 note updated by sync", "%1 notes updated by sync", delegateItem.syncUnseen)
+                                    : KI18n.i18nc("@info:tooltip", "Updated by sync since you last opened it")
                             }
-                            HoverHandler { id: unseenHover }
-                            ToolTip.visible: unseenHover.hovered
-                            ToolTip.text: delegateItem.isFolder
-                                ? KI18n.i18ncp("@info:tooltip", "1 note updated by sync", "%1 notes updated by sync", delegateItem.syncUnseen)
-                                : KI18n.i18nc("@info:tooltip", "Updated by sync since you last opened it")
                         }
 
-                        Kirigami.ActionTextField {
-                            id: renameField
-
+                        Loader {
+                            id: nameField
+                            active: delegateItem.editingName
+                            visible: active
                             Layout.fillWidth: true
                             Layout.leftMargin: Kirigami.Units.smallSpacing
 
-                            text: delegateItem.name
-                            visible: enabled
-                            enabled: false
-                            background.visible: enabled
-                            topPadding: enabled ? Kirigami.Units.smallSpacing : 0
-                            leftPadding: enabled ? Kirigami.Units.smallSpacing : 0
-                            color: textcolorItem.textcolor
+                            sourceComponent: Kirigami.ActionTextField {
+                                id: renameField
 
-                            Keys.onReturnPressed: (event) => {
-                                acceptedAction.trigger();
-                                event.accepted = true;
-                            }
-                            Keys.onEnterPressed: (event) => {
-                                acceptedAction.trigger();
-                                event.accepted = true;
-                            }
-                            Keys.onEscapePressed: (event) => {
-                                renameField.enabled = false;
-                                event.accepted = true;
-                            }
+                                text: delegateItem.name
+                                topPadding: Kirigami.Units.smallSpacing
+                                leftPadding: Kirigami.Units.smallSpacing
+                                color: root.rowTextColor
 
-                            rightActions: [
-                                Kirigami.Action {
-                                    id: acceptedAction
-                                    icon.name: "answer-correct"
-                                    enabled: renameField.text.length > 0
-                                    visible: renameField.enabled
-                                    onTriggered: {
-                                        if (renameField.text === delegateItem.name) {
-                                            renameField.enabled = false;
-                                            return;
-                                        }
-
-                                        delegateItem.isRenaming = true;
-                                        renameField.enabled = false;
-                                        const oldUrl = delegateItem.fileUrl;
-                                        const renamedUrl = pageNotesModel.renameNote(oldUrl, renameField.text);
-
-                                        if (renamedUrl && renamedUrl.toString().length > 0) {
-                                            NavigationController.noteRenamed(oldUrl, renamedUrl);
-                                        }
-                                        Qt.callLater(() => {
-                                            delegateItem.isRenaming = false;
-                                        });
-                                    }
+                                Keys.onReturnPressed: (event) => {
+                                    acceptedAction.trigger();
+                                    event.accepted = true;
                                 }
-                            ]
+                                Keys.onEnterPressed: (event) => {
+                                    acceptedAction.trigger();
+                                    event.accepted = true;
+                                }
+                                Keys.onEscapePressed: (event) => {
+                                    event.accepted = true;
+                                    delegateItem.editingName = false;
+                                }
+
+                                rightActions: [
+                                    Kirigami.Action {
+                                        id: acceptedAction
+                                        icon.name: "answer-correct"
+                                        enabled: renameField.text.length > 0
+                                        onTriggered: {
+                                            const name = renameField.text; // (the field goes with editingName)
+                                            const row = delegateItem;
+                                            if (name === row.name) {
+                                                row.editingName = false;
+                                                return;
+                                            }
+
+                                            row.isRenaming = true;
+                                            row.editingName = false;
+                                            const oldUrl = row.fileUrl;
+                                            const renamedUrl = pageNotesModel.renameNote(oldUrl, name);
+
+                                            if (renamedUrl && renamedUrl.toString().length > 0) {
+                                                NavigationController.noteRenamed(oldUrl, renamedUrl);
+                                            }
+                                            Qt.callLater(() => {
+                                                if (row) {
+                                                    row.isRenaming = false;
+                                                }
+                                            });
+                                        }
+                                    }
+                                ]
+                            }
                         }
 
-
                         // Compact, narrow: tag dots and a short date at the end of the line.
-                        Row {
-                            visible: !delegateItem.wide && delegateItem.compact && !delegateItem.isFolder && !renameField.enabled
-                                     && (delegateItem.showTags || delegateItem.showCreated)
+                        Loader {
+                            active: !delegateItem.wide && delegateItem.compact && !delegateItem.isFolder && !delegateItem.editingName
+                                    && (delegateItem.showTags || delegateItem.showCreated)
+                            visible: active
                             Layout.alignment: Qt.AlignVCenter
-                            spacing: Math.round(Kirigami.Units.smallSpacing / 2)
-                            Repeater {
-                                model: !delegateItem.wide && delegateItem.compact && delegateItem.showTags ? delegateItem.tagList.slice(0, 3) : []
-                                delegate: Rectangle {
-                                    required property string modelData
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: Math.round(Kirigami.Units.gridUnit * 0.4)
-                                    height: width
-                                    radius: width / 2
-                                    color: FilterState.tagHue(modelData)
+                            sourceComponent: Row {
+                                spacing: Math.round(Kirigami.Units.smallSpacing / 2)
+                                Repeater {
+                                    model: delegateItem.showTags ? delegateItem.tagList.slice(0, 3) : []
+                                    delegate: Rectangle {
+                                        required property string modelData
+                                        anchors.verticalCenter: parent?.verticalCenter
+                                        width: Math.round(Kirigami.Units.gridUnit * 0.4)
+                                        height: width
+                                        radius: width / 2
+                                        color: FilterState.tagHue(modelData)
+                                    }
                                 }
-                            }
-                            Label {
-                                visible: delegateItem.showCreated
-                                anchors.verticalCenter: parent.verticalCenter
-                                leftPadding: Kirigami.Units.smallSpacing / 2
-                                text: delegateItem.createdShort
-                                color: Kirigami.Theme.disabledTextColor
-                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                Label {
+                                    visible: delegateItem.showCreated
+                                    anchors.verticalCenter: parent?.verticalCenter
+                                    leftPadding: Kirigami.Units.smallSpacing / 2
+                                    text: delegateItem.createdShort
+                                    color: Kirigami.Theme.disabledTextColor
+                                    font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                }
                             }
                         }
 
                         // Wide layout: tags and created date as columns on the same line.
-                        Row {
-                            visible: delegateItem.wide && delegateItem.showTags && !renameField.enabled
-                            spacing: Kirigami.Units.smallSpacing / 2
-                            Repeater {
-                                model: delegateItem.wide ? delegateItem.tagList.slice(0, 3) : []
-                                delegate: TagChip {
-                                    required property string modelData
-                                    tag: modelData
-                                    selected: FilterState.tags.indexOf(modelData) !== -1
-                                    onClicked: FilterState.toggleTag(modelData)
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: KI18n.i18nc("@info:tooltip", "Filter by tag “%1”", modelData)
-                                    ToolTip.delay: Kirigami.Units.toolTipDelay
+                        Loader {
+                            active: delegateItem.wide && delegateItem.showTags && !delegateItem.editingName
+                            visible: active
+                            sourceComponent: Row {
+                                spacing: Kirigami.Units.smallSpacing / 2
+                                Repeater {
+                                    model: delegateItem.tagList.slice(0, 3)
+                                    delegate: TagChip {
+                                        required property string modelData
+                                        tag: modelData
+                                        selected: FilterState.tags.indexOf(modelData) !== -1
+                                        onClicked: FilterState.toggleTag(modelData)
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: KI18n.i18nc("@info:tooltip", "Filter by tag “%1”", modelData)
+                                        ToolTip.delay: Kirigami.Units.toolTipDelay
+                                    }
                                 }
-                            }
-                            Label {
-                                visible: delegateItem.tagList.length > 3
-                                text: "+" + (delegateItem.tagList.length - 3)
-                                color: Kirigami.Theme.disabledTextColor
+                                Label {
+                                    visible: delegateItem.tagList.length > 3
+                                    text: "+" + (delegateItem.tagList.length - 3)
+                                    color: Kirigami.Theme.disabledTextColor
+                                }
                             }
                         }
 
-                        Label {
-                            visible: delegateItem.wide && delegateItem.showCreated && !renameField.enabled
-                            text: delegateItem.createdText
-                            color: Kirigami.Theme.disabledTextColor
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            horizontalAlignment: Text.AlignRight
+                        Loader {
+                            active: delegateItem.wide && delegateItem.showCreated && !delegateItem.editingName
+                            visible: active
                             Layout.preferredWidth: Kirigami.Units.gridUnit * 6
-                            elide: Text.ElideRight
+                            sourceComponent: Label {
+                                text: delegateItem.createdText
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                horizontalAlignment: Text.AlignRight
+                                elide: Text.ElideRight
+                            }
                         }
                     }
 
                     // Narrow layout: created date and tags on a fixed-height second line
                     // (never wraps, so row heights stay stable while filtering).
-                    Row {
-                        id: metaRow
-                        visible: delegateItem.narrowMeta && !renameField.enabled
+                    Loader {
+                        active: delegateItem.narrowMeta && !delegateItem.editingName
+                        visible: active
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Math.round(Kirigami.Units.gridUnit * (delegateItem.comfortable ? 1.1 : 0.85))
+                        Layout.preferredHeight: delegateItem.metaHeight
                         Layout.leftMargin: Kirigami.Units.smallSpacing
-                        spacing: Kirigami.Units.smallSpacing
-                        clip: true
+                        sourceComponent: Row {
+                            id: metaRow
+                            spacing: Kirigami.Units.smallSpacing
+                            clip: true
 
-                        Label {
-                            visible: delegateItem.showCreated
-                            text: delegateItem.createdShort
-                            color: Kirigami.Theme.disabledTextColor
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        Repeater {
-                            model: !delegateItem.wide && delegateItem.showTags ? delegateItem.tagList.slice(0, 2) : []
-                            delegate: TagChip {
-                                required property string modelData
-                                tag: modelData
-                                small: !delegateItem.comfortable
-                                anchors.verticalCenter: parent ? parent.verticalCenter : undefined // (no parent while it is created)
-                                selected: FilterState.tags.indexOf(modelData) !== -1
-                                onClicked: FilterState.toggleTag(modelData)
+                            Label {
+                                visible: delegateItem.showCreated
+                                text: delegateItem.createdShort
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                height: metaRow.height
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            Repeater {
+                                model: delegateItem.showTags ? delegateItem.tagList.slice(0, 2) : []
+                                delegate: TagChip {
+                                    required property string modelData
+                                    tag: modelData
+                                    small: !delegateItem.comfortable
+                                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined // (no parent while it is created)
+                                    selected: FilterState.tags.indexOf(modelData) !== -1
+                                    onClicked: FilterState.toggleTag(modelData)
+                                }
+                            }
+                            Label {
+                                visible: delegateItem.showTags && delegateItem.tagList.length > 2
+                                text: "+" + (delegateItem.tagList.length - 2)
+                                color: Kirigami.Theme.disabledTextColor
+                                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                                height: metaRow.height
+                                verticalAlignment: Text.AlignVCenter
                             }
                         }
-                        Label {
-                            visible: !delegateItem.wide && delegateItem.showTags && delegateItem.tagList.length > 2
-                            text: "+" + (delegateItem.tagList.length - 2)
-                            color: Kirigami.Theme.disabledTextColor
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            height: parent.height
-                            verticalAlignment: Text.AlignVCenter
-                        }
                     }
                 }
 
-                ToolButton {
-                    id: newNoteButton
+                Loader {
+                    id: newNoteLoader
                     visible: delegateItem.isFolder
-                    text: KI18n.i18nc("@action:button", "New Note Here (named by today's date)")
-                    icon.name: "list-add"
-                    display: ToolButton.IconOnly
-                    focusPolicy: Qt.NoFocus
-
-                    opacity: {Kirigami.Settings.isMobile ? 1 : delegateItem.hovered || down ? 1 : 0 }
-                    Layout.maximumWidth: {Kirigami.Settings.isMobile ? implicitWidth : delegateItem.hovered || down ? implicitWidth : 0 }
-                    Behavior on opacity {
-                        PropertyAnimation {
-                            duration: Kirigami.Units.shortDuration
-                        }
-                    }
+                    active: visible && delegateItem.buttonsNeeded
+                    Layout.maximumWidth: item?.shown ? implicitWidth : 0
                     Layout.alignment: Qt.AlignHCenter
                     Layout.margins: 0
-                    Layout.maximumHeight: delegateItem.compact ? Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
-                        : delegateItem.comfortable ? -1 : Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
-                    icon.width: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
-                    icon.height: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
-
-                    ToolTip.visible: hovered
-                    ToolTip.text: text
-                    ToolTip.delay: Kirigami.Units.toolTipDelay
-
-                    onClicked: root.newDatedNote(delegateItem)
+                    Layout.preferredHeight: delegateItem.buttonHeight
+                    sourceComponent: RowButton {
+                        row: delegateItem
+                        text: KI18n.i18nc("@action:button", "New Note Here (named by today's date)")
+                        icon.name: "list-add"
+                        focusPolicy: Qt.NoFocus
+                        ToolTip.visible: hovered
+                        onClicked: root.newDatedNote(delegateItem)
+                    }
                 }
 
-                ToolButton{
-                    id: menuButton
-                    text: KI18n.i18nc("@action:button", "Show Menu")
-                    icon.name: "overflow-menu"
-                    down: pressed || ((menu.opened && menu.delegateItem === delegateItem) || (folderMenu.opened && folderMenu.delegateItem === delegateItem))
-                    display: ToolButton.IconOnly
-
-                    opacity: {Kirigami.Settings.isMobile ? 1 : delegateItem.hovered || down ? 1 : 0 }
-                    Layout.maximumWidth: {Kirigami.Settings.isMobile ? implicitWidth : delegateItem.hovered || down ? implicitWidth : 0 }
-
-                    Behavior on opacity {
-                        PropertyAnimation {
-                            duration: Kirigami.Units.shortDuration
-                        }
-                    }
-
-                    onPressed: openMenu()
-                    Keys.onReturnPressed: openMenu()
-                    Keys.onEnterPressed: openMenu()
-
+                Loader {
+                    id: menuLoader
+                    active: delegateItem.buttonsNeeded
+                    Layout.maximumWidth: item?.shown ? implicitWidth : 0
                     Layout.alignment: Qt.AlignHCenter
                     Layout.margins: 0
-                    // Keep compact rows tight: the hidden menu button must not set the row height.
-                    Layout.maximumHeight: delegateItem.compact ? Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
-                        : delegateItem.comfortable ? -1 : Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
-                    icon.width: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
-                    icon.height: delegateItem.comfortable ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                    Layout.preferredHeight: delegateItem.buttonHeight
+                    sourceComponent: RowButton {
+                        row: delegateItem
+                        text: KI18n.i18nc("@action:button", "Show Menu")
+                        icon.name: "overflow-menu"
+                        down: pressed || delegateItem.menuOpen
 
-                    Accessible.role: Accessible.ButtonMenu
-                    Accessible.onPressAction: openMenu()
+                        onPressed: openMenu()
+                        Keys.onReturnPressed: openMenu()
+                        Keys.onEnterPressed: openMenu()
 
-                    ToolTip.visible: hovered && !menu.visible && !folderMenu.visible
-                    ToolTip.text: text
-                    ToolTip.delay: Kirigami.Units.toolTipDelay
+                        Accessible.role: Accessible.ButtonMenu
+                        Accessible.onPressAction: openMenu()
 
-                    function openMenu(): void {
-                        const target = delegateItem.isFolder ? folderMenu : menu;
-                        target.delegateItem = delegateItem;
-                        menu.readDocUrl();
-                        target.popup(this, Qt.point(0, height))
+                        ToolTip.visible: hovered && !menu.visible && !folderMenu.visible
+
+                        function openMenu(): void {
+                            const target = delegateItem.isFolder ? folderMenu : menu;
+                            target.delegateItem = delegateItem;
+                            menu.readDocUrl();
+                            target.popup(this, Qt.point(0, height))
+                        }
                     }
                 }
             }
 
             onClicked: {
                 // Ignore the click that a drag release or rename emits.
-                if (dragHandler.active || delegateItem.isRenaming || renameField.enabled) {
+                if (dragHandler.active || delegateItem.isRenaming || delegateItem.editingName) {
                     return;
                 }
 

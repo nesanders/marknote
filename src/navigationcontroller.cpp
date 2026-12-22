@@ -46,12 +46,17 @@ QString NavigationController::notebookName() const
 
 QString NavigationController::notebookColor() const
 {
-    const QString dotDirectory = m_notebookPath % u'/' % QStringLiteral(".directory");
-    if (QFile::exists(dotDirectory)) {
-        return KDesktopFile(dotDirectory).desktopGroup().readEntry("X-MarkNote-Color");
-    } else {
+    // Every text block of a note asks for it: the file is parsed again only when it changed.
+    const QFileInfo dotDirectory(m_notebookPath % u'/' % QStringLiteral(".directory"));
+    if (!dotDirectory.exists()) {
         return QStringLiteral("#00000000");
     }
+    if (m_colorFile != dotDirectory.filePath() || m_colorModified != dotDirectory.lastModified()) {
+        m_colorFile = dotDirectory.filePath();
+        m_colorModified = dotDirectory.lastModified();
+        m_color = KDesktopFile(m_colorFile).desktopGroup().readEntry("X-MarkNote-Color");
+    }
+    return m_color;
 }
 
 void NavigationController::setNotebookPath(const QString &notebookPath)
@@ -65,6 +70,7 @@ void NavigationController::setNotebookPath(const QString &notebookPath)
         Q_EMIT notePathChanged();
     }
     Q_EMIT notebookPathChanged();
+    Q_EMIT notebookColorChanged(); // the editor's page is made before its notebook is known (Main.sparePage)
 
     if (m_mobileMode) {
         return;

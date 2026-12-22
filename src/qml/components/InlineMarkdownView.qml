@@ -30,7 +30,7 @@ Item {
 
     /// Whether @p text has anything to render (else a plain text field shows it as well).
     function hasMarkup(text: string): bool {
-        return /[\[*_`~<&\\]/.test(text);
+        return EditorActions.hasMarkup(text);
     }
 
     readonly property string notePath: NavigationController.noteFullPath.toString()

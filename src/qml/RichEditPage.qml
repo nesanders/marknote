@@ -121,7 +121,8 @@ EditPage {
 
     // Comments and suggested edits (docs/review.md): the review panel lives
     // in the block view; its actions start here.
-    Component.onCompleted: EditorActions.reviewPage = root
+    onVisibleChanged: if (visible) EditorActions.reviewPage = root
+    Component.onCompleted: if (visible) EditorActions.reviewPage = root
     readonly property var reviewPanel: root.mainContentItem ? root.mainContentItem.reviewPanel : null
 
     function suggestingHint(): void {
@@ -181,14 +182,15 @@ EditPage {
         }
     }
 
+    // For opening a note by its name, and for new sub-pages: read when that
+    // happens (their paths are set then), not kept up with the disk all the time.
     NoteBooksModel {
         id: allNotebooksModel
-        storagePath: Config.storage
     }
 
     NotesModel {
         id: notesSearchModel
-        path: NavigationController.notebookPath
+        path: ""
     }
 
     function normalizeNoteName(name: string): string {
@@ -206,6 +208,7 @@ EditPage {
         if (NavigationController.notebookPath.length > 0) {
             return NavigationController.notebookPath;
         }
+        allNotebooksModel.storagePath = Config.storage;
         if (allNotebooksModel.rowCount() === 0) {
             return "";
         }
@@ -218,6 +221,7 @@ EditPage {
         if (!normalized) {
             return "";
         }
+        allNotebooksModel.storagePath = Config.storage;
         const total = allNotebooksModel.rowCount();
         for (let i = 0; i < total; i++) {
             const idx = allNotebooksModel.index(i, 0);
@@ -225,8 +229,7 @@ EditPage {
             if (!notebookPath) {
                 continue;
             }
-            notesSearchModel.path = notebookPath;
-            if (notesSearchModel.noteExists(normalized)) {
+            if (notesSearchModel.existsIn("file://" + notebookPath, normalized, false)) {
                 return notebookPath;
             }
         }
@@ -255,8 +258,8 @@ EditPage {
         if (NavigationController.notebookPath !== targetNotebookPath) {
             NavigationController.notebookPath = targetNotebookPath;
         }
-        notesSearchModel.path = targetNotebookPath;
-        if (!notesSearchModel.noteExists(normalized)) {
+        if (!notesSearchModel.existsIn("file://" + targetNotebookPath, normalized, false)) {
+            notesSearchModel.path = targetNotebookPath;
             notesSearchModel.addNote(normalized);
         }
         NavigationController.notePath = normalized + ".md";
@@ -1784,8 +1787,8 @@ EditPage {
         }
 
         anchors {
-            bottom: parent.bottom
-            right: parent.right
+            bottom: parent?.bottom
+            right: parent?.right
 
             rightMargin: defaultSpacing
             bottomMargin: defaultSpacing

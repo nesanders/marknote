@@ -15,6 +15,8 @@ class TreeItem : public QObject
     Q_OBJECT
 
     Q_PROPERTY(QVariantMap data READ data NOTIFY dataChanged)
+    /// What kind of block it is, without rendering it (data does, each time it is read).
+    Q_PROPERTY(MDOptions::ElementType type READ type NOTIFY dataChanged)
     Q_PROPERTY(TreeItem *parent READ parent CONSTANT)
     Q_PROPERTY(QList<TreeItem *> children READ children CONSTANT)
 
