@@ -16,72 +16,59 @@ BlockTemplate {
     readonly property var blockData: root.block.data
 
     blockComponent: RowLayout {
+        id: marker
         spacing: Kirigami.Units.smallSpacing
-
-        // The item's text: the first line lines up with its marker.
-        FontMetrics {
-            id: fm
-            font.family: Config.editorFont.family
-            font.pointSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
-        }
-
-        function getTopMargin(loadedItem) {
-            return loadedItem ? Math.max(0, (fm.height - loadedItem.height) / 2) + Math.round(Kirigami.Units.smallSpacing * 0.75) : 0;
-        }
 
         // Markers in one narrow column, so the texts line up (Notion: 24px).
         readonly property real markerWidth: Math.round(Kirigami.Units.gridUnit * 1.2)
 
         Loader {
+            // The item's text: the first line lines up with its marker.
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: getTopMargin(item)
-            Layout.preferredWidth: parent.markerWidth
-            active: blockData.listType === MDOptions.ListType.TaskList
-            visible: active
+            Layout.topMargin: item ? Math.max(0, (EditorActions.textLineHeight - item.height) / 2) + Math.round(Kirigami.Units.smallSpacing * 0.75) : 0
+            Layout.preferredWidth: marker.markerWidth
+            visible: item !== null
 
-            sourceComponent: TaskCheckBox {
-                checked: blockData.isChecked
-                enabled: !EditorActions.viewing
-                onClicked: {
-                    CommandManager.toggleCheckbox(root.block);
-                }
+            sourceComponent: blockData.listType === MDOptions.ListType.TaskList ? checkBox
+                : blockData.listType === MDOptions.ListType.UnorderedList ? bullet
+                : blockData.listType === MDOptions.ListType.OrderedList ? number : null
+        }
+    }
+
+    Component {
+        id: checkBox
+        TaskCheckBox {
+            checked: blockData.isChecked
+            enabled: !EditorActions.viewing
+            onClicked: {
+                CommandManager.toggleCheckbox(root.block);
             }
         }
+    }
 
-        Loader {
-            Layout.alignment: Qt.AlignTop
-            Layout.topMargin: getTopMargin(item)
-            Layout.preferredWidth: parent.markerWidth
-            active: blockData.listType === MDOptions.ListType.UnorderedList
-            visible: active
-
-            sourceComponent: Item {
-                implicitWidth: dot.width
-                implicitHeight: dot.height
-                Rectangle {
-                    id: dot
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    color: Kirigami.Theme.textColor
-                    width: Math.round(fm.height / 4)
-                    height: width
-                    radius: width / 2.0
-                }
-            }
-        }
-
-        Loader {
-            Layout.alignment: Qt.AlignTop
-            Layout.topMargin: getTopMargin(item)
-            Layout.preferredWidth: parent.markerWidth
-            active: blockData.listType === MDOptions.ListType.OrderedList
-            visible: active
-
-            sourceComponent: Text {
-                text: blockData.listIndex + "."
-                horizontalAlignment: Text.AlignHCenter
-                font: fm.font
+    Component {
+        id: bullet
+        Item {
+            implicitWidth: dot.width
+            implicitHeight: dot.height
+            Rectangle {
+                id: dot
+                anchors.horizontalCenter: parent.horizontalCenter
                 color: Kirigami.Theme.textColor
+                width: Math.round(EditorActions.textLineHeight / 4)
+                height: width
+                radius: width / 2.0
             }
+        }
+    }
+
+    Component {
+        id: number
+        Text {
+            text: blockData.listIndex + "."
+            horizontalAlignment: Text.AlignHCenter
+            font: EditorActions.textFont
+            color: Kirigami.Theme.textColor
         }
     }
 }

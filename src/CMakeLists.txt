@@ -86,6 +86,8 @@ ecm_add_qml_module(marknote_static
         qml/components/SlashMenuPopup.qml
         qml/components/PageChipLayer.qml
         qml/components/InlineMarkdownView.qml
+        qml/components/NearbyRows.qml
+        qml/components/NearbyRow.qml
         qml/components/TaskCheckBox.qml
         # Native menu
         qml/NativeHelpMenu.qml
@@ -170,6 +172,7 @@ ecm_add_qml_module(marknote_static
         typeahead.h typeahead.cpp
         hangrecorder.h hangrecorder.cpp
         todoblock.h todoblock.cpp
+        todomodel.h todomodel.cpp
         actionblock.h actionblock.cpp
         actionnotes.h actionnotes.cpp
         actionflow.h actionflow.cpp
