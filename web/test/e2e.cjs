@@ -2058,12 +2058,21 @@ async function demoClickBelow(browser, errors) {
     assert.match(await source(), /After the code\n\nOne more$/);
     // An empty last paragraph is reused, not doubled.
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Enter');
-    await page.keyboard.press('Backspace');
-    await page.keyboard.press('Enter');
     await clickBelow();
     await page.keyboard.type('Third');
     assert.match(await source(), /One more\n\nThird$/);
+    // Enter: a new paragraph. Shift+Enter: a new line in the same one. In a list: its next item.
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('goes on');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Fourth');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('- a');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('b');
+    assert.match(await source(), /One more\n\nThird {2}\ngoes on\n\nFourth\n\n- a\n- b$/);
+    await setMode(page, 'Viewing');
+    assert.deepEqual(await page.locator('.rendered > p').evaluateAll((ps) => ps.slice(-3).map((p) => p.innerText)), ['One more', 'Third\ngoes on', 'Fourth']);
     await ctx.close();
 }
 

@@ -22,6 +22,7 @@ import { keepHeights } from './heights.js';
 import { blockGaps, isBlank } from './gaps.js';
 import { codeTags } from './codecolors.js';
 import { rowKeys } from './rowkeys.js';
+import { enterKeys } from './enterkey.js';
 import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
@@ -302,6 +303,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     Prec.highest(keymap.of([
                         indentWithTab,
                         ...rowKeys,
+                        ...enterKeys,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },
                         // Ctrl+Alt+1/2/3/4: heading 1-4, as on the desktop.
