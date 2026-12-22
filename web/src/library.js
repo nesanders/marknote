@@ -23,6 +23,7 @@ import { AuthError, OfflineError } from './drive.js';
 import * as FM from './frontmatter.js';
 import * as Actions from './actions.js';
 import * as Vault from './vault.js';
+import { md5 as md5Of } from './md5.js';
 import { mergeNote } from './merge.js';
 
 // This device's history of a note (docs/sync.md).
@@ -769,7 +770,8 @@ export class Library extends EventTarget {
         if (toFetch.length || dirsToFetch.length) {
             const jobs = [
                 ...toFetch.map(({ item, l, before, cached }) => async () => {
-                    const text = await this.drive.getText(item.id);
+                    const { text, ...v } = await this.fetchText(item.id, l.md5);
+                    if (v.md5 !== l.md5) l = { ...l, ...v }; // saved again elsewhere since it was listed
                     if (this.notebook !== nb || this.isSaving(item.id) || this.texts.get(item.id) !== before) return; // edited meanwhile: the save merges
                     const fromCache = await this.store.get('content', item.id);
                     if (fromCache?.dirty || (cached && fromCache?.md5 !== cached.md5)) return;
@@ -794,6 +796,23 @@ export class Library extends EventTarget {
                 await Promise.all(jobs.slice(i, i + 6).map(run));
                 this.emit('tree');
             }
+        }
+    }
+
+    /**
+     * A note's text on Drive, and which version that is: {text, md5}, with
+     * `modified` when it is not the one asked for, but one saved since.
+     */
+    async fetchText(id, md5) {
+        let modified;
+        for (let tries = 0; ; ++tries) {
+            const text = await this.drive.getText(id);
+            if (md5Of(text) === md5) return { text, md5, ...(modified ? { modified } : {}) };
+            const meta = await this.drive.getMeta(id);
+            // (The same version still: its bytes are not the UTF-8 of its text, e.g. with a byte order mark.)
+            if (meta.md5Checksum === md5 || tries >= 3) return { text, md5: meta.md5Checksum ?? '', ...(modified ? { modified } : {}) };
+            md5 = meta.md5Checksum ?? '';
+            modified = meta.modifiedTime ? new Date(meta.modifiedTime) : undefined;
         }
     }
 
@@ -1021,8 +1040,9 @@ export class Library extends EventTarget {
         if (this.texts.has(id)) return this.texts.get(id);
         if (this.isLockedNote(id)) throw new LockedError();
         return this.guard(async () => {
-            const raw = await this.drive.getText(id);
-            await this.store.set('content', id, { md5: item.md5, text: raw });
+            const { text: raw, ...v } = await this.fetchText(id, item.md5);
+            this.setVersion(item, v);
+            await this.store.set('content', id, { md5: v.md5, text: raw });
             const text = await this.setRaw(id, raw);
             if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lastError || 'This note could not be decrypted.');
             this.applyMeta(item);
@@ -1444,7 +1464,8 @@ export class Library extends EventTarget {
     async reconcile(item, ours, baseMd5, remoteMd5, edit) {
         const nb = edit.notebookId;
         const id = edit.file;
-        const theirs = await this.drive.getText(id);
+        const { text: theirs, md5: theirMd5 } = await this.fetchText(id, remoteMd5);
+        remoteMd5 = theirMd5;
         const oursPlain = await this.decode(ours, nb);
         const theirsPlain = theirs === ours ? oursPlain : await this.decode(theirs, nb);
         const adoptTheirs = async () => {
@@ -1517,9 +1538,10 @@ export class Library extends EventTarget {
      * A note that Drive did not have (made offline, or deleted elsewhere) is a
      * file now, made of `edit`. Other edits still under the old id, from any
      * tab, follow it (flushSave()). `rest`: {key, stamp} of the queued edit that
-     * has what the file does not have yet of this one.
+     * has what the file does not have yet of this one. `changed`: someone else
+     * changed the file already.
      */
-    async becomes(from, file, raw, { parentId, rest = null, ...edit }) {
+    async becomes(from, file, raw, { parentId, rest = null, changed = false, ...edit }) {
         const md5 = file.md5Checksum ?? '';
         await this.store.set('content', file.id, { md5, text: raw });
         await this.store.set('listings', RENAMED_KEY + from, { id: file.id, at: Date.now() });
@@ -1527,7 +1549,7 @@ export class Library extends EventTarget {
         await this.store.del('content', from);
         await this.relist(edit.notebookId, parentId ?? edit.notebookId, file, from);
         const mine = this.isMine(from, edit);
-        if (mine) this.addLineage(from, raw);
+        if (mine && !changed) this.addLineage(from, raw);
         const waiting = mine ? rest : this.waiting.get(from); // this page shows an edit that has not gone up
         if (mine) await this.clearQueued(from);
         const sent = await this.decode(raw);
@@ -2079,8 +2101,9 @@ export class Library extends EventTarget {
             });
             for (const { id, key, stamp } of ops) {
                 done.add(`${key} ${stamp}`);
-                // In turn with this note's other saves, with what is queued then (a newer save drops or replaces it).
-                const run = this.inTurn(id, async () => {
+                // In turn with this note's other saves (under the id it has on this page), with what is queued then (a newer save drops or replaces it).
+                const now = (await this.store.get('listings', RENAMED_KEY + id))?.id;
+                const run = this.inTurn(now && (this.items.has(now) || !this.items.has(id)) ? now : id, async () => {
                     const op = await this.store.get('outbox', key);
                     if (op) await (op.type === 'create' ? this.flushCreate(op) : this.flushSave({ ...op, key }, conflicts));
                 });
@@ -2119,7 +2142,9 @@ export class Library extends EventTarget {
                     } catch (e) {
                         if (e.status !== 409) throw e;
                         const file = await this.meta(fileId);
-                        return file && { file, text: await this.drive.getText(fileId) };
+                        if (!file) return null;
+                        const { text, md5 } = await this.fetchText(fileId, file.md5Checksum ?? '');
+                        return { file: { ...file, md5Checksum: md5 }, text };
                     }
                 };
                 return (op.fileId && (await make(op.fileId))) || make(await this.newFileId()); // (made earlier and deleted elsewhere since: edits win)
@@ -2136,7 +2161,7 @@ export class Library extends EventTarget {
                 return rest;
             };
             const rest = made.text === raw ? null : await save(op, [], changed && op.sent ? { raw: op.sent[0] } : undefined);
-            await this.becomes(id, made.file, made.text, { ...op, at: op.made ?? op.at, rest });
+            await this.becomes(id, made.file, made.text, { ...op, at: op.made ?? op.at, rest, changed });
             let late = null; // written by another tab while it went up
             await this.store.edit('outbox', id, (o) => {
                 late = o && o.stamp !== op.stamp ? o : null;

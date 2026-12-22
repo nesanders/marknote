@@ -5,19 +5,8 @@
 // same file shapes, no network.
 
 import { DriveError, FOLDER } from './drive.js';
+import { md5 } from './md5.js';
 import { localToday, addDays } from './todo.js';
-
-function hash(text) {
-    // FNV-1a, two lanes: only identity matters here (Drive uses md5).
-    let a = 0x811c9dc5;
-    let b = 0x01000193;
-    for (let i = 0; i < text.length; ++i) {
-        const c = text.charCodeAt(i);
-        a = Math.imul(a ^ c, 0x01000193) >>> 0;
-        b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
-    }
-    return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
-}
 
 export class FakeDrive {
     constructor() {
@@ -55,7 +44,7 @@ export class FakeDrive {
         const node = { id, name, mimeType, parents: [parentId], trashed: false, createdTime: created ?? now, modifiedTime: now };
         if (mimeType !== FOLDER) {
             node.content = content;
-            node.md5Checksum = typeof content === 'string' ? hash(content) : hash(`${content.size}:${this.next}`);
+            node.md5Checksum = md5(typeof content === 'string' ? content : `${content.size}:${this.next}`);
             this.revise(node);
         }
         this.nodes.set(id, node);
@@ -152,7 +141,7 @@ export class FakeDrive {
         await this.tick();
         const node = this.live(fileId);
         node.content = text;
-        node.md5Checksum = hash(text);
+        node.md5Checksum = md5(text);
         node.modifiedTime = new Date().toISOString();
         this.revise(node);
         return this.view(node);
@@ -205,7 +194,7 @@ export class FakeDrive {
     externalEdit(fileId, text, { user = 'Other device', at = new Date() } = {}) {
         const node = this.live(fileId);
         node.content = text;
-        node.md5Checksum = hash(text);
+        node.md5Checksum = md5(text);
         node.modifiedTime = at.toISOString();
         this.revise(node, user);
     }

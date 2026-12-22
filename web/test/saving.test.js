@@ -6,10 +6,12 @@
 // thought of; the others name what they found.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { FakeDrive } from '../src/fakedrive.js';
 import { DriveError, FOLDER, OfflineError } from '../src/drive.js';
 import { Library, fingerprint } from '../src/library.js';
+import { md5 } from '../src/md5.js';
 import { MemoryStore } from '../src/store.js';
 import * as Vault from '../src/vault.js';
 import { FakeLocks } from './fakelocks.js';
@@ -277,4 +279,22 @@ test('fingerprints tell texts apart', () => {
     const texts = ['', 'a', 'b', 'ab', 'ba', TEXT, TEXT + ' ', TEXT.toUpperCase(), 'é', 'e\u0301', '📝'];
     assert.equal(new Set(texts.map(fingerprint)).size, texts.length);
     assert.equal(fingerprint(TEXT), fingerprint('one\ntwo\n' + 'three\nfour\nfive\n'));
+});
+
+test('a note saved elsewhere between the listing and the download: the text is kept as the version it is', async () => {
+    const { drive, note, tab, store } = setup();
+    const lib = await tab();
+    drive.externalEdit(note.id, TEXT + 'first\n');
+    const listed = await drive.listTree(lib.notebook.id);
+    drive.externalEdit(note.id, TEXT + 'first\nsecond\n');
+    await lib.applyListing(listed, true);
+    assert.equal(lib.text(note.id), TEXT + 'first\nsecond\n');
+    assert.equal(lib.items.get(note.id).md5, note.md5Checksum);
+    assert.deepEqual(await store.get('content', note.id), { md5: note.md5Checksum, text: TEXT + 'first\nsecond\n' });
+});
+
+test('md5 is what Drive computes', () => {
+    for (const text of ['', 'a', TEXT, 'é 📝\n'.repeat(20), 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(63), 'x'.repeat(64), 'x'.repeat(1000)]) {
+        assert.equal(md5(text), createHash('md5').update(text).digest('hex'));
+    }
 });
