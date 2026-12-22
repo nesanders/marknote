@@ -14,6 +14,10 @@ Item {
         id: clipboard
     }
 
+    /// The notebook's colour, for what is ticked, selected or dragged in its notes; the
+    /// theme's in a notebook without one (it is transparent then, and so was all of that).
+    readonly property color accent: Qt.color(NavigationController.notebookColor).a > 0 ? NavigationController.notebookColor : Kirigami.Theme.highlightColor
+
     /// The note's text font as shown (View › Zoom) and the height of a line of
     /// it, measured once for every bullet and checkbox lined up with it.
     readonly property alias textFont: textMetrics.font
@@ -23,6 +27,15 @@ Item {
         font.family: Config.editorFont.family
         font.pointSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100))
     }
+    /// The lines of a paragraph are 1.5 times its text size high, as in the web app (and in
+    /// Notion): this many percent of what the font asks for.
+    readonly property int lineSpacing: Math.max(100, Math.round(150 * textInfo.pixelSize / textMetrics.height))
+    FontInfo {
+        id: textInfo
+        font: textMetrics.font
+    }
+    /// The room above and under the text of a list item: its lines have most of it already.
+    readonly property int itemPadding: Math.round(Kirigami.Units.smallSpacing * 0.25)
 
     property Kirigami.Action deleteBlockAction: Kirigami.Action {
         text: i18n("Delete")

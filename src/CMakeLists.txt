@@ -180,6 +180,7 @@ ecm_add_qml_module(marknote_static
         databaseblock.h databaseblock.cpp
         reviewblock.h reviewblock.cpp
         reviewhighlighter.h reviewhighlighter.cpp
+        linespacing.h linespacing.cpp
         spellcheck.h spellcheck.cpp
         gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
         gdocs/gdocsproject.h gdocs/gdocsproject.cpp

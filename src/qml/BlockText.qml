@@ -68,7 +68,12 @@ Item {
     readonly property var model: delegateModel.model
     readonly property var modelIndex: delegateModel.modelIndex(index)
 
-    property var color: Kirigami.Theme.textColor
+    /// The text of a ticked item of a checklist: muted and struck through, as in a to-do block.
+    readonly property bool ticked: {
+        const item = root.block?.parent ?? null;
+        return item !== null && item.type === MDOptions.ElementType.ListItem && item.data.isChecked === true;
+    }
+    property var color: root.ticked ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
     property int padding: 0
     property int fontBold: Kirigami.Theme.defaultFont.bold
     property int fontSize: Math.max(4, Math.round(Config.editorFont.pointSize * Config.editorZoom / 100)) // View › Zoom
@@ -92,6 +97,8 @@ Item {
         return headingLevel() > 0;
     }
 
+    /// Whether there is room left of it (the gutter) for a heading's "## " while it is edited.
+    property bool hangsMark: false
     /// The note's first heading, its title: larger than any other heading.
     property bool isTitle: false
 
@@ -103,7 +110,7 @@ Item {
         case 2: return root.fontSize * 1.5;
         case 3: return root.fontSize * 1.25;
         case 4: return root.fontSize * 1.0;
-        case 5: return root.fontSize * 0.8;
+        case 5: return root.fontSize * 1.0;
         case 6: return root.fontSize * 1.0;
         default: return root.fontSize;
         }
@@ -111,7 +118,7 @@ Item {
 
     // Inline code: the fixed-width font on a light tint (Qt's own <code> style
     // asks for "Courier New", which often falls back to a proportional font).
-    readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; background-color:"
+    readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; color:" + Kirigami.Theme.negativeTextColor + "; background-color:"
         + Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)) + ";"
     // Comments and suggested edits (docs/review.md): markers drawn as styled text.
     readonly property string reviewedHtml: {
@@ -128,8 +135,11 @@ Item {
     readonly property string notePath: NavigationController.noteFullPath.toString()
     readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
         : PageLinkHelper.renderHtml(root.reviewedHtml, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString())
+    /// Height of the lines of its text, in percent of the font's own (a heading's are close already).
+    readonly property int lineSpacing: root.isHeading() ? 100 : EditorActions.lineSpacing
     // Headings in the rendered text: the same type scale and weight as while editing.
-    readonly property string styledHtml: root.chippedHtml.replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
+    readonly property string styledHtml: root.chippedHtml.replace(/<p(?=[ >])([^>]*?)(?: style="([^"]*)")?([^>]*)>/g, (m, before, style, after) => "<p" + before + " style=\"" + (style ? style.replace(/;?$/, "; ") : "") + "line-height:" + root.lineSpacing + "%;\"" + after + ">")
+        .replace(/<code>/g, "<code style=\"" + codeStyle + "\">")
         // (A paragraph: Qt's own heading sizes win over any size given to a heading;
         // the block's margins, not the heading's, space it.)
         .replace(/<h([1-6])([^>]*)>/g, (m, level, attrs) => {
@@ -190,8 +200,8 @@ Item {
         padding: root.padding
         font.pointSize: root.fontSize
         font.bold: root.fontBold
+        font.strikeout: root.ticked
         font.family: root.fontFamily
-
     }
 
     MouseArea {
@@ -249,6 +259,7 @@ Item {
             text: root.md
             readOnly: EditorActions.viewing // Viewing mode: select and copy only
             anchors.fill: parent
+            anchors.leftMargin: -textEdit.markWidth
             visible: root.editing
             wrapMode: root.effectiveWrapMode
             background: null
@@ -257,12 +268,9 @@ Item {
             font.bold: root.editing ? (root.isHeading() ? (root.getFontWeight() >= Font.Bold) : Boolean(root.fontBold)) : Boolean(root.fontBold)
             font.weight: root.editing ? root.getFontWeight() : (root.fontBold ? Font.Bold : Font.Normal)
             font.family: root.fontFamily
+            font.strikeout: root.ticked
             color: root.color
-            selectionColor: if (NavigationController.notebookColor) {
-                                Kirigami.ColorUtils.tintWithAlpha(NavigationController.notebookColor, Kirigami.Theme.backgroundColor, 0.4)
-                            } else {
-                                Kirigami.Theme.highlightColor
-                            }
+            selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
 
 
             MouseArea {
@@ -313,6 +321,23 @@ Item {
                 // Opaque, as in the rendered view (a translucent background did not show while editing).
                 anchorColor: Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35))
                 syntaxColor: Kirigami.Theme.disabledTextColor
+            }
+
+            LineSpacing {
+                textDocument: textEdit.textDocument
+                percent: root.lineSpacing
+                hang: textEdit.markWidth
+            }
+            // A heading's "## " is left of the column, in the block's gutter: its text stays
+            // where it is (and wraps as it did) when it is clicked.
+            property string headingMark: "" // (not a binding to the text: LineSpacing changes its format)
+            function readMark(): void {
+                headingMark = root.hangsMark ? /^#{1,6} (?=.)/.exec(textEdit.text)?.[0] ?? "" : "";
+            }
+            readonly property real markWidth: headingMark.length > 0 && fieldMetrics.height > 0 /* (another font: measured again) */ ? Math.ceil(fieldMetrics.advanceWidth(headingMark)) : 0
+            FontMetrics {
+                id: fieldMetrics
+                font: textEdit.font
             }
 
             // Misspelled words underlined (the "Check spelling" setting). Only
@@ -673,8 +698,12 @@ Item {
             }
 
             property bool made: false // (its first text is no edit)
-            Component.onCompleted: made = true
+            Component.onCompleted: {
+                made = true;
+                textEdit.readMark();
+            }
             onTextChanged: {
+                textEdit.readMark();
                 if (!textEdit.made) {
                     return;
                 }

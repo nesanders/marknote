@@ -140,11 +140,7 @@ BlockTemplate {
                     color: Qt.alpha(Kirigami.Theme.textColor, 0.05) // subtle, as in Notion
                     radius: Kirigami.Units.cornerRadius
                 }
-                selectionColor: if (NavigationController.notebookColor) {
-                                    Kirigami.ColorUtils.tintWithAlpha(NavigationController.notebookColor, Kirigami.Theme.backgroundColor, 0.4)
-                                } else {
-                                    Kirigami.Theme.highlightColor
-                                }
+                selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.RightButton

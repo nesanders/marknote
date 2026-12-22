@@ -35,5 +35,6 @@ BlockTemplate {
         delegateModel: root.delegateModel
         index: root.index
         isTitle: root.isTitle
+        hangsMark: root.isTopLevel
     }
 }
