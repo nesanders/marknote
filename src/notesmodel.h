@@ -129,6 +129,9 @@ public:
     /// Whether a note (or folder) named @p name exists in @p parentFolder (notebook root when empty).
     Q_INVOKABLE bool existsIn(const QUrl &parentFolder, const QString &name, bool isFolder) const;
 
+    /// Every tag of the notes in the list: [{name, count}], sorted by name (NoteMetadata::tagsInNotebook without reading the disk).
+    Q_INVOKABLE QVariantList tagsInUse() const;
+
     QString path() const;
 
     /**

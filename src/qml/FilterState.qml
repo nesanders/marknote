@@ -70,7 +70,9 @@ QtObject {
 
     function clear(): void {
         text = "";
-        tags = [];
+        if (tags.length > 0) {
+            tags = [];
+        }
     }
 
     /// Whether a note with @p name and @p noteTags (at @p path) passes the filter.

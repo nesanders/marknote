@@ -513,7 +513,7 @@ const NotesModel::Node *NotesModel::details(const Node *node) const
         node->tags = meta.tags;
         node->created = meta.created.isValid() ? meta.created : FrontMatter::fileCreationTime(node->path);
     }
-    node->createdUtc = node->created.toUTC();
+    node->createdUtc = {};
     if (known && (node->icon != icon || node->tags != tags)) {
         node->detailsUntold = true;
     }
@@ -545,7 +545,10 @@ QVariant NotesModel::data(const QModelIndex &index, int role) const
     case Role::IsFolder:
         return node->isDir;
     case Role::Created:
-        return details(node)->createdUtc;
+        if (details(node); !node->createdUtc.isValid()) {
+            node->createdUtc = node->created.toUTC();
+        }
+        return node->createdUtc;
     case Role::CreatedShort:
         return NoteMetadata::instance()->formatCreatedShort(details(node)->created);
     case Role::CreatedText:
@@ -1118,6 +1121,29 @@ int NotesModel::totalNotesCount() const
 int NotesModel::totalFoldersCount() const
 {
     return m_totalFoldersCount;
+}
+
+QVariantList NotesModel::tagsInUse() const
+{
+    QMap<QString, int> counts;
+    std::function<void(const Node *)> count = [&](const Node *node) {
+        for (const Node *child : node->children) {
+            if (!child->isDir) {
+                for (const QString &tag : std::as_const(details(child)->tags)) {
+                    ++counts[tag];
+                }
+            }
+            count(child);
+        }
+    };
+    if (m_root) {
+        count(m_root);
+    }
+    QVariantList tags;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        tags << QVariantMap{{u"name"_s, it.key()}, {u"count"_s, it.value()}};
+    }
+    return tags;
 }
 
 void NotesModel::updateTotalNotesCount()
