@@ -1153,29 +1153,6 @@ int NotesModel::totalFoldersCount() const
     return m_totalFoldersCount;
 }
 
-QVariantList NotesModel::tagsInUse() const
-{
-    QMap<QString, int> counts;
-    std::function<void(const Node *)> count = [&](const Node *node) {
-        for (const Node *child : node->children) {
-            if (!child->isDir) {
-                for (const QString &tag : std::as_const(details(child)->tags)) {
-                    ++counts[tag];
-                }
-            }
-            count(child);
-        }
-    };
-    if (m_root) {
-        count(m_root);
-    }
-    QVariantList tags;
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
-        tags << QVariantMap{{u"name"_s, it.key()}, {u"count"_s, it.value()}};
-    }
-    return tags;
-}
-
 void NotesModel::updateTotalNotesCount()
 {
     if (m_path.isEmpty()) {

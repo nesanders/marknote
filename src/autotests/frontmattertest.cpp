@@ -3,11 +3,13 @@
 
 #include "../mdtreemodel/mdtreemodel.h"
 #include "../notemetadata/frontmatter.h"
+#include "../notemetadata/notebooktags.h"
 #include "../notemetadata/notemetadata.h"
 #include "../rich_documenthandler.h"
 
 #include <QFile>
 #include <QObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -182,6 +184,43 @@ private Q_SLOTS:
         writeFile(path, "---\nid: X\n---\n\nNow about zebras\n");
         QVERIFY(meta->noteContains(path, u"zebra"_s));
         QVERIFY(!meta->noteContains(path, u"fox"_s));
+    }
+
+    void testTagsOfTheOpenNotebook()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath(u"A/Sub"_s) && QDir(dir.path()).mkpath(u"B"_s));
+        writeFile(dir.filePath(u"A/One.md"_s), "---\ntags: [work, home]\n---\n\nText\n");
+        writeFile(dir.filePath(u"A/Sub/Two.md"_s), "---\ntags: [work]\n---\n\nText\n");
+        writeFile(dir.filePath(u"B/Three.md"_s), "No tags\n");
+        const auto tags = [](std::initializer_list<std::pair<QString, int>> list) {
+            QVariantList out;
+            for (const auto &[name, count] : list) {
+                out << QVariantMap{{u"name"_s, name}, {u"count"_s, count}};
+            }
+            return out;
+        };
+        NotebookTags notebook;
+        QSignalSpy changed(&notebook, &NotebookTags::tagsChanged);
+        notebook.setNotebook(dir.filePath(u"A"_s));
+        QTRY_COMPARE(notebook.tags(), tags({{u"home"_s, 1}, {u"work"_s, 2}}));
+        QCOMPARE(changed.size(), 1);
+        // A tag given in the app; and nothing is told when nothing changed.
+        QVERIFY(NoteMetadata::instance()->setTags(QUrl::fromLocalFile(dir.filePath(u"A/Sub/Two.md"_s)), {u"new"_s}));
+        QTRY_COMPARE(notebook.tags(), tags({{u"home"_s, 1}, {u"new"_s, 1}, {u"work"_s, 1}}));
+        notebook.refresh();
+        notebook.refresh();
+        QTest::qWait(100);
+        QCOMPARE(changed.size(), 2);
+        // Another notebook, and back while its tags are looked for.
+        notebook.setNotebook(dir.filePath(u"B"_s));
+        QTRY_VERIFY(notebook.tags().isEmpty());
+        notebook.setNotebook(dir.filePath(u"A"_s));
+        notebook.setNotebook(dir.filePath(u"B"_s));
+        notebook.setNotebook(dir.filePath(u"A"_s));
+        QTRY_COMPARE(notebook.tags().size(), 3);
+        notebook.setNotebook({});
+        QTRY_VERIFY(notebook.tags().isEmpty());
     }
 
     void testFolderIconsUseDotDirectory()

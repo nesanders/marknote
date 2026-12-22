@@ -263,7 +263,7 @@ Kirigami.ScrollablePage {
     Connections {
         target: pageNotesModel
         function onTotalNotesCountChanged(): void {
-            root.refreshTags();
+            NotebookTags.refresh();
         }
     }
 
@@ -530,7 +530,6 @@ Kirigami.ScrollablePage {
             if (FilterState.active) {
                 filterRefresh.restart();
             }
-            root.refreshTags();
         }
     }
 
@@ -544,21 +543,13 @@ Kirigami.ScrollablePage {
     }
 
     /// Every tag in this notebook with its note count, for the filter bar menu.
-    property var notebookTags: []
-    function refreshTags(): void {
-        Qt.callLater(root.countTags); // once, when the list has followed whatever changed
-    }
-    function countTags(): void {
-        root.notebookTags = pageNotesModel.tagsInUse();
-    }
+    readonly property var notebookTags: NotebookTags.tags
     Connections {
         target: NavigationController
         function onNotebookPathChanged(): void {
             FilterState.clear();
-            root.refreshTags();
         }
     }
-    Component.onCompleted: refreshTags()
 
     // --- API used by the menu bar (AppActions) ---
 

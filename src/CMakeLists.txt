@@ -150,6 +150,7 @@ ecm_add_qml_module(marknote_static
         asyncdocbuilder/asyncdocbuilder.h asyncdocbuilder/asyncdocbuilder.cpp
         notemetadata/frontmatter.h notemetadata/frontmatter.cpp
         notemetadata/notemetadata.h notemetadata/notemetadata.cpp
+        notemetadata/notebooktags.h notemetadata/notebooktags.cpp
         notemetadata/imagelinks.h notemetadata/imagelinks.cpp
         crypto/vaultcrypto.h crypto/vaultcrypto.cpp
         crypto/vaults.h crypto/vaults.cpp

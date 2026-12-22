@@ -19,8 +19,7 @@ Kirigami.Dialog {
     property string noteName: ""
 
     property var tags: []
-    readonly property var notebookTags: NavigationController.notebookPath.length > 0
-        ? NoteMetadata.tagsInNotebook(NavigationController.notebookPath) : []
+    readonly property var notebookTags: NotebookTags.tags
     readonly property string query: NoteMetadata.normalizeTag(input.text).toLowerCase()
     readonly property var suggestions: {
         const out = [];

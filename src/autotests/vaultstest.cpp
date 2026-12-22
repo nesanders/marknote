@@ -74,7 +74,7 @@ private Q_SLOTS:
         QTRY_VERIFY(told.contains(u"/Plans.md"_s) && told.contains(u"/Sub/Tagged.md"_s));
         QVERIFY(tags(u"/Plans.md"_s).isEmpty());
         QVERIFY(icon(u"/Sub/Tagged.md"_s).isEmpty());
-        QVERIFY(model.tagsInUse().isEmpty());
+        QVERIFY(NoteMetadata::instance()->tagsInNotebook(nb).isEmpty());
         told.clear();
         QVERIFY(v->unlock(nb, u"hunter22"_s));
         QTRY_VERIFY(told.contains(u"/Plans.md"_s) && told.contains(u"/Sub/Tagged.md"_s));

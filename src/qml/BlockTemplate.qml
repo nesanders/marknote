@@ -83,6 +83,11 @@ Rectangle {
         const parent = root.isTopLevel ? null : root.block?.parent ?? null;
         return parent !== null && (parent.type === MDOptions.ElementType.ListItem || parent.type === MDOptions.ElementType.Blockquote);
     }
+    /// Right in a quote, where its handle is on the quote's bar.
+    readonly property bool isOnQuoteBar: {
+        const place = root.isListItemBlock ? root.block?.parent?.parent : root.isTopLevel ? null : root.block?.parent;
+        return (place ?? null) !== null && place.type === MDOptions.ElementType.Blockquote;
+    }
     property bool isSearchMatched: false
     property bool inSelection: false
 
@@ -298,6 +303,12 @@ Rectangle {
             Component.onCompleted: made = true
             opacity: made && root.handlesShown ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+
+            Rectangle { // in place of a bit of the bar
+                anchors.fill: parent
+                visible: root.isOnQuoteBar
+                color: Kirigami.Theme.backgroundColor
+            }
 
             HandleBackground {
                 anchors.fill: parent
