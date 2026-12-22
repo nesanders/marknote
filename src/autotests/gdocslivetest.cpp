@@ -419,17 +419,21 @@ private Q_SLOTS:
 
     void recordedCases()
     {
-        QFile f(QStringLiteral(GDOCS_FIXTURES));
-        QVERIFY(f.open(QFile::ReadOnly));
-        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        const auto read = [](const QString &name) {
+            QFile f(QFileInfo(QStringLiteral(GDOCS_FIXTURES)).absolutePath() + u'/' + name);
+            return f.open(QFile::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).array() : QJsonArray();
+        };
+        const QJsonArray cases = read(u"gdocs.json"_s);
+        const QJsonArray callouts = read(u"gdocs-callouts.json"_s); // "c0"
         // Google makes one suggestion of two touching ones by the same person: compare without the markers' edges.
         static const QRegularExpression edge(u"\\+\\+\\}\\{#[\\w-]+\\}\\{\\+\\+"_s);
         static const QRegularExpression idRe(u"\\{#([\\w-]+)\\}"_s);
         const auto plain = [](QString body) {
             return body.remove(edge).remove(idRe);
         };
-        for (const QString &n : qEnvironmentVariable("MARKNOTE_TEST_GOOGLE_CASES", u"0,1"_s).split(u',')) {
-            const QJsonObject c = cases.at(n.toInt()).toObject();
+        for (const QString &n : qEnvironmentVariable("MARKNOTE_TEST_GOOGLE_CASES", u"0,1,c0,c1"_s).split(u',')) {
+            const QJsonObject c = (n.startsWith(u'c') ? callouts.at(n.mid(1).toInt()) : cases.at(n.toInt())).toObject();
+            QVERIFY(!c.isEmpty());
             Started s = start(c.value(u"note"_s).toString());
             QString t = s.text;
             int mine = 0;

@@ -209,6 +209,16 @@ Controls.MenuBar {
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Bulleted List"); icon.name: "format-list-unordered"; onTriggered: root.insert("unordered_list") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Numbered List"); icon.name: "format-list-ordered"; onTriggered: root.insert("ordered_list") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Quote"); icon.name: "format-text-blockquote"; onTriggered: root.insert("blockquote") }
+        Controls.MenuItem { text: KI18n.i18nc("@action:inmenu a line that folds what is under it", "Toggle"); icon.name: "arrow-right"; onTriggered: root.insert("toggle") }
+        Controls.Menu {
+            title: KI18n.i18nc("@title:menu a tinted box with an icon", "Callout")
+            icon.name: "documentinfo"
+            Controls.MenuItem { text: KI18n.i18nc("@item a kind of callout", "Note"); icon.name: "documentinfo"; onTriggered: root.insert("callout_NOTE") }
+            Controls.MenuItem { text: KI18n.i18nc("@item a kind of callout", "Tip"); icon.name: "help-hint"; onTriggered: root.insert("callout_TIP") }
+            Controls.MenuItem { text: KI18n.i18nc("@item a kind of callout", "Important"); icon.name: "emblem-important"; onTriggered: root.insert("callout_IMPORTANT") }
+            Controls.MenuItem { text: KI18n.i18nc("@item a kind of callout", "Warning"); icon.name: "dialog-warning"; onTriggered: root.insert("callout_WARNING") }
+            Controls.MenuItem { text: KI18n.i18nc("@item a kind of callout", "Caution"); icon.name: "dialog-error"; onTriggered: root.insert("callout_CAUTION") }
+        }
         Controls.MenuSeparator {}
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Code Block"); icon.name: "code-context"; onTriggered: root.insert("code") }
         Controls.MenuItem { text: KI18n.i18nc("@action:inmenu", "Mermaid Diagram"); icon.name: "view-preview"; onTriggered: root.insert("mermaid") }

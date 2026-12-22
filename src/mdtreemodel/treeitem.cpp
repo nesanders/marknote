@@ -5,6 +5,7 @@
 #include "mddatagenerator.h"
 #include "todoblock.h"
 #include "actionblock.h"
+#include "calloutblock.h"
 #include "databaseblock.h"
 #include "reviewblock.h"
 #include "attachments.h"
@@ -224,6 +225,39 @@ QList<TreeItem *> TreeItem::fromMarkdown(const QString &markdown, QSharedPointer
     return fromParsed(parseMarkdown(markdown, notePath(doc)), doc);
 }
 
+QList<TreeItem *> TreeItem::fromMarkdownFor(const TreeItem *place, const QString &markdown)
+{
+    if (place->isCalloutTitle()) {
+        return {buildTree(Callouts::titleItem(markdown), place->doc())};
+    }
+    return fromMarkdown(markdown, place->doc());
+}
+
+bool TreeItem::isCallout() const
+{
+    return m_item && m_item->type() == Callouts::Item::Type;
+}
+
+bool TreeItem::isCalloutTitle() const
+{
+    const auto callout = m_parent ? m_parent->m_item.dynamicCast<Callouts::Item>() : nullptr;
+    return callout && callout->titled && m_parent->m_children.value(0) == this;
+}
+
+bool TreeItem::folded() const
+{
+    return m_fold > 0;
+}
+
+void TreeItem::setFoldState(int state)
+{
+    const bool was = folded();
+    m_fold = state;
+    if (was != folded()) {
+        Q_EMIT foldedChanged();
+    }
+}
+
 QString TreeItem::notePath(const QSharedPointer<MD::Document> &doc)
 {
     if (doc && !doc->isEmpty() && doc->items().at(0)->type() == MD::ItemType::Anchor) {
@@ -372,16 +406,22 @@ static void keepFormulaLines(MD::Block *block, const QStringList &lines)
     }
 }
 
-void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+void TreeItem::keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
-    if (markdown.contains(u"$$"_s)) {
+    if (doc && markdown.contains(u"$$"_s)) {
         keepFormulaLines(doc.get(), markdown.split(u'\n'));
     }
+}
+
+void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+{
+    keepFormulas(doc, markdown);
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
     groupActions(doc, markdown);
     groupAttachments(doc, markdown);
     groupReview(doc, markdown);
+    Callouts::group(doc, markdown);
 }
 
 QString TreeItem::attachmentMarkdown() const
@@ -476,6 +516,10 @@ QVariantMap TreeItem::data() const
     }
 
     QVariantMap map;
+
+    if (const auto callout = m_item.dynamicCast<Callouts::Item>()) {
+        return MDDataGenerator::fromCallout(*callout);
+    }
 
     switch (m_item->type()) {
     case MD::ItemType::Heading:
@@ -574,6 +618,9 @@ MDOptions::ElementType TreeItem::type() const
     // Not data(): that renders the block to HTML and Markdown, and stats the note's folder.
     if (!m_item) {
         return MDOptions::ElementType(0);
+    }
+    if (isCallout()) {
+        return MDOptions::ElementType::Blockquote;
     }
     switch (m_item->type()) {
     case MD::ItemType::Heading:
@@ -757,7 +804,7 @@ void TreeItem::clearUnparsedMarkdown()
 void TreeItem::commitUnparsedMarkdown()
 {
     if (!m_unparsedMd.isNull()) {
-        const auto parsed = fromMarkdown(m_unparsedMd, doc());
+        const auto parsed = fromMarkdownFor(this, m_unparsedMd);
         if (!parsed.isEmpty() && parsed[0]->m_item) {
             m_item = parsed[0]->m_item;
 
@@ -810,7 +857,7 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
             auto parentBlock = item->m_parent->m_item.dynamicCast<MD::Block>();
             const int r = item->row();
             if (parentBlock && r >= 0 && r < parentBlock->items().size()) {
-                const auto parsed = fromMarkdown(item->m_unparsedMd, item->doc());
+                const auto parsed = fromMarkdownFor(item, item->m_unparsedMd);
                 temporary << parsed;
                 if (!parsed.isEmpty() && parsed[0]->m_item) {
                     swaps.append({parentBlock, r, parentBlock->items().at(r)});

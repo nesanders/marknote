@@ -99,6 +99,8 @@ Item {
 
     /// Whether there is room left of it (the gutter) for a heading's "## " while it is edited.
     property bool hangsMark: false
+    /// Shown where there is no text (the title of a callout or toggle), also while it is edited.
+    property string emptyText: ""
     /// The note's first heading, its title: larger than any other heading.
     property bool isTitle: false
 
@@ -207,6 +209,16 @@ Item {
         font.family: root.fontFamily
     }
 
+    Label {
+        visible: root.emptyText.length > 0 && !root.editing && (root.md ?? "").replace(/^#{1,6}\s*/, "").trim().length === 0
+        anchors.fill: textView
+        verticalAlignment: Text.AlignVCenter
+        text: root.emptyText
+        font.pointSize: root.getFontPointSize()
+        font.weight: root.getFontWeight()
+        color: Kirigami.Theme.disabledTextColor
+    }
+
     MouseArea {
         anchors.fill: textView
         enabled: !root.editing
@@ -299,6 +311,9 @@ Item {
                 if (!root.block) {
                     return "";
                 }
+                if (root.emptyText.length > 0) {
+                    return root.emptyText;
+                }
 
                 let currentType = root.block.type;
                 let parentType = root.block.parent ? root.block.parent.type : -1;
@@ -308,7 +323,8 @@ Item {
                 } else if (parentType === MDOptions.ElementType.ListItem) {
                     return "List item";
                 } else if (parentType === MDOptions.ElementType.Blockquote) {
-                    return "Quote";
+                    // (Text in a callout or toggle is text as anywhere.)
+                    return root.block.parent.data.callout === undefined ? "Quote" : "Start typing or press '/' for commands";
                 } else {
                     return "Start typing or press '/' for commands";
                 }
@@ -807,6 +823,11 @@ Item {
             }
 
             Keys.onReturnPressed: event => {
+                // Ctrl+Enter: folds the toggle around, or opens it.
+                if ((event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && CommandManager.toggleFold(root.block)) {
+                    event.accepted = true;
+                    return;
+                }
                 if (EditorActions.handleKeyEvent(event)) {
                     return;
                 }
@@ -828,7 +849,7 @@ Item {
                 // A line break never splits a review marker (markers are one line,
                 // docs/review.md): one it falls inside is closed before it and
                 // reopened after it, or the break moves just outside it.
-                if (event.modifiers & Qt.ShiftModifier) {
+                if ((event.modifiers & Qt.ShiftModifier) && CommandManager.calloutOfTitle(root.block) === null) {
                     // Two spaces before it: a line break alone is none in Markdown (the lines
                     // are shown as one). A heading is one line.
                     const lineBreak = root.isHeading() ? "\n" : "  \n";
@@ -866,7 +887,11 @@ Item {
                 const blockText = br.text;
                 const cursorPos = br.at;
 
-                if (root.block.parent.type === MDOptions.ElementType.ListItem) {
+                if (CommandManager.calloutOfTitle(root.block) !== null) {
+                    // The title of a callout or toggle is one line: on to its content.
+                    textEdit.lastSavedTextParsed = true;
+                    CommandManager.splitCalloutTitle(root.block, blockText, cursorPos);
+                } else if (root.block.parent.type === MDOptions.ElementType.ListItem) {
                     if (textEdit.text == "") {
                         if (!CommandManager.deIndentListItem(root.block, cursorPos)) {
                             CommandManager.convertToParagraph(root.block, cursorPos);
@@ -1062,7 +1087,10 @@ Item {
                             // Focus lost due to some unknown reason
                             // We need to bring it back
                             Qt.callLater(() => {
-                                model.requestFocus(root.block, model.focusedBlockCursorPos());
+                                if (!root || !root.model) {
+                                    return; // (the block went meanwhile)
+                                }
+                                root.model.requestFocus(root.block, model.focusedBlockCursorPos());
                             })
                             return;
                         }

@@ -924,6 +924,49 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .rendered li.task-item > ul, .rendered li.task-item > ol { margin-left: var(--marks); }
 .rendered blockquote { padding: 0 0 0 calc(0.9 * var(--em) + 3px); }
 .rendered blockquote::before { width: 3px; background: currentColor; top: 0; bottom: 0; }
+/*
+ * Callouts and toggles (docs/callouts.md): a tinted box with an icon, and a line
+ * with an arrow that folds what is under it. The editor's lines have the same
+ * room (ui/calloutedit.js: PAD, INDENT, RIGHT, UNDER_TITLE).
+ */
+:root {
+    --callout-note: light-dark(#0969da, #4493f8); --callout-note-bg: color-mix(in srgb, var(--callout-note) 9%, transparent);
+    --callout-tip: light-dark(#1a7f37, #3fb950); --callout-tip-bg: color-mix(in srgb, var(--callout-tip) 9%, transparent);
+    --callout-important: light-dark(#8250df, #ab7df8); --callout-important-bg: color-mix(in srgb, var(--callout-important) 9%, transparent);
+    --callout-warning: light-dark(#9a6700, #d29922); --callout-warning-bg: color-mix(in srgb, var(--callout-warning) 11%, transparent);
+    --callout-caution: light-dark(#cf222e, #f85149); --callout-caution-bg: color-mix(in srgb, var(--callout-caution) 9%, transparent);
+    --code-bg: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.callout-note { --callout: var(--callout-note); --callout-bg: var(--callout-note-bg); }
+.callout-tip { --callout: var(--callout-tip); --callout-bg: var(--callout-tip-bg); }
+.callout-important { --callout: var(--callout-important); --callout-bg: var(--callout-important-bg); }
+.callout-warning { --callout: var(--callout-warning); --callout-bg: var(--callout-warning-bg); }
+.callout-caution { --callout: var(--callout-caution); --callout-bg: var(--callout-caution-bg); }
+.rendered .callout { position: relative; margin-top: var(--object-around); margin-bottom: var(--object-around); padding: calc(0.7 * var(--em)) calc(0.9 * var(--em)) calc(0.7 * var(--em)) calc(2.5 * var(--em)); border-radius: 6px; background: var(--callout-bg); }
+.rendered .toggle-block { position: relative; margin-top: var(--p-before); margin-bottom: var(--p-after); padding-left: calc(1.6 * var(--em)); }
+.rendered .callout-body > :first-child { margin-top: 0; }
+.rendered .callout-body > :last-child, .rendered .callout-body > :is(ul, ol):last-child > li:last-child { margin-bottom: 0; }
+.rendered .callout-title { margin-bottom: calc(0.3 * var(--em)); }
+.rendered details:not([open]) > .callout-title, .rendered .callout-title:has(+ .callout-body:empty) { margin-bottom: 0; }
+.rendered summary.callout-title { cursor: pointer; list-style: none; user-select: text; }
+.rendered summary.callout-title::-webkit-details-marker { display: none; }
+.rendered .callout > .callout-title, .cm-live .cm-line.cm-callout-title { font-weight: 600; }
+.rendered .callout-title.callout-h1, .rendered .callout-title.callout-h2, .rendered .callout-title.callout-h3, .rendered .callout-title.callout-h4, .rendered .callout-title.callout-h5, .rendered .callout-title.callout-h6 { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.rendered .callout-h1, .cm-live .cm-line.cm-boxed.cm-h1 { font-size: 1.875em; }
+.rendered .callout-h2, .cm-live .cm-line.cm-boxed.cm-h2 { font-size: 1.5em; }
+.rendered .callout-h3, .cm-live .cm-line.cm-boxed.cm-h3 { font-size: 1.25em; }
+.rendered .callout-empty { color: var(--muted); }
+.callout-icon { position: absolute; left: calc(0.8 * var(--em)); display: inline-flex; align-items: center; justify-content: center; width: calc(1.25 * var(--em)); height: calc(1.5 * var(--em)); color: var(--callout); }
+.callout-icon svg, .callout-arrow svg, .callout-menu svg { width: calc(1.2 * var(--em, 1rem)); height: calc(1.2 * var(--em, 1rem)); flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* The arrow: left of a toggle's title, at the right of a callout's. */
+.rendered summary.callout-title::before {
+    content: ""; position: absolute; width: 0.5em; height: 0.5em; box-sizing: border-box; border: solid var(--muted); border-width: 0 0.14em 0.14em 0;
+    transform: rotate(-45deg); transition: transform 0.15s; font-size: var(--em); margin-top: calc(0.5lh - 0.33em); left: 0.35em;
+}
+.rendered .callout > summary.callout-title::before { left: auto; right: 1em; }
+.rendered details[open] > summary.callout-title::before { transform: rotate(45deg); }
+.rendered .callout > summary.callout-title { padding-right: 1.6em; }
+
 .rendered pre.code { border-radius: 4px; padding: var(--em) calc(1.1 * var(--em)); background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); font-size: 0.88em; line-height: calc(1.5 * var(--em)); }
 .rendered pre.code code { font-size: 1em; }
 /* The colours of code, shown or edited (ui/codecolors.js). */
@@ -956,6 +999,8 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .cm-a-item { --after: var(--item-gap) !important; } .cm-b-item { --before: var(--item-gap) !important; }
 .cm-a-p, .cm-a-list, .cm-a-quote, .cm-a-html { --after: var(--p-after) !important; }
 .cm-b-p, .cm-b-list, .cm-b-quote, .cm-b-html { --before: var(--p-before) !important; }
+.cm-a-toggle { --after: var(--p-after) !important; } .cm-b-toggle { --before: var(--p-before) !important; }
+.cm-a-callout { --after: var(--object-around) !important; } .cm-b-callout { --before: var(--object-around) !important; }
 .cm-a-code { --after: var(--code-around) !important; } .cm-b-code { --before: var(--code-around) !important; }
 .cm-a-table { --after: var(--table-around) !important; } .cm-b-table { --before: var(--table-around) !important; }
 .cm-a-hr { --after: var(--hr-around) !important; } .cm-b-hr { --before: var(--hr-around) !important; }
@@ -964,6 +1009,28 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .cm-a-todo, .cm-a-db { --after: var(--panel-around) !important; } .cm-b-todo, .cm-b-db { --before: var(--panel-around) !important; }
 
 .cm-live .cm-line.cm-quote { border-left: 3px solid currentColor; padding-left: calc(0.9 * var(--em)); }
+/* Callouts and toggles: the lines are as far in as their style says (ui/calloutedit.js); the innermost box is drawn here. */
+.cm-boxed { position: relative; }
+.cm-callout::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: var(--box-below, 0px); left: var(--box-left); right: var(--box-right); background: var(--callout-bg); }
+.cm-callout-first::before { border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.cm-callout-last::before { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+.cm-live .cm-line.cm-callout-mark { height: calc(0.7 * var(--em)); line-height: 0; font-size: 0; }
+.cm-callout-mark .callout-icon { margin-top: calc(0.7 * var(--em)); }
+.cm-callout-head { white-space: nowrap; }
+.cm-callout-head button { padding: 0; border: none; background: none; min-height: 0; cursor: pointer; border-radius: 4px; z-index: 1; font-size: var(--em); }
+.cm-callout-head button:hover { background: var(--hover); }
+.callout-arrow { position: absolute; display: inline-flex; align-items: center; justify-content: center; width: calc(1.3 * var(--em)); height: 1lh; color: var(--muted); }
+.cm-h .callout-arrow { margin-top: 0.2em; }
+.callout-arrow svg { width: calc(1.1 * var(--em)); height: calc(1.1 * var(--em)); transition: transform 0.15s; }
+.callout-arrow.open svg { transform: rotate(90deg); }
+.callout-arrow-right { right: calc(var(--box-right) + 0.6 * var(--em)); }
+.callout-placeholder { color: var(--muted); opacity: 0.75; pointer-events: none; }
+.callout-menu { position: fixed; z-index: 60; flex-direction: column; margin: 0; min-width: 11rem; }
+.callout-menu hr { width: 100%; border: none; border-top: 1px solid var(--border); margin: 0.2rem 0; }
+.callout-menu button svg { width: 1.15rem; height: 1.15rem; }
+.callout-menu button[class^="callout-"] svg { color: var(--callout); }
+.callout-tick { margin-left: auto; padding-left: 1rem; color: var(--accent-strong); }
+
 .cm-live .cm-line.cm-codeblock { font-family: var(--mono); font-size: 0.88em; line-height: calc(1.5 * var(--em)); padding-left: calc(1.1 * var(--em)); padding-right: calc(1.1 * var(--em)); background: color-mix(in srgb, var(--text) 5%, var(--view-bg)); }
 .cm-live .cm-line.cm-code-top, .cm-live .cm-line.cm-code-bottom { height: var(--em); line-height: var(--em); font-size: 0.72em; color: var(--muted); }
 .cm-live .cm-line.cm-code-top { border-radius: 4px 4px 0 0; position: relative; }

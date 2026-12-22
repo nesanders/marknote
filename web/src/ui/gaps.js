@@ -14,15 +14,22 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { StateField } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 import { findBlocks } from '../todo.js';
+import { callouts } from './calloutedit.js';
 
 const LISTS = new Set(['BulletList', 'OrderedList']);
 /** Of a quote or a list item: not blocks. */
 const MARKS = new Set(['QuoteMark', 'ListMark', 'TaskMarker']);
 /** The kinds that are lines of text here (the others are drawn, or may be). */
-const TEXT = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'title', 'list', 'item', 'quote']);
+const TEXT = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'title', 'list', 'item', 'quote', 'toggle']);
 
 /** A line with nothing on it, a quote's ("> ") too. */
 export const isBlank = (text) => !/[^\s>]/.test(text);
+
+/** The callout or toggle a quote is, if it is one. */
+const calloutOf = (state, node) => {
+    const at = state.doc.lineAt(node.from).number;
+    return state.field(callouts, false)?.quotes.find((q) => q.first === at && q.item?.lineFrom + q.item?.outer.length === node.from)?.item;
+};
 
 /** What a block is, for the space around it: the names in app.css. */
 function kindOf(state, node, first) {
@@ -32,7 +39,10 @@ function kindOf(state, node, first) {
     if (LISTS.has(name)) return 'list';
     switch (name) {
     case 'ListItem': return 'item';
-    case 'Blockquote': return 'quote';
+    case 'Blockquote': {
+        const item = calloutOf(state, node);
+        return !item ? 'quote' : item.kind === 'toggle' ? 'toggle' : 'callout';
+    }
     case 'HorizontalRule': return 'hr';
     case 'Table': return 'table';
     case 'CodeBlock': return 'code';
@@ -110,7 +120,14 @@ function build(state) {
     };
     const walk = (parent, top) => {
         let last = null;
+        const item = parent.name === 'Blockquote' ? calloutOf(state, parent) : null;
         for (const block of blocksIn(parent, top)) {
+            if (item && block.from === item.from && lastLine(block) === item.line) {
+                // Its marker line alone, or its title: the room under that is its own (app.css).
+                const next = block.node.nextSibling;
+                for (let n = item.line + 1; next && n < doc.lineAt(next.from).number; ++n) if (!typing.has(n)) lines('cm-gap', n);
+                continue;
+            }
             block.inItem = parent.name === 'ListItem';
             if (last) between(last, block);
             if (block.kind === 'title') lines('cm-title', doc.lineAt(block.from).number);
@@ -127,7 +144,7 @@ function build(state) {
 const field = StateField.define({
     create: build,
     update(value, tr) {
-        return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) ? build(tr.state) : value;
+        return tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || tr.startState.field(callouts, false) !== tr.state.field(callouts, false) ? build(tr.state) : value;
     },
     provide: (f) => EditorView.decorations.from(f),
 });

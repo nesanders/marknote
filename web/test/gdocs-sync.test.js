@@ -552,10 +552,25 @@ test('random paragraphs, blank lines and suggestions on both sides converge', as
 });
 
 test('recorded cases, shared with the desktop app', async () => {
-    const cases = JSON.parse(readFileSync(new URL('../../src/autotests/data/gdocs.json', import.meta.url)));
-    for (const [i, c] of cases.entries()) {
-        let n = 0;
-        await replay(c, ({ sync }, note, doc) => assert.deepEqual([note, doc], sync, `case ${i}, sync ${++n}`));
+    for (const file of ['gdocs.json', 'gdocs-callouts.json']) {
+        const cases = JSON.parse(readFileSync(new URL(`../../src/autotests/data/${file}`, import.meta.url)));
+        for (const [i, c] of cases.entries()) {
+            let n = 0;
+            await replay(c, ({ sync }, note, doc) => assert.deepEqual([note, doc], sync, `${file}, case ${i}, sync ${++n}`));
+        }
+    }
+});
+
+test('a paragraph typed under a heading or a title in the Doc is not one with the text below it', async () => {
+    for (const [note, after] of [
+        ['## Head\ntext\n', '## Head\n\nnew\n\ntext\n'],
+        ['> [!toggle]- Head\n> text\n', '> [!toggle]- Head\n>\n> new\n>\n> text\n'],
+    ]) {
+        const { api, docId, text } = await setup(note);
+        await api.as('Ben', () => api.batchUpdate(docId, [{ insertText: { location: { index: 5 }, text: '\nnew' } }]));
+        const t = await settle(text, api);
+        assert.equal(bodyOf(t), after);
+        assert.equal(api.text(docId), 'Head\nnew\ntext\n');
     }
 });
 

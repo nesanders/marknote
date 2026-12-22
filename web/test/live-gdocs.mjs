@@ -6,7 +6,7 @@
 //
 //   NODE_USE_ENV_PROXY=1 node test/live-gdocs.mjs            the real API
 //   node test/live-gdocs.mjs --fake                          the same steps on the fake
-//   … --cases 0,1,2    also replays those of src/autotests/data/gdocs.json
+//   … --cases 0,1,c2   also replays those of src/autotests/data/gdocs.json (c2: of gdocs-callouts.json)
 //   … --only <text>      only the steps with this in their name (a regular expression)
 //   … --record <file>   also writes every request and response (no headers, no tokens)
 //
@@ -73,7 +73,7 @@ const timed = (name) => async (...args) => {
     }
 };
 const api = { create: timed('create'), get: timed('get'), batchUpdate: timed('batchUpdate') };
-const cases = process.argv.includes('--cases') ? process.argv[process.argv.indexOf('--cases') + 1].split(',').map(Number) : [];
+const cases = process.argv.includes('--cases') ? process.argv[process.argv.indexOf('--cases') + 1].split(',') : [];
 
 const bodyOf = (text) => Review.split(text).body;
 const made = [];
@@ -135,6 +135,20 @@ try {
         await api.batchUpdate(docId, [{ insertText: { location: { index: await endOf(docId) }, text: '\nFrom the Doc.\nAnd another.' } }]);
         const r = await syncNote(text, api);
         same(bodyOf(r.text), `${NOTE}\nFrom the Doc.\n\nAnd another.\n`, 'the note');
+    });
+    step('callouts and toggles: their text, lists and headings, edited on both sides', async () => {
+        const { text, docId } = await start('# Plan\n\n> [!NOTE]\n> Boxed **text**.\n>\n> - one\n\n> [!toggle]- ## Head\n> Folded.\n\nEnd.\n');
+        same(await paragraphs(docId), ['Plan', 'Boxed text.', 'one', 'Head', 'Folded.', 'End.'], 'the Doc');
+        const at = async (t) => (await api.get(docId)).tabs[0].documentTab.body.content.find((c) => c.paragraph?.elements?.some((e) => e.textRun?.content.includes(t)));
+        const styles = await Promise.all(['Boxed', 'Head', 'Folded', 'End'].map(async (t) => { const { paragraphStyle: s } = (await at(t)).paragraph; return [s.namedStyleType, s.indentStart?.magnitude ?? 0]; }));
+        same(styles, [['NORMAL_TEXT', 36], ['HEADING_2', 0], ['NORMAL_TEXT', 36], ['NORMAL_TEXT', 0]], 'the styles');
+        same(Boolean((await at('one')).paragraph.bullet), true, 'the list');
+        await api.batchUpdate(docId, [{ insertText: { location: { index: (await at('Head')).endIndex - 1 }, text: '\nTyped in the Doc' } }]);
+        const { body, data } = Review.split(text);
+        let r = await syncNote(Review.join(body.replace('- one', '- one\n> - two'), data), api);
+        r = await syncNote(r.text, api);
+        same(bodyOf(r.text), '# Plan\n\n> [!NOTE]\n> Boxed **text**.\n>\n> - one\n> - two\n\n> [!toggle]- ## Head\n>\n> Typed in the Doc\n>\n> Folded.\n\nEnd.\n', 'the note');
+        same(await paragraphs(docId), ['Plan', 'Boxed text.', 'one', 'two', 'Head', 'Typed in the Doc', 'Folded.', 'End.'], 'the Doc afterwards');
     });
     step('a paragraph suggested in the Doc stays separate in the note', async () => {
         const { text, docId } = await start(NOTE);
@@ -336,7 +350,7 @@ try {
             await shows(docId, doc, 'the Doc afterwards');
         });
     }
-    const recorded = JSON.parse(readFileSync(new URL('../../src/autotests/data/gdocs.json', import.meta.url)));
+    const recorded = Object.fromEntries(['gdocs.json', 'gdocs-callouts.json'].flatMap((file, i) => JSON.parse(readFileSync(new URL(`../../src/autotests/data/${file}`, import.meta.url))).map((c, n) => [`${i ? 'c' : ''}${n}`, c])));
     for (const n of cases) {
         // Google makes one suggestion of two touching ones by the same person: compare without the markers' edges.
         const plain = ([note, doc]) => [note.replace(/\+\+\}\{#\d+\}\{\+\+/g, '').replace(/\{#\d+\}/g, ''), doc];

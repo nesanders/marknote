@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "replaceblocks.h"
+#include "calloutblock.h"
 #include "reviewblock.h"
 
 #include <algorithm>
@@ -275,11 +276,17 @@ void ReplaceBlocksCommand::addHunk(TreeItem *parent, int row, QList<TreeItem *> 
     m_parts.append({parent, row, oldBlocks, newBlocks});
 }
 
-/// One list changed (a long list, an item edited in the Doc): only its items
+/// One list (a long list, an item edited in the Doc), callout or toggle changed: only its items
 /// that changed, so the others (and the one being typed in) stay.
 bool ReplaceBlocksCommand::addListItems(TreeItem *list, TreeItem *freshList)
 {
-    if (list->type() != MDOptions::ElementType::List || freshList->type() != MDOptions::ElementType::List) {
+    const auto callout = list->itemAs<Callouts::Item>();
+    if (callout) {
+        const auto fresh = freshList->itemAs<Callouts::Item>();
+        if (!fresh || fresh->word != callout->word || fresh->fold != callout->fold || fresh->titled != callout->titled) {
+            return false;
+        }
+    } else if (list->type() != MDOptions::ElementType::List || freshList->type() != MDOptions::ElementType::List) {
         return false;
     }
     const QStringList oldItems = childrenMarkdown(list, 0);
@@ -295,9 +302,13 @@ bool ReplaceBlocksCommand::addListItems(TreeItem *list, TreeItem *freshList)
     // (not when, say, it went from tight to loose).
     bool same = false;
     list->withUnparsedApplied([&]() {
-        auto merged = QSharedPointer<MD::List>::create();
+        QSharedPointer<MD::Block> merged;
         if (const auto kept = list->itemAs<MD::List>()) {
-            merged->setLooseness(kept->looseness()); // the list stays
+            auto same = QSharedPointer<MD::List>::create();
+            same->setLooseness(kept->looseness()); // the list stays
+            merged = same;
+        } else {
+            merged = QSharedPointer<Callouts::Item>::create(callout->word, callout->fold, callout->titled);
         }
         const auto block = list->itemAs<MD::Block>();
         const bool mirrored = block && block->items().size() == list->childCount();
@@ -406,7 +417,9 @@ void ReplaceBlocksCommand::redo()
             m_model->takeItems(part.parent, part.row, part.oldBlocks.size());
         }
         if (!part.newBlocks.isEmpty()) {
+            m_model->setFoldsFromElsewhere(true);
             m_model->insertItems(part.parent, part.row, part.newBlocks);
+            m_model->setFoldsFromElsewhere(false);
         }
     }
     m_model->refreshReview();

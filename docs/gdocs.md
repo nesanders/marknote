@@ -61,6 +61,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | `-`, `*`, `+` and `1.` list items (nesting by indent) | bulleted and numbered lists |
 | `- [ ]` items | checkbox list |
 | `>` quote | indented paragraph |
+| Callout, toggle (docs/callouts.md) | its title and content; paragraphs indented, lists, headings and code as elsewhere. The marker line is not sent |
 | fenced code, table rows | monospace paragraphs, one per line, as written (pictures in table rows are pictures) |
 | `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
 | `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |

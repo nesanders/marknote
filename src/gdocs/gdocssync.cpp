@@ -118,7 +118,7 @@ QString toMarkdown(const QString &text, const Para &para, const Pictures &pics)
         if (ch == u'\n') {
             out += u'\n' + para.prefix;
         } else if (ch == LineBreak) {
-            out += u'\n' + (para.kind == u"list"_s ? QString(para.prefix.size(), u' ') : para.kind == u"quote"_s ? u"> "_s : QString());
+            out += u'\n' + (!para.cont.isEmpty() ? para.cont : para.kind == u"list"_s ? QString(para.prefix.size(), u' ') : para.kind == u"quote"_s ? u"> "_s : QString());
         } else if (ch == QChar(0xFFFC)) {
             continue;
         } else if (const QString picture = pics.markdown(ch); !picture.isNull()) {
@@ -152,6 +152,22 @@ Hunk afterParagraphAbove(const Hunk &h, const Projection &p, const Committed &pc
         return h;
     }
     return Hunk{h.from - 1, h.from - 1, u'\n' + h.text.chopped(1)};
+}
+
+/// The blank line to put after a new paragraph at the end of a line, when text comes right under it.
+QString blankUnder(const QString &body, int pos, const Para &para)
+{
+    static const QRegularExpression nextLine(u"^\\r?\\n([^\\n]*)"_s);
+    static const QRegularExpression text(u"[^\\s>]"_s);
+    const auto next = nextLine.match(body.mid(pos, 2000));
+    if (!next.hasMatch() || !next.captured(1).contains(text)) {
+        return {};
+    }
+    QString marks = para.inCallout ? para.cont : QString();
+    while (marks.endsWith(u' ')) {
+        marks.chop(1);
+    }
+    return u'\n' + marks;
 }
 
 /// Applies hunks (committed coordinates of the projection) to the Markdown body.
@@ -226,7 +242,12 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
     }
     for (const Insert &ins : std::as_const(inserts)) {
         const int pos = p.md0.at(ins.i);
-        const QString md = toMarkdown(ins.text, p.paras.at(ins.para), pics);
+        const Para &para = p.paras.at(ins.para);
+        QString md = toMarkdown(ins.text, para, pics);
+        // New paragraphs right above text (under a heading or a title without a blank line): one there, or they would be one with it.
+        if (md.contains(u'\n') && !para.code && para.kind != u"list"_s) {
+            md += blankUnder(body, pos, para);
+        }
         bool merged = false;
         for (Edit &e : edits) {
             if (e.start == pos && e.text.isEmpty() && e.end > e.start) {
@@ -332,8 +353,9 @@ std::optional<QString> pullInsertion(const QString &body, const Projection &p, c
     QString out = body;
     if (!paragraphs.isEmpty()) {
         const Para &above = p.paras.at(paraAt(p, prior >= own ? prior : own));
-        const QString gap = above.kind == u"list"_s ? u'\n' + above.prefix : u"\n\n"_s;
-        out.insert(p.md0.at(above.end - 1), gap + paragraphs.join(gap));
+        const QString gap = above.kind == u"list"_s || above.inCallout ? u'\n' + above.prefix : u"\n\n"_s;
+        const int from = p.md0.at(above.end - 1);
+        out.insert(from, gap + paragraphs.join(gap) + (above.kind == u"list"_s ? QString() : blankUnder(body, from, above)));
     }
     if (!parts.first().isEmpty()) {
         int on = p.md0.at(own);

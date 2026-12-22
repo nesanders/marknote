@@ -82,6 +82,20 @@ public:
     QList<TreeItem *> takeItems(TreeItem *parent, int row, int count);
     void updateListNumbers(TreeItem *list, bool reset = false);
 
+    /// Puts @p item in the place of the document's item of @p block, which holds the same blocks (a quote that becomes a callout).
+    void replaceContainer(TreeItem *block, const QSharedPointer<MD::Item> &item);
+
+    /// Folds or opens a toggle, or a callout that can be folded (docs/callouts.md). No edit:
+    /// it is remembered for the note on this device.
+    Q_INVOKABLE void setFolded(TreeItem *callout, bool folded);
+    /// Opens what is folded around @p block.
+    Q_INVOKABLE void reveal(TreeItem *block);
+    /// Opens what is folded around the comment or suggestion @p id.
+    Q_INVOKABLE void revealReviewId(const QString &id);
+    /// While true, callouts put in come from elsewhere (a sync) and are folded as they were left, or as the file
+    /// says; others are made here, and open.
+    void setFoldsFromElsewhere(bool on) { m_foldsFromElsewhere = on; }
+
     Q_INVOKABLE void requestFocus(TreeItem *block, int cursorPos = -1);
     Q_INVOKABLE void requestFocusOnTable(TreeItem *block, int row, int column, int cursorPos = -1);
     Q_INVOKABLE void setFocusedBlock(TreeItem *block, int cursorPos);
@@ -177,6 +191,14 @@ private:
     QList<TreeItem *> m_selectedBlocksList;
     QVariantMap m_reviewSelection;
     QStringList m_resolvedComments;
+
+    /// Settles what is folded of @p items (all of the note's when it is shown): as remembered, or as the file says.
+    void settleFolds(const QList<TreeItem *> &items);
+    void rememberFolds();
+    /// The callouts of the note that can be folded, with what each is remembered by.
+    QList<std::pair<TreeItem *, QString>> foldables() const;
+    QHash<QString, bool> m_folds; ///< what is folded, by those keys
+    bool m_foldsFromElsewhere = false;
 };
 
 #endif // MDTREEMODEL_H

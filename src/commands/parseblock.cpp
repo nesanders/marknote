@@ -11,7 +11,7 @@ ParseBlockCommand::ParseBlockCommand(TreeItem *block, const QString &text, MDTre
     , m_originalBlock(block)
     , m_firstTime(true)
 {
-    m_newBlocks = TreeItem::fromMarkdown(text, block->doc());
+    m_newBlocks = TreeItem::fromMarkdownFor(block, text);
     if (m_newBlocks.empty()) {
         m_newBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }

@@ -17,7 +17,8 @@ BlockTemplate {
     readonly property bool isTitle: root.isTopLevel && root.index <= 1 && level === 1
     readonly property real sizeFactor: isTitle ? 2.5 : level === 1 ? 1.875 : level === 2 ? 1.5 : level === 3 ? 1.25 : 1
     // More room above a heading than below it, so it reads with what follows.
-    topMargin: isTitle ? Kirigami.Units.smallSpacing
+    // (A heading that folds has that around its toggle.)
+    topMargin: isTitle || root.isCalloutTitle ? Math.round(Kirigami.Units.smallSpacing * 0.75)
              : level === 1 ? Kirigami.Units.gridUnit * 1.5
              : level === 2 ? Kirigami.Units.gridUnit * 1.1
              : Kirigami.Units.gridUnit * 0.7
@@ -36,5 +37,6 @@ BlockTemplate {
         index: root.index
         isTitle: root.isTitle
         hangsMark: root.isTopLevel
+        emptyText: root.isCalloutTitle ? root.homeCallout.name : ""
     }
 }

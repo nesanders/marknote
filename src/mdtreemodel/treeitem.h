@@ -17,6 +17,8 @@ class TreeItem : public QObject
     Q_PROPERTY(QVariantMap data READ data NOTIFY dataChanged)
     /// What kind of block it is, without rendering it (data does, each time it is read).
     Q_PROPERTY(MDOptions::ElementType type READ type NOTIFY dataChanged)
+    /// A toggle, or a callout that can be folded: only its title is shown (docs/callouts.md).
+    Q_PROPERTY(bool folded READ folded NOTIFY foldedChanged)
     Q_PROPERTY(TreeItem *parent READ parent CONSTANT)
     Q_PROPERTY(QList<TreeItem *> children READ children CONSTANT)
 
@@ -59,6 +61,8 @@ public:
     static QSharedPointer<MD::Item> createMDItem(MDOptions::ElementType type, const QString &text = QString());
     static TreeItem *createTreeItem(MDOptions::ElementType type, QSharedPointer<MD::Document> doc, const QString &text = QString());
     static QList<TreeItem *> fromMarkdown(const QString &markdown, QSharedPointer<MD::Document> doc);
+    /// The blocks @p markdown is where @p place is: as fromMarkdown, but one text or heading for the title of a callout or toggle.
+    static QList<TreeItem *> fromMarkdownFor(const TreeItem *place, const QString &markdown);
     /// fromMarkdown in two steps, the first one safe on any thread: parses
     /// @p markdown (blocks grouped as on opening a note) for the note at @p notePath
     /// (notePath(), for relative links and images)…
@@ -82,8 +86,18 @@ public:
     /// Replace each top-level paragraph of @p doc that is a file attachment
     /// (docs/attachments.md) with one raw item holding its exact text.
     static void groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+    /// Keeps the line breaks right inside the dollars of formulas written over several lines.
+    static void keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// Replace the review data line (docs/review.md) with a raw item holding its text.
     static void groupReview(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+    /// A callout or toggle (docs/callouts.md), which has the type of a quote.
+    bool isCallout() const;
+    /// The title of a callout or toggle: its first block.
+    bool isCalloutTitle() const;
+    bool folded() const;
+    /// (See MDTreeModel::setFolded; -1: not known yet, which counts as open.)
+    int foldState() const { return m_fold; }
+    void setFoldState(int state);
     /// All groupings, as done when a note is opened or markdown is pasted.
     static void groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown);
 
@@ -129,12 +143,15 @@ public:
 
     Q_SIGNAL
     void dataChanged();
+    Q_SIGNAL
+    void foldedChanged();
 
 private:
     QSharedPointer<MD::Document> m_doc;
     QSharedPointer<MD::Item> m_item;
     QString m_unparsedMd;
     std::unique_ptr<QList<QList<QString>>> m_unparsedTableMd;
+    int m_fold = -1;
 
     TreeItem *m_parent;
     QList<TreeItem *> m_children;

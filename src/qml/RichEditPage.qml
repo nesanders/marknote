@@ -1066,6 +1066,20 @@ EditPage {
         case "blockquote":
             CommandManager.transformToBlockquote(newBlock, 1, "");
             break;
+        case "toggle":
+            CommandManager.transformToCallout(newBlock, "toggle", "-", "");
+            break;
+        case "toggle_heading":
+            CommandManager.transformToCallout(newBlock, "toggle", "-", "## ");
+            model.requestFocus(newBlock);
+            break;
+        case "callout_NOTE":
+        case "callout_TIP":
+        case "callout_IMPORTANT":
+        case "callout_WARNING":
+        case "callout_CAUTION":
+            CommandManager.transformToCallout(newBlock, type.slice(8), "", "");
+            break;
         case "code":
             CommandManager.parseBlock(newBlock, "```\n\n```");
             break;

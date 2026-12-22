@@ -51,6 +51,12 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   (reset with <kbd>Ctrl</kbd>+<kbd>0</kbd>) or *View › Zoom*; the level is remembered.
 - **Slash menu** (type `/`) grouped into Text / Lists / Blocks, showing each block's
   Markdown shortcut; the *Insert* menu inserts the same blocks.
+- **Callouts** (`/` › *Note Callout*, *Tip*, *Important*, *Warning*, *Caution*): a tinted box
+  with an icon; click the icon to change its type, make it foldable or remove it.
+  **Toggles** (`/` › *Toggle*, *Toggle Heading*): a line or heading that folds what is under
+  it (the arrow, or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>). Both hold any other blocks, are the
+  same on desktop and web, and are plain Markdown quotes (`> [!NOTE]`, `> [!toggle]- Title`)
+  that GitHub and Obsidian understand: [docs/callouts.md](docs/callouts.md).
 - **Formulas** (`/` › *Math*): LaTeX between `$` in a line or `$$` on its own is drawn, the
   same as in the web app and with no TeX installed ([src/math](src/math/README.md)).
 - **Autosave after every edit**, including the paragraph you are still typing in

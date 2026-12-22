@@ -25,5 +25,7 @@ BlockTemplate {
         block: root.block
         index: root.index
         hangsMark: root.isTopLevel
+        fontBold: root.isCalloutTitle && root.homeCallout.callout !== "toggle" ? 1 : Kirigami.Theme.defaultFont.bold
+        emptyText: root.isCalloutTitle ? root.homeCallout.name : ""
     }
 }

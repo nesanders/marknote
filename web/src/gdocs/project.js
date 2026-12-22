@@ -6,6 +6,7 @@
 // edits made in the Doc can be made in the Markdown and the other way round.
 
 import { lines as noteLines, parseMarks } from '../review.js';
+import { parseMarker } from '../callouts.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 const COMMENT_LINE = /^\s*<!--.*-->\s*$/;
@@ -28,7 +29,8 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  * - md0[i], md1[i]: the note range character i stands for (an insertion
  *   before i goes at md0[i]; deleting i deletes [md0, md1));
  * - sugg[i]: null, or {type: 'insert'|'delete', id} for suggested text;
- * - paras: [{start, end, kind, level, list, quote, prefix, code, suggested}] (end after its "\n");
+ * - paras: [{start, end, kind, level, list, prefix (of a new paragraph after it), cont (of a further line of it,
+ *   when not as its kind says), inCallout, code, suggested}] (end after its "\n");
  * - spans: [{start, end, bold|italic|strike|code|link}];
  * - anchors: [{id, start, end}] comment anchors;
  * - wrappers: [{start, end, md: [[a, b], …]}]: syntax (emphasis, markers)
@@ -66,10 +68,12 @@ export function project(body, pictures = null) {
         if (next) {
             const gap = body.slice(last.end, next.lines[0].start);
             const prefix = next.lines[0].prefix ?? '';
-            if (gap.replace(/\r?\n/g, '') === prefix) md1 = next.lines[0].start;
+            // (In a callout, blank lines have the marks of its quote.)
+            const lines = gap.split(/\r?\n/);
+            if (gap.replace(/\r?\n/g, '') === prefix || (next.inCallout && lines.length > 1 && lines.at(-1) === prefix && !/[^\s>]/.test(lines.slice(0, -1).join('')))) md1 = next.lines[0].start;
         }
         emit('\n', last.end, md1);
-        out.paras.push({ start, end: out.text.length, kind: b.kind, level: b.level ?? 0, list: b.list ?? null, prefix: b.newPrefix ?? '', code: b.kind === 'code' || b.kind === 'raw' });
+        out.paras.push({ start, end: out.text.length, kind: b.kind, level: b.level ?? 0, list: b.list ?? null, prefix: b.newPrefix ?? '', cont: b.cont ?? null, inCallout: Boolean(b.inCallout), code: b.kind === 'code' || b.kind === 'raw' });
     }
     markSuggestedParagraphs(out);
     if (!blocks.length) {
@@ -103,14 +107,31 @@ function markSuggestedParagraphs(out) {
     }
 }
 
-/** The blocks of a body: [{kind, level, list, newPrefix, lines: [{start, end, prefix}]}] (content ranges). */
+/** The blocks of a body: [{kind, level, list, newPrefix, cont, inCallout, lines: [{start, end, prefix}]}] (content ranges). */
 function blocksOf(body) {
-    const ls = noteLines(body);
     const blocks = [];
+    blocksIn(noteLines(body).map((l) => ({ start: l.start, end: l.end, text: l.text, lead: '' })), '', blocks);
+    return blocks;
+}
+
+/**
+ * Adds the blocks of some lines. `outer`: what the lines begin with, in the
+ * content of a callout or toggle (docs/callouts.md); each line's `lead` is what
+ * is left of its text.
+ */
+function blocksIn(ls, outer, blocks) {
     let cur = null; // the open paragraph/list item/quote, which later lines may continue
     let fence = null;
     const close = () => {
         cur = null;
+    };
+    // A new paragraph's lines; and what its further lines begin with, in a callout.
+    const paragraph = `${outer.trimEnd()}\n${outer}`;
+    const add = (block, l, m, end = l.end) => {
+        block.lines = [{ start: l.start + m.length, end, prefix: l.lead + m }];
+        if (outer) Object.assign(block, { inCallout: true, cont: block.cont ?? outer });
+        blocks.push(block);
+        return block;
     };
     for (let i = 0; i < ls.length; ++i) {
         const l = ls[i];
@@ -148,7 +169,7 @@ function blocksOf(body) {
             let end = l.end;
             const closing = / +#+ *$/.exec(t);
             if (closing && closing.index >= m[0].length) end = l.start + closing.index;
-            blocks.push({ kind: 'heading', level: m[2].length, newPrefix: '\n', lines: [{ start: l.start + m[0].length, end, prefix: m[0] }] });
+            add({ kind: 'heading', level: m[2].length, newPrefix: paragraph }, l, m[0], end);
             continue;
         }
         m = LIST.exec(t);
@@ -156,32 +177,47 @@ function blocksOf(body) {
             close();
             const level = Math.floor(indentWidth(m[1]) / 2);
             const list = m[4] ? 'check' : /\d/.test(m[2]) ? 'number' : 'bullet';
-            const newPrefix = m[1] + m[2] + ' ' + (m[4] ? '[ ] ' : '');
-            cur = { kind: 'list', level, list, newPrefix, contIndent: m[1].length + m[2].length + 1, lines: [{ start: l.start + m[0].length, end: l.end, prefix: m[0] }] };
-            blocks.push(cur);
+            const mark = m[1] + m[2] + ' ' + (m[4] ? '[ ] ' : '');
+            cur = add({ kind: 'list', level, list, newPrefix: outer + mark, cont: outer + ' '.repeat(mark.length) }, l, m[0]);
             continue;
         }
         m = QUOTE.exec(t);
         if (m) {
-            if (cur?.kind === 'quote') {
-                cur.lines.push({ start: l.start + m[0].length, end: l.end, prefix: m[0] });
-            } else {
-                close();
-                cur = { kind: 'quote', newPrefix: '>\n> ', lines: [{ start: l.start + m[0].length, end: l.end, prefix: m[0] }] };
-                blocks.push(cur);
+            if (cur?.kind === 'quote' && !cur.plain) {
+                cur.lines.push({ start: l.start + m[0].length, end: l.end, prefix: l.lead + m[0] });
+                continue;
             }
+            close();
+            const marked = /^[ \t]*/.exec(t.slice(m[0].length))[0].length + m[0].length;
+            const marker = parseMarker(t.slice(marked));
+            if (!marker) {
+                cur = add({ kind: 'quote', newPrefix: `${outer}>\n${outer}> `, ...(outer ? { cont: `${outer}> ` } : {}) }, l, m[0]);
+                continue;
+            }
+            // The marker line is not in the Doc: its title is, as a paragraph or a heading.
+            const inner = `${outer}> `;
+            if (marker.title) {
+                const heading = /^(#{1,6})[ \t]+/.exec(marker.title);
+                const from = marked + marker.titleAt + (heading?.[0].length ?? 0);
+                blocks.push({ kind: heading ? 'heading' : 'quote', level: heading?.[1].length ?? 0, newPrefix: `${outer}>\n${inner}`, cont: inner, inCallout: true, lines: [{ start: l.start + from, end: l.start + t.trimEnd().length, prefix: l.lead + t.slice(0, from) }] });
+            }
+            const content = [];
+            for (let q; i + 1 < ls.length && (q = QUOTE.exec(ls[i + 1].text)); ++i) {
+                const n = ls[i + 1];
+                content.push({ start: n.start + q[0].length, end: n.end, text: n.text.slice(q[0].length), lead: n.lead + q[0] });
+            }
+            blocksIn(content, inner, blocks);
             continue;
         }
         const lead = /^[ \t]*/.exec(t)[0];
-        if (cur && (cur.kind === 'normal' || cur.kind === 'list')) {
-            cur.lines.push({ start: l.start + lead.length, end: l.end, prefix: lead });
+        if (cur && (cur.plain || cur.kind === 'list')) {
+            cur.lines.push({ start: l.start + lead.length, end: l.end, prefix: l.lead + lead });
             continue;
         }
         close();
-        cur = { kind: 'normal', newPrefix: '\n', lines: [{ start: l.start + lead.length, end: l.end, prefix: lead }] };
-        blocks.push(cur);
+        // (In a callout: indented, as a quote.)
+        cur = add({ kind: outer ? 'quote' : 'normal', plain: true, newPrefix: paragraph }, l, lead);
     }
-    return blocks;
 }
 
 /** Projects Markdown inline content body[i, end) (raw: only review markers are syntax, and pictures that are sent). */
