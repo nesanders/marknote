@@ -205,6 +205,7 @@ private:
     void forget(Node *node);
     void scheduleSync(const QString &folder);
     void processPending();
+    void retellAll();
     void announceChanges();
     const Node *details(const Node *node) const;
     Node *nodeFor(const QModelIndex &index) const;

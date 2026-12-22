@@ -47,6 +47,40 @@ class VaultsTest : public QObject
     }
 
 private Q_SLOTS:
+    /// The note list shows no tags or icons of a locked notebook, and has them back once it is unlocked.
+    void testListFollowsLocking()
+    {
+        auto *v = Vaults::instance();
+        const QString nb = freshNotebook();
+        write(nb + u"/Sub/Tagged.md"_s, "---\nid: T\nicon: \"🌍\"\ntags: [deep]\n---\n\n# Tagged\n");
+        QVERIFY(!v->encryptNotebook(nb, u"hunter22"_s).isEmpty());
+        NotesModel model;
+        model.setPath(nb);
+        const auto tags = [&](const QString &note) {
+            return model.data(model.indexForPath(nb + note), NotesModel::Tags).toStringList();
+        };
+        const auto icon = [&](const QString &note) {
+            return model.data(model.indexForPath(nb + note), NotesModel::Icon).toString();
+        };
+        QCOMPARE(tags(u"/Plans.md"_s), (QStringList{u"travel"_s, u"private"_s}));
+        QCOMPARE(icon(u"/Sub/Tagged.md"_s), u"🌍"_s);
+        QStringList told; // the rows a view is told to draw again
+        connect(&model, &NotesModel::dataChanged, &model, [&](const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) {
+            for (int row = first.row(); roles.contains(NotesModel::Tags) && row <= last.row(); ++row) {
+                told << first.siblingAtRow(row).data(NotesModel::Path).toString().mid(nb.size());
+            }
+        });
+        v->lock(nb);
+        QTRY_VERIFY(told.contains(u"/Plans.md"_s) && told.contains(u"/Sub/Tagged.md"_s));
+        QVERIFY(tags(u"/Plans.md"_s).isEmpty());
+        QVERIFY(icon(u"/Sub/Tagged.md"_s).isEmpty());
+        QVERIFY(model.tagsInUse().isEmpty());
+        told.clear();
+        QVERIFY(v->unlock(nb, u"hunter22"_s));
+        QTRY_VERIFY(told.contains(u"/Plans.md"_s) && told.contains(u"/Sub/Tagged.md"_s));
+        QCOMPARE(tags(u"/Sub/Tagged.md"_s), QStringList{u"deep"_s});
+    }
+
     void testEncryptReadLockUnlock()
     {
         auto *v = Vaults::instance();
