@@ -436,6 +436,37 @@ async function demoCaretBelowBlocks(browser, errors) {
         await page.keyboard.press('Shift+Home');
         assert.equal((await sel()).text, 'Intro r', `${kind}: Shift+Home`);
     }
+
+    // Any mix of blocks, next to each other or not, one of them being edited, scrolled or not:
+    // every line on screen is where the editor takes it to be.
+    Object.assign(blocks, { text: 'Some text\nin two lines', heading: '### Head', list: '- a\n  - b\n- c', tasks: '- [ ] a\n- [x] b', quote: '> q\n> r', code: '```js\nx\n```', rule: '---', review: 'x {==y==}{#c1} {++z++}{#s1}', 'missing image': '![x](nowhere.png)' });
+    const kinds = Object.keys(blocks);
+    let seed = 11;
+    const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let round = 0; round < 25; ++round) {
+        const mix = Array.from({ length: 3 + random(14) }, () => kinds[random(kinds.length)]);
+        const text = '# T\n\n' + mix.map((k) => blocks[k]).join('\n\n') + '\n\nLast\n';
+        const caret = random(3) ? text.length : random(text.length);
+        await page.evaluate(([t, caret]) => { const v = document.querySelector('.cm-content').cmTile.view; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: t }, selection: { anchor: caret } }); }, [text, caret]);
+        await page.waitForTimeout(350);
+        for (const down of [0, 400]) {
+            await page.evaluate((y) => { document.querySelector('.cm-scroller').scrollTop = y; }, down);
+            await page.waitForTimeout(80);
+            const off = await page.evaluate(() => {
+                const v = document.querySelector('.cm-content').cmTile.view;
+                const out = [];
+                for (const el of v.contentDOM.children) {
+                    if (!el.classList.contains('cm-line')) continue;
+                    const at = v.lineBlockAt(v.posAtDOM(el)).top + v.documentTop;
+                    const is = el.getBoundingClientRect().top;
+                    // (A line can hold blocks of its own: compared by whole lines only.)
+                    if (Math.abs(is - at) > 1 && !v.lineBlockAt(v.posAtDOM(el)).type.length) out.push(`${el.textContent.slice(0, 20)}: ${(is - at).toFixed(1)}`);
+                }
+                return out;
+            });
+            assert.deepEqual(off, [], `lines out of place in ${mix.join(', ')}`);
+        }
+    }
     await ctx.close();
 }
 

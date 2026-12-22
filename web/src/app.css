@@ -460,6 +460,11 @@ body.resizing iframe { pointer-events: none; }
 .cm-done { } /* ticked items read as written, like the desktop and the rendered view */
 .cm-bullet { display: inline-block; width: 1.1em; color: var(--muted); }
 input.cm-task { width: 1.05em; height: 1.05em; min-height: 0; margin: 0 0.45em 0 0; vertical-align: -0.15em; accent-color: var(--accent-strong); cursor: pointer; padding: 0; }
+/* Whatever block is put in the editor: none of its margins, nor of what is inside
+   it, may end up outside its box, where the editor does not count them (ui/heights.js).
+   :where: a block's own display (flex…), which keeps them inside as well, wins. */
+.cm-content > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+:where(.cm-content > div:not(.cm-line)) { display: flow-root; }
 .cm-rendered { cursor: pointer; }
 .cm-rendered-block { padding: 0.3em 0; }
 .cm-rendered-block:hover, span.cm-rendered:hover { background: var(--hover); border-radius: 4px; }
