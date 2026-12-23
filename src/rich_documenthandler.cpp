@@ -157,6 +157,9 @@ bool RichDocumentHandler::saveAs(const QUrl &fileUrl)
     if (!model || targetUrl.isEmpty() || m_pendingLoads.contains(targetUrl))
         return true;
 
+    if (model == m_mdTreeModel) {
+        model->flushEdits(); // text typed since the last pause is only in the text field yet
+    }
     // The serializer may reformat a note. Leave a note alone until it changes.
     const QString markdown = model->toMarkdown();
     if (m_savedMarkdown.contains(targetUrl) && m_savedMarkdown.value(targetUrl) == markdown)

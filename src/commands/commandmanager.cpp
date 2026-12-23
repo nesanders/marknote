@@ -4,6 +4,7 @@
 #include "commandmanager.h"
 
 #include <KLocalizedString>
+#include <QScopedValueRollback>
 #include <QFileInfo>
 #include <QUrl>
 
@@ -63,7 +64,9 @@ QUndoStack *CommandManager::currentUndoStack() const
 
 void CommandManager::pushCommand(QUndoCommand *command)
 {
-    if (m_readOnly && !m_bypassReadOnly) {
+    // (While a step is undone or redone the caret moves, and the field it leaves may want to
+    // parse its text: a new step then would take the place of those to redo.)
+    if ((m_readOnly && !m_bypassReadOnly) || m_travelling) {
         delete command;
         return;
     }
@@ -158,6 +161,8 @@ void CommandManager::undo()
         return;
     }
     if (auto stack = currentUndoStack()) {
+        m_model->flushEdits(); // (what was typed just now is what to undo)
+        const QScopedValueRollback travelling(m_travelling, true);
         stack->undo();
     }
 }
@@ -168,6 +173,8 @@ void CommandManager::redo()
         return;
     }
     if (auto stack = currentUndoStack()) {
+        m_model->flushEdits();
+        const QScopedValueRollback travelling(m_travelling, true);
         stack->redo();
     }
 }
@@ -188,8 +195,52 @@ bool CommandManager::canRedo() const
     return false;
 }
 
+bool CommandManager::isInNote(TreeItem *block) const
+{
+    return block && block->parent() && m_model && block->topmost() == m_model->rootItem();
+}
+
+/// How many blocks a block holds. A paragraph holds none: its children are pieces of its text (inline code, links …).
+static int blocksIn(const TreeItem *block)
+{
+    return block->type() == MDOptions::ElementType::Paragraph ? 0 : block->childCount();
+}
+
+/// Whether text can be merged into a block, or a block into text.
+static bool isText(const TreeItem *block)
+{
+    return block->type() == MDOptions::ElementType::Paragraph || block->type() == MDOptions::ElementType::Heading;
+}
+
+/// Blocks shown as one thing (tables, code, lines, cards): text next to them stays next to them.
+static bool isObject(const TreeItem *block)
+{
+    switch (block->type()) {
+    case MDOptions::ElementType::Table:
+    case MDOptions::ElementType::Code:
+    case MDOptions::ElementType::HorizontalLine:
+    case MDOptions::ElementType::Attachment:
+    case MDOptions::ElementType::Todo:
+    case MDOptions::ElementType::Database:
+    case MDOptions::ElementType::Action:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/// A block's text that is to join the text @p before: a heading's "## " is no part of that (unless there is none before).
+static QString joinedTo(const QString &before, const QString &text)
+{
+    static const QRegularExpression headingMark(u"^\\s*#{1,6}(\\s+|$)"_s);
+    return before.trimmed().isEmpty() ? text : QString(text).remove(headingMark);
+}
+
 void CommandManager::splitBlock(TreeItem *block, const QString &text, int splitIndex)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new SplitBlockCommand(block, text, splitIndex, m_model));
 }
 
@@ -200,7 +251,22 @@ void CommandManager::splitCode(TreeItem *block,
                                const QString &oldLanguage,
                                const QString &language)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new SplitCodeCommand(block, oldText, text, cursorPosition, oldLanguage, language, m_model));
+}
+
+void CommandManager::typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text)
+{
+    auto stack = currentUndoStack();
+    if (blocks.isEmpty() || !stack || m_readOnly) {
+        return;
+    }
+    stack->beginMacro(u"Replace blocks"_s);
+    insertParagraphBelow(blocks.last(), text);
+    removeBlocks(blocks);
+    stack->endMacro();
 }
 
 void CommandManager::insertParagraphBelow(TreeItem *block, const QString &text)
@@ -267,6 +333,9 @@ void CommandManager::focusEndOfDocument()
 
 void CommandManager::editText(TreeItem *block, const QString &oldText, const QString &newText, int oldCursorPosition, int newCursorPosition)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new EditTextCommand(block, oldText, newText, oldCursorPosition, newCursorPosition, m_model));
 }
 
@@ -278,6 +347,9 @@ void CommandManager::editCode(TreeItem *block,
                               const QString &oldLanguage,
                               const QString &newLanguage)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new EditCodeCommand(block, oldText, newText, oldCursorPosition, newCursorPosition, oldLanguage, newLanguage, m_model));
 }
 
@@ -289,11 +361,17 @@ void CommandManager::editTableCellText(TreeItem *block,
                                        int oldCursorPosition,
                                        int newCursorPosition)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new EditCellTextCommand(block, row, column, oldText, newText, oldCursorPosition, newCursorPosition, m_model));
 }
 
 void CommandManager::parseBlock(TreeItem *block, const QString &text)
 {
+    if (!isInNote(block)) {
+        return;
+    }
     pushCommand(new ParseBlockCommand(block, text, m_model));
 }
 
@@ -323,28 +401,107 @@ void CommandManager::mergeWithPreviousBlock(TreeItem *block, const QString &text
         return;
     }
 
-    // Text cannot merge into a card right above it (an attachment, a to-do
-    // block): the first Backspace selects the card, the next one removes it.
+    // Text cannot merge into a table, code, a line or a card right above it: the
+    // first Backspace selects it, the next one removes it.
     if (block->row() > 0 && m_model) {
         TreeItem *above = block->parent()->child(block->row() - 1);
-        if (above && (above->type() == MDOptions::ElementType::Attachment || above->type() == MDOptions::ElementType::Todo
-                      || above->type() == MDOptions::ElementType::Database
-                      || above->type() == MDOptions::ElementType::Action)) {
-            if (m_model->isBlockSelected(above)) {
-                removeBlocks({above});
-                m_model->requestFocus(block, 0);
-            } else {
-                m_model->selectBlock(above);
+        if (above && isObject(above)) {
+            if (!leaveEmptyBlock(block, text, above, true)) {
+                removeObject(above, block, 0);
             }
             return;
         }
     }
 
     TreeItem *target = getPreviousSibling(block);
-
-    if (target) {
-        pushCommand(new MergeWithPreviousBlockCommand(block, text, target, m_model));
+    if (!target) {
+        return;
     }
+    if (!isText(target)) {
+        // (Code or a table that ends a list or quote.)
+        moveToPreviousBlock(block, QString(), 1000000);
+        return;
+    }
+    pushCommand(new MergeWithPreviousBlockCommand(block, joinedTo(getBlockText(target), text), target, m_model));
+}
+
+void CommandManager::deleteBlocks(const QList<TreeItem *> &blocks)
+{
+    if (blocks.isEmpty() || !m_model || m_readOnly) {
+        return;
+    }
+    const auto goes = [&blocks](TreeItem *block) {
+        return std::ranges::any_of(blocks, [block](TreeItem *gone) {
+            return block == gone || block->isDescendantOf(gone);
+        });
+    };
+    TreeItem *above = blocks.first();
+    while (above && goes(above)) {
+        above = getPreviousSibling(above);
+    }
+    TreeItem *below = blocks.last();
+    while (below && goes(below)) {
+        below = getNextSibling(below);
+    }
+    removeBlocks(blocks);
+    for (const auto &[block, position] : {std::pair(above, -1), std::pair(below, 0)}) {
+        if (isInNote(block) && block->type() != MDOptions::ElementType::Table) {
+            m_model->requestFocus(block, position);
+            return;
+        }
+    }
+    if (TreeItem *root = m_model->rootItem(); root && root->childCount() > 0) {
+        m_model->requestFocus(root->child(root->childCount() - 1), 0); // the empty line that is left
+    }
+}
+
+void CommandManager::replaceWithParagraph(TreeItem *block)
+{
+    auto stack = currentUndoStack();
+    if (!isInNote(block) || !stack || m_readOnly) {
+        return;
+    }
+    stack->beginMacro(u"Replace block"_s);
+    insertParagraphBelow(block, QString());
+    removeBlocks({block});
+    stack->endMacro();
+}
+
+bool CommandManager::isEmptyAbove(TreeItem *block) const
+{
+    TreeItem *above = isInNote(block) && block->row() > 0 ? block->parent()->child(block->row() - 1) : nullptr;
+    return above && above->type() == MDOptions::ElementType::Paragraph && getBlockText(above).trimmed().isEmpty();
+}
+
+void CommandManager::removeObject(TreeItem *object, TreeItem *caretBlock, int cursorPosition)
+{
+    if (m_readOnly) {
+        return;
+    }
+    if (m_model->isBlockSelected(object)) {
+        removeBlocks({object});
+        m_model->requestFocus(caretBlock, cursorPosition);
+    } else {
+        m_model->selectBlock(object);
+    }
+}
+
+bool CommandManager::leaveEmptyBlock(TreeItem *block, const QString &text, TreeItem *to, bool atEnd)
+{
+    // An empty line next to code or a table goes, and the caret goes in there.
+    const bool table = to->type() == MDOptions::ElementType::Table;
+    if (!text.isEmpty() || m_readOnly || block->type() != MDOptions::ElementType::Paragraph || (!table && to->type() != MDOptions::ElementType::Code)) {
+        return false;
+    }
+    m_model->clearSelection();
+    removeBlocks({block});
+    if (table) {
+        const QVariantMap data = to->data();
+        m_model->requestFocusOnTable(to, atEnd ? data.value(u"rowCount"_s).toInt() - 1 : 0, atEnd ? data.value(u"columnCount"_s).toInt() - 1 : 0, atEnd ? -1 : 0);
+    } else {
+        m_model->requestFocus(to, atEnd ? int(getBlockText(to).size()) : 0);
+    }
+    return true;
 }
 
 void CommandManager::transformToBlockquote(TreeItem *block, int level, const QString &text)
@@ -1165,7 +1322,6 @@ bool CommandManager::toggleTaskItem(TreeItem *block)
 
 bool CommandManager::mergeWithNextBlock(TreeItem *block, const QString &text)
 {
-    Q_UNUSED(text)
     if (!block || !block->parent() || !m_model || !block->data().contains(u"md"_s)) {
         return false;
     }
@@ -1174,11 +1330,23 @@ bool CommandManager::mergeWithNextBlock(TreeItem *block, const QString &text)
         m_model->setFolded(callout, false);
         return true;
     }
+    // What is right below, be it in a list or quote.
+    TreeItem *below = block;
+    while (below->parent() && below->row() == below->parent()->childCount() - 1) {
+        below = below->parent();
+    }
+    below = below->parent() ? below->parent()->child(below->row() + 1) : nullptr;
+    if (below && isObject(below)) {
+        if (!leaveEmptyBlock(block, text, below, false)) {
+            removeObject(below, block, -1);
+        }
+        return true;
+    }
     TreeItem *next = getNextSibling(block);
-    if (!next || !next->data().contains(u"md"_s)
-        || (next->type() != MDOptions::ElementType::Paragraph && next->type() != MDOptions::ElementType::Heading)) {
+    if (!next || !next->data().contains(u"md"_s) || !isText(next)) {
         return false;
     }
+    const QString nextText = joinedTo(text, next->data().value(u"md"_s).toString());
     auto stack = currentUndoStack();
     if (!stack) {
         return false;
@@ -1188,7 +1356,7 @@ bool CommandManager::mergeWithNextBlock(TreeItem *block, const QString &text)
     TreeItem *parent = block->parent();
     const int row = block->row();
     stack->beginMacro(u"Merge with next block"_s);
-    pushCommand(new MergeWithPreviousBlockCommand(next, next->data().value(u"md"_s).toString(), block, m_model));
+    pushCommand(new MergeWithPreviousBlockCommand(next, nextText, block, m_model));
     if (nextItem) {
         TreeItem *merged = parent->child(row);
         TreeItem *home = merged && merged->parent() && merged->parent()->type() == MDOptions::ElementType::ListItem ? merged->parent() : nullptr;
@@ -1339,7 +1507,7 @@ void CommandManager::moveToLeftTableCell(TreeItem *block, int row, int column)
         int columnCount = block->data()[u"columnCount"_s].toInt();
         m_model->requestFocusOnTable(block, row - 1, columnCount - 1, -1);
     } else {
-        moveToPreviousBlock(block, u""_s, 0);
+        moveToPreviousBlock(block, u""_s, 1000000); // the end of its text
     }
 }
 
@@ -1389,7 +1557,7 @@ TreeItem *CommandManager::getPreviousSibling(TreeItem *block, bool orTodo)
     while (current) {
         if (current->row() > 0) {
             current = current->parent()->child(current->row() - 1);
-            while (current->childCount() > 0) {
+            while (blocksIn(current) > 0) {
                 current = current->child(current->folded() ? 0 : current->childCount() - 1);
             }
         } else {
@@ -1417,7 +1585,7 @@ TreeItem *CommandManager::getNextSibling(TreeItem *block, bool orTodo)
     TreeItem *current = block;
 
     while (current) {
-        if (current->childCount() > 0) {
+        if (blocksIn(current) > 0) {
             current = current->child(0);
         } else {
             // (Of a folded one there is only the title.)

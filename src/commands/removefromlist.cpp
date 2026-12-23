@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "removefromlist.h"
-#include <QTimer>
 
 RemoveFromListCommand::RemoveFromListCommand(TreeItem *block, MDTreeModel *model, int cursorPosition, QUndoCommand *parent)
     : QUndoCommand(parent)
@@ -42,24 +41,18 @@ void RemoveFromListCommand::undo()
         m_ownsListItem = false;
     }
 
-    QTimer::singleShot(0, [this]() {
-        int itemsStartRow = m_listRow + 1;
-
-        if (m_itemsCount > 0) {
-            m_model->moveItems(m_parentBlock, itemsStartRow, m_itemsCount, m_listItem, 0);
-        }
-
-        QTimer::singleShot(0, [this, itemsStartRow]() {
-            if (m_nextSiblingsCount > 0) {
-                m_model->moveItems(m_newList, 0, m_nextSiblingsCount, m_list, m_listItemRow + 1);
-                m_model->takeItem(m_parentBlock, itemsStartRow);
-                m_ownsNewList = true;
-            }
-
-            m_model->updateListNumbers(m_list, false);
-            m_model->requestFocus(m_block, m_cursorPosition);
-        });
-    });
+    // (All at once: a key or another undo right after it must not find it half done.)
+    const int itemsStartRow = m_listRow + 1;
+    if (m_itemsCount > 0) {
+        m_model->moveItems(m_parentBlock, itemsStartRow, m_itemsCount, m_listItem, 0);
+    }
+    if (m_nextSiblingsCount > 0) {
+        m_model->moveItems(m_newList, 0, m_nextSiblingsCount, m_list, m_listItemRow + 1);
+        m_model->takeItem(m_parentBlock, itemsStartRow);
+        m_ownsNewList = true;
+    }
+    m_model->updateListNumbers(m_list, false);
+    m_model->requestFocus(m_block, m_cursorPosition);
 }
 
 void RemoveFromListCommand::redo()
@@ -78,23 +71,21 @@ void RemoveFromListCommand::redo()
         m_model->moveItems(m_listItem, 0, m_itemsCount, m_parentBlock, insertRow);
     }
 
-    QTimer::singleShot(0, [this]() {
-        m_model->takeItem(m_list, m_listItemRow);
-        m_ownsListItem = true;
+    m_model->takeItem(m_list, m_listItemRow);
+    m_ownsListItem = true;
 
-        if (m_list->childCount() == 0) {
-            m_model->takeItem(m_parentBlock, m_listRow);
-            m_ownsList = true;
-        }
+    if (m_list->childCount() == 0) {
+        m_model->takeItem(m_parentBlock, m_listRow);
+        m_ownsList = true;
+    }
 
-        if (!m_ownsList) {
-            m_model->updateListNumbers(m_list, false);
-        }
+    if (!m_ownsList) {
+        m_model->updateListNumbers(m_list, false);
+    }
 
-        if (!m_ownsNewList && m_newList) {
-            m_model->updateListNumbers(m_newList, true);
-        }
+    if (!m_ownsNewList && m_newList) {
+        m_model->updateListNumbers(m_newList, true);
+    }
 
-        m_model->requestFocus(m_block, m_cursorPosition);
-    });
+    m_model->requestFocus(m_block, m_cursorPosition);
 }

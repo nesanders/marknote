@@ -33,6 +33,11 @@ public:
 
     /// The focus is about to go to @p block's editor.
     Q_INVOKABLE void hold(QObject *block);
+    /// How many keys wait for an editor.
+    int held() const
+    {
+        return int(m_keys.size());
+    }
 
 Q_SIGNALS:
     void windowChanged();

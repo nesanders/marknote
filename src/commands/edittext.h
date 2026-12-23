@@ -5,7 +5,10 @@
 #define EDITTEXT_H
 
 #include "mdtreemodel/mdtreemodel.h"
+#include "parseblock.h"
 #include <QUndoCommand>
+
+#include <memory>
 
 class EditTextCommand : public QUndoCommand
 {
@@ -22,6 +25,10 @@ public:
     void undo() override;
     void redo() override;
 
+    /// Leaving the block parses its new text (ParseBlockCommand): that is no undo step of its own.
+    int id() const override;
+    bool mergeWith(const QUndoCommand *other) override;
+
 private:
     MDTreeModel *m_model;
     TreeItem *m_block;
@@ -30,6 +37,7 @@ private:
     int m_oldCursorPosition;
     int m_newCursorPosition;
     bool m_isFirstTime;
+    std::unique_ptr<ParseBlockCommand> m_parse;
 };
 
 #endif // EDITTEXT_H

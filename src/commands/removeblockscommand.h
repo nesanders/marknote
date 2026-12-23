@@ -27,6 +27,8 @@ private:
     MDTreeModel *m_model;
     QList<TreeItem *> m_blocksToRemove;
     QList<Removal> m_removals;
+    /// The empty line of a note all of whose blocks were removed.
+    TreeItem *m_emptyLine = nullptr;
     bool m_firstTime;
 };
 

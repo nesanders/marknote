@@ -35,6 +35,15 @@ Item {
     property int lastSavedCursorPos: 0
     property bool lastSavedTextParsed: false
 
+    /// Whether the table has left the note: this cell goes too, and what still happens in it is no edit.
+    function gone(): bool {
+        return !root.block || !CommandManager.isInNote(root.block);
+    }
+    /// Whether the note's caret is in this cell.
+    function focused(): bool {
+        return root.model?.focusedBlock() === root.block && root.model.focusedTableRow() === root.rowIndex && root.model.focusedTableColumn() === root.columnIndex;
+    }
+
     function flushTimer() {
         if (editTimer.running) {
             editTimer.stop();
@@ -219,9 +228,29 @@ Item {
             }
         }
 
+        onPressed: EditorActions.caretX = -1
+        onCursorPositionChanged: {
+            if (textEdit.activeFocus && root.focused()) {
+                root.model.setFocusedBlockToTable(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+            }
+        }
+        /// The focus went to nothing in particular (the window lost it, or an item around took it): back here.
+        function regainFocus(): void {
+            if (typeof root === "undefined" || !root) {
+                return; // (this field is going)
+            }
+            if (root.editing && !root.gone() && textEdit.Window.active && !textEdit.activeFocus && root.focused()) {
+                textEdit.forceActiveFocus();
+            }
+        }
+
         Keys.onPressed: (event) => {
+            EditorActions.noteKey(event);
             if (EditorActions.handleKeyEvent(event)) {
                 return;
+            }
+            if (!editTimer.running) {
+                root.lastSavedCursorPos = textEdit.cursorPosition; // where undoing the next edit puts the caret
             }
 
             if (event.key === Qt.Key_Escape) {
@@ -264,7 +293,33 @@ Item {
                 return;
             }
 
-            if (textEdit.selectedText) {
+            // Tab and Shift+Tab: the next cell and the one before.
+            if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                flushTimer();
+                if (event.key === Qt.Key_Tab) {
+                    CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
+                } else {
+                    CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
+                }
+                event.accepted = true;
+                return;
+            }
+
+            // Shift+Up from the first line of a cell, Shift+Down from the last: whole blocks (BlockView.extendBlockSelection).
+            if ((event.modifiers & Qt.ShiftModifier) && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+                    && ((event.key === Qt.Key_Up && EditorActions.onFirstLine(textEdit)) || (event.key === Qt.Key_Down && EditorActions.onLastLine(textEdit)))) {
+                for (let p = root; p; p = p.parent) {
+                    if (p.extendBlockSelection) {
+                        flushTimer();
+                        p.extendBlockSelection(root.block, textEdit.cursorPosition, event.key === Qt.Key_Up ? -1 : 1, false);
+                        event.accepted = true;
+                        return;
+                    }
+                }
+            }
+
+            // (With Shift or Ctrl the caret moves, or selects, in the cell.)
+            if (textEdit.selectedText || (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))) {
                 return;
             }
 
@@ -275,14 +330,12 @@ Item {
                 CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Up) {
-                let textBeforeCursor = textEdit.text.substring(0, textEdit.cursorPosition);
-                if (textBeforeCursor.indexOf('\n') === -1) {
+                if (EditorActions.onFirstLine(textEdit)) {
                     CommandManager.moveToTopTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
                     event.accepted = true;
                 }
             } else if (event.key === Qt.Key_Down) {
-                let textAfterCursor = textEdit.text.substring(textEdit.cursorPosition);
-                if (textAfterCursor.indexOf('\n') === -1) {
+                if (EditorActions.onLastLine(textEdit)) {
                     CommandManager.moveToBottomTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
                     event.accepted = true;
                 }
@@ -303,9 +356,8 @@ Item {
                     if (!isFallback) {
                         model.setFocusedBlock(null, -1);
                     } else {
-                        Qt.callLater(() => {
-                            model.requestFocusOnTable(root.block, root.rowIndex, root.columnIndex, model.focusedBlockCursorPos());
-                        })
+                        // (A function of the field: not called when it is gone by then.)
+                        Qt.callLater(textEdit.regainFocus);
                         return;
                     }
                 }
@@ -323,12 +375,16 @@ Item {
     Connections {
         target: root.model
 
+        function onEditsFlushRequested() {
+            root.flushTimer();
+        }
+
         function onFocusRequestedOnTable(requestedBlock, row, column, cursorPosition) {
             if (requestedBlock === root.block && row === root.rowIndex && column === root.columnIndex) {
                 root.editing = true;
 
                 if (cursorPosition >= 0) {
-                    textEdit.cursorPosition = cursorPosition;
+                    textEdit.cursorPosition = Math.min(cursorPosition, textEdit.length);
                 }
 
                 textEdit.forceActiveFocus();
@@ -338,9 +394,12 @@ Item {
 
     Component.onCompleted: {
         Qt.callLater(() => {
-            if (model.focusedBlock() === root.block && model.focusedTableRow() === root.rowIndex && model.focusedTableColumn() === root.columnIndex) {
+            if (typeof root === "undefined" || !root) {
+                return; // (the cell went meanwhile)
+            }
+            if (root.focused()) {
                 root.editing = true;
-                textEdit.cursorPosition = model.focusedBlockCursorPos();
+                textEdit.cursorPosition = Math.min(model.focusedBlockCursorPos(), textEdit.length);
                 textEdit.forceActiveFocus();
             }
         })

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "removeblockquote.h"
-#include <QTimer>
 
 RemoveBlockquoteCommand::RemoveBlockquoteCommand(TreeItem *blockquote, TreeItem *block, MDTreeModel *model, int cursorPosition, QUndoCommand *parent)
     : QUndoCommand(parent)
@@ -24,13 +23,10 @@ void RemoveBlockquoteCommand::undo()
 {
     m_model->insertItem(m_parentBlock, m_blockquoteRow, m_blockquote);
 
-    QTimer::singleShot(0, [this]() {
-        if (m_childCount > 0) {
-            m_model->moveItems(m_parentBlock, m_blockquoteRow + 1, m_childCount, m_blockquote, 0);
-        }
-
-        m_model->requestFocus(m_block, m_cursorPosition);
-    });
+    if (m_childCount > 0) {
+        m_model->moveItems(m_parentBlock, m_blockquoteRow + 1, m_childCount, m_blockquote, 0);
+    }
+    m_model->requestFocus(m_block, m_cursorPosition);
 }
 
 void RemoveBlockquoteCommand::redo()

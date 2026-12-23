@@ -26,6 +26,7 @@ import { enterKeys } from './enterkey.js';
 import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
+import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
 
@@ -321,9 +322,11 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     basicSetup,
                     // Above basicSetup's own keys (Ctrl+Alt+Up/Down add cursors there).
                     Prec.highest(keymap.of([
+                        tabKey,
                         indentWithTab,
                         ...rowKeys,
                         ...calloutKeys,
+                        ...joinKeys,
                         ...enterKeys,
                         { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
                         { key: 'Mod-i', run: (v) => (actions.italic(v), true) },

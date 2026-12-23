@@ -29,7 +29,8 @@ void RemoveBlocksCommand::redo()
                     break;
                 }
             }
-            if (!hasAncestor && !topLevelBlocks.contains(block)) {
+            // (The note's anchor is no block: its links and pictures are found from there.)
+            if (!hasAncestor && !topLevelBlocks.contains(block) && block->item() && block->item()->type() != MD::ItemType::Anchor) {
                 topLevelBlocks.append(block);
             }
         }
@@ -79,15 +80,36 @@ void RemoveBlocksCommand::redo()
             }
         }
     }
+    // Nothing is left: an empty line to type in.
+    TreeItem *root = m_model->rootItem();
+    if (root && (m_emptyLine || m_model->isEmpty())) {
+        if (!m_emptyLine) {
+            m_emptyLine = TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, root->doc());
+        }
+        m_model->insertItem(root, root->childCount(), m_emptyLine);
+    }
 }
 
 void RemoveBlocksCommand::undo()
 {
+    if (m_emptyLine && m_emptyLine->parent()) {
+        m_model->takeItem(m_emptyLine->parent(), m_emptyLine->row());
+    }
     for (int i = m_removals.size() - 1; i >= 0; --i) {
         const Removal &r = m_removals[i];
         m_model->insertItem(r.parent, r.index, r.item);
         if (r.parent->type() == MDOptions::ElementType::List) {
             m_model->updateListNumbers(r.parent, false);
+        }
+    }
+    // The caret was in the empty line that is gone again.
+    if (const TreeItem *focused = m_model->focusedBlock(); m_emptyLine && focused == m_emptyLine) {
+        m_model->clearFocus();
+        for (const Removal &r : std::as_const(m_removals)) {
+            m_model->requestFocus(r.item, 0);
+            if (m_model->focusedBlock()) {
+                break;
+            }
         }
     }
 }

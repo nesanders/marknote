@@ -139,6 +139,9 @@ BlockTemplate {
     // a position >= 0 is the column in the first item, -1 the "Add item" field.
     Connections {
         target: root.cppModel
+        function onEditsFlushRequested() {
+            root.flush();
+        }
         function onFocusRequested(requestedBlock, cursorPosition) {
             if (requestedBlock === root.block) {
                 if (cursorPosition >= 0 && root.rows.count > 0) {

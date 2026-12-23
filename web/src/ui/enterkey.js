@@ -111,4 +111,15 @@ const run = (make) => (view) => {
 /** (An empty item of a list in another one goes one level up.) */
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
 
-export const enterKeys = [{ key: 'Enter', run: (view) => run(paragraphBreak)(view) || run(leaveList)(view) || (view.dom.classList.contains('cm-live') && !view.state.readOnly && continueMarkup(view)), shift: run(lineBreak) }];
+/** Enter over a selection in a list item: that goes, and what is after it is the next item (an empty one too). */
+export function splitItem(state, from, to) {
+    const line = state.doc.lineAt(from);
+    const m = /^([\s>]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\][ \t]+)?/.exec(line.text);
+    if (from === to || to > line.to || !m || from < line.from + m[0].length) return null;
+    const mark = m[3] ? `${+m[3] + 1}${m[4]}` : m[2];
+    const insert = `\n${m[1]}${mark}${m[5]}${m[6] ? '[ ] ' : ''}`;
+    const rest = /^[ \t]*/.exec(state.sliceDoc(to, line.to))[0].length;
+    return { changes: { from, to: to + rest, insert }, selection: { anchor: from + insert.length } };
+}
+
+export const enterKeys = [{ key: 'Enter', run: (view) => run(paragraphBreak)(view) || run(splitItem)(view) || run(leaveList)(view) || (view.dom.classList.contains('cm-live') && !view.state.readOnly && continueMarkup(view)), shift: run(lineBreak) }];
