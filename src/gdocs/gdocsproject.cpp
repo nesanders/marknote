@@ -308,16 +308,16 @@ struct Projector {
     std::optional<Emph> emphasis(int i, int end) const
     {
         const QChar c = s.at(i);
-        const bool two = at(s, i + 1) == c;
-        if (c == u'~' && !two) {
-            return std::nullopt;
+        if (c == u'~') {
+            return struck(i, end);
         }
+        const bool two = at(s, i + 1) == c;
         if (c == u'_' && word(at(s, i - 1))) {
             return std::nullopt;
         }
         const QString d = two ? QString(2, c) : QString(c);
         const int from = i + int(d.size());
-        if (from >= end || isSpace(at(s, from)) || (two && at(s, from) == c && c != u'~')) {
+        if (from >= end || isSpace(at(s, from)) || (two && at(s, from) == c)) {
             if (!two || at(s, from) != c) {
                 return std::nullopt;
             }
@@ -335,14 +335,53 @@ struct Projector {
             j += 1;
         }
         Style st;
-        if (c == u'~') {
-            st.strike = true;
-        } else if (two) {
-            st.bold = true;
-        } else {
-            st.italic = true;
-        }
+        (two ? st.bold : st.italic) = true;
         return Emph{from, j, j + int(d.size()), st};
+    }
+
+    /// The tildes that start at i, and whether they can begin and end struck-through text
+    /// (web/src/tildes.js; md4qt has the same rule). None if they are part of a longer row.
+    struct Tildes {
+        int length;
+        bool open, close;
+    };
+    std::optional<Tildes> tildesAt(int i) const
+    {
+        const auto isMark = [](QChar c) {
+            return c.isPunct() || c.isSymbol();
+        };
+        const auto charAt = [this](int k) {
+            const QChar c = at(s, k);
+            return c.isNull() ? QChar(u' ') : c;
+        };
+        const int length = charAt(i + 1) == u'~' ? 2 : 1;
+        const QChar before = charAt(i - 1);
+        const QChar after = charAt(i + length);
+        if (charAt(i) != u'~' || before == u'~' || after == u'~') {
+            return std::nullopt;
+        }
+        return Tildes{length, //
+                      !after.isSpace() && (!isMark(after) || before.isSpace() || isMark(before)),
+                      !before.isSpace() && (!isMark(before) || after.isSpace() || isMark(after))};
+    }
+
+    /// Struck-through text opening at i: "~struck~" or "~~struck~~".
+    std::optional<Emph> struck(int i, int end) const
+    {
+        const auto open = tildesAt(i);
+        if (!open || !open->open) {
+            return std::nullopt;
+        }
+        const int from = i + open->length;
+        for (int j = from; (j = int(s.indexOf(u'~', j))) >= 0 && j + open->length <= end; ++j) {
+            const auto close = tildesAt(j);
+            if (close && close->close && close->length == open->length) {
+                Style st;
+                st.strike = true;
+                return Emph{from, j, j + close->length, st};
+            }
+        }
+        return std::nullopt;
     }
 
     static Style merge(const Style &a, const Style &b)

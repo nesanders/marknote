@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 //
 // Enter starts a new paragraph, as on the desktop: a blank line goes in with
-// it. One line break alone is none in Markdown: the two lines are the same
-// paragraph, and shown as one. Shift+Enter breaks the line and stays in the
-// paragraph (two spaces and a line break, which is shown as one).
+// it. Shift+Enter breaks the line and stays in the paragraph: two spaces and a
+// line end (without the spaces, other apps may show the two lines as one).
 //
 // Lists, tables, code and formulas over several lines keep their own Enter
 // (false here: the editor's own goes on, which continues a list). In an empty

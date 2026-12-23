@@ -11,6 +11,11 @@ test('inline and display math', () => {
     assert.equal(tex(render('$$x = 1$$')), 'x = 1');
 });
 
+test('the lines of a paragraph stay lines', () => {
+    assert.match(render('First line\nsecond  \nthird\\\nfourth\n'), /<p[^>]*>First line<br>\nsecond<br>\nthird<br>\nfourth<\/p>/);
+    assert.match(render('- one\n  two\n'), /one<br>\ntwo/);
+});
+
 test('dollar amounts are not math', () => {
     assert.doesNotMatch(render('It costs $5 and $10 later.'), /class="math/);
     assert.doesNotMatch(render('A lone $ sign'), /class="math/);

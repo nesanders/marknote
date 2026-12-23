@@ -18,6 +18,7 @@ import { loadEmoji } from '../emoji.js';
 import { blockHandles, moveBlockBy } from './blockhandles.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
+import { clickToFocus } from './clickfocus.js';
 import { keepHeights } from './heights.js';
 import { blockGaps, isBlank } from './gaps.js';
 import { codeTags } from './codecolors.js';
@@ -29,6 +30,7 @@ import { actionCards } from './actionedit.js';
 import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
+import { strikethroughSyntax } from '../tildes.js';
 
 const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '600', fontSize: '1.875em' },
@@ -352,7 +354,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
                         { key: 'Mod-Alt-ArrowDown', run: (v) => moveBlockBy(v, 1) },
                     ])),
-                    markdown({ base: markdownLanguage, codeLanguages: languages, completeHTMLTags: false }),
+                    markdown({ base: markdownLanguage, extensions: strikethroughSyntax, codeLanguages: languages, completeHTMLTags: false }),
                     // One source object: autocomplete tells sources apart by identity.
                     EditorState.languageData.of(() => slashData),
                     mode.current.of(preview()),
@@ -360,6 +362,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     emojiShortcodes,
                     blockHandles(),
                     clickBelowToContinue(),
+                    clickToFocus(),
                     keepHeights(),
                     typeOver,
                     EditorView.domEventHandlers({

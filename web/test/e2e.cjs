@@ -2206,6 +2206,51 @@ async function demoLinks(browser, errors) {
     await ctx.close();
 }
 
+// The click that puts the focus in the text is the browser's: only then does Chromium
+// check the spelling of what is there already. The caret is where the click was.
+async function demoFocusClick(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.locator('.tree .row:not(.folder) .row-title').first().click();
+    await page.waitForSelector('.cm-content');
+    await page.evaluate(() => {
+        const content = document.querySelector('.cm-content');
+        const view = content.cmTile.view;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'One two three\n\nFour five six' }, selection: { anchor: 0 } });
+        window.focusedByClick = [];
+        content.addEventListener('focus', (e) => window.focusedByClick.push(e.sourceCapabilities !== null));
+    });
+    const state = () => page.evaluate(() => {
+        const { state } = document.querySelector('.cm-content').cmTile.view;
+        const { from, to } = state.selection.main;
+        return state.doc.sliceString(0, from) + '[' + state.doc.sliceString(from, to) + ']' + state.doc.sliceString(to);
+    });
+    const line = await page.locator('.cm-line', { hasText: 'Four five' }).boundingBox();
+    await page.mouse.dblclick(line.x + 45, line.y + 12);
+    assert.equal(await state(), 'One two three\n\nFour [five] six');
+    assert.equal((await page.evaluate(() => window.focusedByClick)).at(-1), true, 'focused by the click');
+    // After a script set the focus, the next click brings it again; a drag selects text.
+    await page.evaluate(() => {
+        document.activeElement.blur();
+        document.querySelector('.cm-content').cmTile.view.focus();
+    });
+    const first = await page.locator('.cm-line', { hasText: 'One two' }).boundingBox();
+    await page.mouse.move(first.x + 1, first.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(first.x + 60, first.y + 14, { steps: 4 });
+    await page.mouse.move(first.x + 400, first.y + 12, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await state(), '[One two three]\n\nFour five six');
+    assert.deepEqual((await page.evaluate(() => window.focusedByClick)).slice(-2), [false, true], 'focused by the next click');
+    // From then on a click only moves the caret.
+    await page.mouse.click(line.x + line.width - 20, line.y + 12);
+    assert.equal(await state(), 'One two three\n\nFour five six[]');
+    assert.equal((await page.evaluate(() => window.focusedByClick)).length, 3, 'the focus stays');
+    await ctx.close();
+}
+
 async function demoClickBelow(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
@@ -2628,7 +2673,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

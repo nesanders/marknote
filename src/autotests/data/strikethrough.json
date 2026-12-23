@@ -1,0 +1,15 @@
+[
+    { "md": "~one~ and ~~two~~", "struck": ["one", "two"] },
+    { "md": "~P1 - \"goverment does two kinds of work,\" but these are not delineated clearly~", "struck": ["P1 - \"goverment does two kinds of work,\" but these are not delineated clearly"] },
+    { "md": "~how does it sacrifice discretion??~", "struck": ["how does it sacrifice discretion??"] },
+    { "md": "~a~, (~b~) and ~~c~~.", "struck": ["a", "b", "c"] },
+    { "md": "~~a ~ b~~", "struck": ["a ~ b"] },
+    { "md": "~a ~~ b~", "struck": ["a ~~ b"] },
+    { "md": "about ~5 minutes, then ~10 more", "struck": [] },
+    { "md": "~/notes and ~/work", "struck": [] },
+    { "md": "~one~~ and two", "struck": [] },
+    { "md": "zero ~~~one~~~", "struck": [] },
+    { "md": "~ one ~", "struck": [] },
+    { "md": "\\~one\\~", "struck": [] },
+    { "md": "H~2~O", "struck": ["2"] }
+]

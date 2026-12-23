@@ -7,6 +7,7 @@
 
 import { lines as noteLines, parseMarks } from '../review.js';
 import { parseMarker } from '../callouts.js';
+import { tildesAt } from '../tildes.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 const COMMENT_LINE = /^\s*<!--.*-->\s*$/;
@@ -373,12 +374,12 @@ const word = (ch) => ch !== undefined && /[\p{L}\p{N}]/u.test(ch);
 /** Emphasis opening at i: {from, to, end, style}, or null. */
 function emphasis(s, i, end) {
     const c = s[i];
+    if (c === '~') return struck(s, i, end);
     const two = s[i + 1] === c;
-    if (c === '~' && !two) return null;
     if (c === '_' && word(s[i - 1])) return null;
     const d = two ? c + c : c;
     const from = i + d.length;
-    if (from >= end || /\s/.test(s[from]) || (two && s[from] === c && c !== '~')) {
+    if (from >= end || /\s/.test(s[from]) || (two && s[from] === c)) {
         if (!two || s[from] !== c) return null;
     }
     let j = from + 1;
@@ -389,8 +390,19 @@ function emphasis(s, i, end) {
         if (okClose && j > from) break;
         j += 1;
     }
-    const style = c === '~' ? { strike: true } : two ? { bold: true } : { italic: true };
-    return { from, to: j, end: j + d.length, style };
+    return { from, to: j, end: j + d.length, style: two ? { bold: true } : { italic: true } };
+}
+
+/** The same for "~struck~" and "~~struck~~". */
+function struck(s, i, end) {
+    const open = tildesAt(s, i);
+    if (!open?.open) return null;
+    const from = i + open.length;
+    for (let j = from; (j = s.indexOf('~', j)) >= 0 && j + open.length <= end; ++j) {
+        const close = tildesAt(s, j);
+        if (close?.close && close.length === open.length) return { from, to: j, end: j + close.length, style: { strike: true } };
+    }
+    return null;
 }
 
 /**
