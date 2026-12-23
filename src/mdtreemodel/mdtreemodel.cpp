@@ -939,8 +939,9 @@ static bool takeBetween(TreeItem *holder, TreeItem *first, TreeItem *last, QList
             all = false;
         }
     }
-    const bool listOrQuote = holder->type() == MDOptions::ElementType::List || holder->type() == MDOptions::ElementType::Blockquote;
-    if (all && listOrQuote) {
+    // All of a list or quote is that. (Not of a list under an item: its items may go on with those after it.)
+    const bool list = holder->type() == MDOptions::ElementType::List && holder->parent()->type() != MDOptions::ElementType::ListItem;
+    if (all && (list || holder->type() == MDOptions::ElementType::Blockquote)) {
         taken.remove(before, taken.size() - before);
         taken.append(holder);
     }
@@ -1064,26 +1065,101 @@ int MDTreeModel::topLevelRow(TreeItem *block) const
     return block && block->parent() == root ? block->row() : -1;
 }
 
-int MDTreeModel::topLevelCount() const
+static void addLines(TreeItem *holder, int from, QList<TreeItem *> &lines)
 {
-    TreeItem *root = m_rootItem.get();
-    if (!root) {
-        return 0;
+    for (int i = from; i < holder->childCount(); ++i) {
+        TreeItem *child = holder->child(i);
+        const bool holds = (child->type() == MDOptions::ElementType::List || child->type() == MDOptions::ElementType::ListItem || child->type() == MDOptions::ElementType::Blockquote)
+            && child->childCount() > 0;
+        if (child->type() == MDOptions::ElementType::Review || child->type() == MDOptions::ElementType::Anchor) {
+            continue;
+        }
+        const bool begins = holds && begunBy(child->child(0)) != child->child(0);
+        if (!holds || begins || child->folded()) {
+            lines.append(child);
+        }
+        if (holds && !child->folded()) {
+            addLines(child, begins ? 1 : 0, lines);
+        }
     }
-    int n = root->childCount();
-    if (n > 0 && root->child(n - 1)->type() == MDOptions::ElementType::Review) {
-        --n;
-    }
-    return n;
 }
 
-TreeItem *MDTreeModel::edgeBlockOfRow(int row, bool last) const
+static int lineIn(const QList<TreeItem *> &lines, TreeItem *block, bool last)
 {
-    TreeItem *root = m_rootItem.get();
-    if (!root || row < 0 || row >= root->childCount()) {
+    if (!block) {
+        return -1;
+    }
+    block = begunBy(block);
+    int found = -1;
+    int around = -1;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (lines.at(i) == block || lines.at(i)->isDescendantOf(block)) {
+            found = i;
+            if (!last) {
+                break;
+            }
+        } else if (block->isDescendantOf(lines.at(i))) {
+            around = i;
+        }
+    }
+    return found >= 0 ? found : around;
+}
+
+static QList<TreeItem *> linesOf(TreeItem *root)
+{
+    QList<TreeItem *> lines;
+    if (root) {
+        addLines(root, 0, lines);
+    }
+    return lines;
+}
+
+int MDTreeModel::lineOf(TreeItem *block, bool last) const
+{
+    return lineIn(linesOf(m_rootItem.get()), block, last);
+}
+
+TreeItem *MDTreeModel::lineAt(int number) const
+{
+    return linesOf(m_rootItem.get()).value(number);
+}
+
+TreeItem *MDTreeModel::selectedLine(bool last) const
+{
+    const QSet<TreeItem *> selected(m_selectedBlocksList.cbegin(), m_selectedBlocksList.cend());
+    TreeItem *found = nullptr;
+    const QList<TreeItem *> lines = linesOf(m_rootItem.get());
+    for (TreeItem *line : lines) {
+        for (TreeItem *at = line; at; at = at->parent()) {
+            if (selected.contains(at)) {
+                found = line;
+                break;
+            }
+        }
+        if (found && !last) {
+            break;
+        }
+    }
+    return found;
+}
+
+TreeItem *MDTreeModel::extendLines(TreeItem *anchor, TreeItem *cursor, int steps)
+{
+    const QList<TreeItem *> lines = linesOf(m_rootItem.get());
+    const int start = lineIn(lines, anchor, false);
+    const int from = lineIn(lines, cursor, false);
+    if (start < 0 || from < 0) {
         return nullptr;
     }
-    return edgeTextOf(root->child(row), last);
+    const auto before = m_selectedBlocksList;
+    const int step = steps < 0 ? -1 : 1;
+    int to = int(std::clamp<qint64>(qint64(from) + steps, 0, lines.size() - 1));
+    selectBetween(lines.at(start), lines.at(to));
+    while (m_selectedBlocksList == before && to != start && to + step >= 0 && to + step < lines.size()) {
+        to += step;
+        selectBetween(lines.at(start), lines.at(to));
+    }
+    return lines.at(to);
 }
 
 TreeItem *MDTreeModel::edgeTextOf(TreeItem *item, bool last)

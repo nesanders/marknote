@@ -22,6 +22,8 @@ Item {
     /// The note's GoogleDocLink (docs/gdocs.md), for the review panel.
     property var docLink: null
     readonly property alias reviewPanel: reviewPanel
+    /// How much of the bottom is under the toolbar.
+    property real covered: Kirigami.Units.gridUnit * 3
 
 
 
@@ -102,51 +104,68 @@ Item {
 
     // Keyboard selection across blocks (Shift+Up/Down at a block's first/last
     // line, Shift+Left/Right at its start/end, Shift+PageUp/PageDown,
-    // Ctrl+Shift+Home/End): whole top-level blocks are selected, from the
-    // block the selection started in (the anchor) to the moving end.
-    property int kbAnchor: -1
-    property int kbCursor: -1
+    // Ctrl+Shift+Home/End): whole blocks, and items of a list, are selected, from
+    // the one the selection started in (the anchor) to the moving end.
+    property var kbAnchor: null
+    property var kbCursor: null
     property var kbAnchorBlock: null
     property int kbAnchorPos: 0
+    property bool kbMoving: false
     readonly property int pageRows: Math.max(1, Math.round(blockListView.height / (Kirigami.Units.gridUnit * 2.5)))
 
-    /// From a text block being edited: starts a selection of blocks @p delta rows on (±Infinity: the note's start/end).
+    /// From a text block being edited: starts a selection of blocks @p delta lines on (±Infinity: the note's start/end).
     function extendBlockSelection(block, cursorPos: int, delta: real): bool {
         const m = richDocumentHandler ? richDocumentHandler.treeModel : null;
-        if (!m) {
-            return false;
-        }
-        const row = m.topLevelRow(block);
-        if (row < 0) {
+        const line = m ? m.lineOf(block) : -1;
+        if (line < 0) {
             return false;
         }
         // Leave the block first: its edits are committed (and parsed) now.
         root.leaveText();
-        root.kbAnchor = row;
-        root.kbAnchorBlock = CommandManager.isInNote(block) ? block : m.edgeBlockOfRow(row, false); // (what was typed may be another block now)
+        const inNote = CommandManager.isInNote(block); // (what was typed may be another block now)
+        root.kbAnchor = m.lineAt(inNote ? m.lineOf(block) : line);
+        root.kbAnchorBlock = inNote ? block : root.kbAnchor;
         root.kbAnchorPos = cursorPos;
-        root.kbCursor = Math.max(0, Math.min(m.topLevelCount() - 1, row + delta));
-        root.applyKeyboardSelection();
+        root.kbCursor = root.kbAnchor;
+        root.moveKeyboardSelection(delta);
         return true;
     }
-    function applyKeyboardSelection(): void {
-        const m = richDocumentHandler.treeModel;
-        const a = Math.min(root.kbAnchor, root.kbCursor);
-        const b = Math.max(root.kbAnchor, root.kbCursor);
-        const rows = [];
-        for (let i = a; i <= b; ++i) {
-            rows.push(i);
-        }
-        m.selectedIndices = rows;
-        blockListView.positionViewAtIndex(root.kbCursor, ListView.Contain);
+    function moveKeyboardSelection(delta: real): void {
+        root.kbMoving = true;
+        root.kbCursor = richDocumentHandler.treeModel.extendLines(root.kbAnchor, root.kbCursor, Math.max(-1e9, Math.min(1e9, delta)));
+        root.kbMoving = false;
+        root.showLine(root.kbCursor, delta, 4);
     }
-    function endKeyboardSelection(row: int, atEnd: bool): void {
-        const m = richDocumentHandler.treeModel;
-        root.kbAnchor = -1;
-        m.clearSelection();
-        const target = m.edgeBlockOfRow(row, atEnd);
-        if (target) {
-            m.requestFocus(target, atEnd ? 1e9 : 0);
+    /// Scrolls to a line the selection was moved to by @p delta.
+    function showLine(line, delta: real, tries: int): void {
+        const row = richDocumentHandler.treeModel.topLevelRow(line);
+        if (Math.abs(delta) === Infinity) {
+            blockListView.positionViewAtIndex(row, delta < 0 ? ListView.Beginning : ListView.End);
+            return;
+        }
+        const holders = [];
+        for (let at = line; at?.parent; at = at.parent) {
+            holders.unshift(at);
+        }
+        let view = blockListView;
+        let item = null;
+        for (const holder of holders) {
+            item = Array.from(view?.contentItem.children ?? []).find((child) => child.block === holder) ?? null;
+            if (!item) {
+                break;
+            }
+            view = item.childView ?? null;
+        }
+        if (item) {
+            root.ensureVisible(item, 0, Math.min(item.height, blockListView.height / 2));
+        } else if (tries > 0) {
+            // Not made yet: closer to it, then again.
+            if (view === blockListView) {
+                blockListView.positionViewAtIndex(row, delta < 0 ? ListView.End : ListView.Beginning);
+            } else {
+                blockListView.contentY += (delta < 0 ? -1 : 1) * blockListView.height / 2;
+            }
+            Qt.callLater(root.showLine, line, delta, tries - 1);
         }
     }
 
@@ -167,9 +186,7 @@ Item {
                 EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
                 return;
             }
-            const blocks = m.selectedBlocks();
-            root.kbAnchor = -1;
-            CommandManager.typeOverBlocks(blocks, event.text);
+            CommandManager.typeOverBlocks(m.selectedBlocks(), event.text);
             return;
         }
         // Ctrl+V: what is on the clipboard in place of the blocks.
@@ -178,7 +195,6 @@ Item {
             if (EditorActions.suggesting) {
                 EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
             } else if (!EditorActions.viewing) {
-                root.kbAnchor = -1;
                 CommandManager.pasteOverBlocks(m.selectedBlocks(), ReviewHelper.clipboardText());
             }
             return;
@@ -186,61 +202,36 @@ Item {
         // Enter: into the text of the last one.
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             const blocks = m.selectedBlocks();
-            root.kbAnchor = -1;
-            m.clearSelection();
-            m.requestFocus(blocks[blocks.length - 1], -1);
+            const last = blocks[blocks.length - 1];
+            m.requestFocus(last.type === MDOptions.ElementType.ListItem ? last : m.selectedLine(true), -1);
             event.accepted = true;
             return;
         }
-        const last = m.topLevelCount() - 1;
         let delta = 0;
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) delta = -1;
         else if (event.key === Qt.Key_Down || event.key === Qt.Key_Right) delta = 1;
         else if (event.key === Qt.Key_PageUp) delta = -root.pageRows;
         else if (event.key === Qt.Key_PageDown) delta = root.pageRows;
-        else if (event.key === Qt.Key_Home && ctrl) delta = -last - 1;
-        else if (event.key === Qt.Key_End && ctrl) delta = last + 1;
-        if (delta === 0) {
-            return;
-        }
-        if (root.kbAnchor < 0) {
-            // A selection made with the mouse: extend it from its ends.
-            const blocks = m.selectedBlocks();
-            if (m.selectedIndices.length < blocks.length && !shift && !ctrl) {
-                // Items of a list: a plain arrow ends the selection at its start or end.
-                m.clearSelection();
-                m.requestFocus(blocks[delta < 0 ? 0 : blocks.length - 1], delta < 0 ? 0 : -1);
-                event.accepted = true;
-                return;
+        else if (event.key === Qt.Key_Home && ctrl) delta = -Infinity;
+        else if (event.key === Qt.Key_End && ctrl) delta = Infinity;
+        if (delta !== 0 && shift) {
+            if (!root.kbAnchor || !root.kbCursor) {
+                // A selection made with the mouse: extend it from its ends.
+                root.kbAnchor = m.selectedLine(false);
+                root.kbCursor = m.selectedLine(true);
+                root.kbAnchorBlock = null;
             }
-            const rows = blocks.map((block) => m.topLevelRow(block));
-            root.kbAnchor = Math.min(...rows);
-            root.kbCursor = Math.max(...rows);
-            root.kbAnchorBlock = null;
-        }
-        if (shift) {
-            const next = Math.max(0, Math.min(last, root.kbCursor + delta));
-            if (next === root.kbAnchor && root.kbCursor !== root.kbAnchor && root.kbAnchorBlock) {
+            const from = root.kbCursor;
+            root.moveKeyboardSelection(delta);
+            if (root.kbCursor === root.kbAnchor && from !== root.kbAnchor && root.kbAnchorBlock) {
                 // Back to where it started: the caret goes back in there.
-                const b = root.kbAnchorBlock;
-                const pos = root.kbAnchorPos;
-                root.kbAnchor = -1;
-                m.clearSelection();
-                m.requestFocus(b, pos);
-            } else {
-                root.kbCursor = next;
-                root.applyKeyboardSelection();
+                m.requestFocus(root.kbAnchorBlock, root.kbAnchorPos);
             }
             event.accepted = true;
-            return;
-        }
-        if (!ctrl) {
+        } else if (delta !== 0 && !ctrl) {
             // A plain arrow ends the selection at its start or end.
-            const a = Math.min(root.kbAnchor, root.kbCursor);
-            const b = Math.max(root.kbAnchor, root.kbCursor);
-            root.endKeyboardSelection(delta < 0 ? a : b, delta > 0);
+            m.requestFocus(m.selectedLine(delta > 0), delta > 0 ? -1 : 0);
             event.accepted = true;
-            return;
         }
     }
 
@@ -255,9 +246,13 @@ Item {
         function onFocusRequested(block, cursorPosition) {
             typeAhead.hold(block);
         }
+        function onSelectedBlocksChanged() {
+            if (!root.kbMoving) {
+                root.kbAnchor = null; // (selected in another way since)
+            }
+        }
         function onHasSelectionChanged() {
             if (!richDocumentHandler.treeModel.hasSelection) {
-                root.kbAnchor = -1;
                 root.selectionPress = Qt.point(-1, -1);
             }
         }
@@ -309,13 +304,13 @@ Item {
         let viewBottom = blockListView.contentY + blockListView.height;
         
         let topPadding = Kirigami.Units.largeSpacing * 2;
-        let bottomPadding = Kirigami.Units.gridUnit * 6;
+        let bottomPadding = root.covered + Kirigami.Units.gridUnit * 3;
         
         let minContentY = blockListView.originY;
 
         // Already in view: leave the scroll position alone (a click must not move
-        // the note). The bottom band under the floating toolbar does not count.
-        const visibleBottom = viewBottom - Kirigami.Units.gridUnit * 3;
+        // the note). The bottom band under the toolbar does not count.
+        const visibleBottom = viewBottom - root.covered;
         if (wholeItem ? (itemBottom > viewTop && itemTop < visibleBottom)
                       : (itemTop >= viewTop && itemBottom <= visibleBottom)) {
             return;

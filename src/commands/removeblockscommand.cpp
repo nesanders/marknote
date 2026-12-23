@@ -102,8 +102,8 @@ void RemoveBlocksCommand::undo()
             m_model->updateListNumbers(r.parent, false);
         }
     }
-    // The caret was in the empty line that is gone again.
-    if (const TreeItem *focused = m_model->focusedBlock(); m_emptyLine && focused == m_emptyLine) {
+    // The caret was in the empty line that is gone again, or other blocks are selected, with these in between perhaps.
+    if (const TreeItem *focused = m_model->focusedBlock(); m_model->hasSelection() || (m_emptyLine && focused == m_emptyLine)) {
         m_model->clearFocus();
         for (const Removal &r : std::as_const(m_removals)) {
             m_model->requestFocus(r.item, 0);

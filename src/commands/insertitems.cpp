@@ -35,4 +35,5 @@ void InsertItemsCommand::redo()
 {
     m_model->insertItems(m_list, m_row, m_items);
     m_model->updateListNumbers(m_list, false);
+    m_model->requestFocus(MDTreeModel::edgeTextOf(m_items.last(), true), -1);
 }
