@@ -127,7 +127,8 @@ BlockTemplate {
             TextArea {
                 id: codeText
                 text: blockData.text
-                readOnly: EditorActions.viewing
+                // (Suggesting: there are no suggestions in code, and it is not changed without one.)
+                readOnly: EditorActions.viewing || EditorActions.suggesting
                 font.family: Kirigami.Theme.fixedWidthFont.family
                 font.pointSize: root.fontSize
                 color: Kirigami.Theme.textColor
@@ -173,12 +174,76 @@ BlockTemplate {
                     interval: 500
                     repeat: false
                     onTriggered: {
+                        if (codeText.gone()) {
+                            return;
+                        }
                         if (codeText.lastSavedText !== codeText.text || languageTextField.lastSavedLanguage !== languageTextField.text) {
                             CommandManager.editCode(root.block, codeText.lastSavedText, codeText.text, codeText.lastSavedCursorPos, codeText.cursorPosition, languageTextField.lastSavedLanguage, languageTextField.text);
                             codeText.lastSavedText = codeText.text;
                             codeText.lastSavedCursorPos = codeText.cursorPosition;
                             languageTextField.lastSavedLanguage = languageTextField.text;
                         }
+                    }
+                }
+
+                /// Whether the block has left the note: this field goes too, and what still happens in it is no edit.
+                function gone(): bool {
+                    return !root.block || !CommandManager.isInNote(root.block);
+                }
+                /// The focus went to nothing in particular (the window lost it, or an item around took it): back here.
+                function regainFocus(): void {
+                    if (typeof root === "undefined" || !root) {
+                        return; // (this field is going)
+                    }
+                    if (!codeText.gone() && codeText.Window.active && !codeText.activeFocus && !languageTextField.activeFocus && root.cppModel?.focusedBlock() === root.block) {
+                        codeText.forceActiveFocus();
+                    }
+                }
+                onPressed: EditorActions.caretX = -1
+                onCursorPositionChanged: {
+                    if (codeText.activeFocus && root.cppModel?.focusedBlock() === root.block) {
+                        root.cppModel.setFocusedBlock(root.block, codeText.cursorPosition);
+                    }
+                }
+                /// Shift+Up/Down/Left/Right out of the code: selects whole blocks (BlockView.extendBlockSelection).
+                function extendAcrossBlocks(event): bool {
+                    if (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) {
+                        return false;
+                    }
+                    const pos = codeText.cursorPosition;
+                    const delta = (event.key === Qt.Key_Up && EditorActions.onFirstLine(codeText)) || (event.key === Qt.Key_Left && pos === 0) ? -1
+                        : (event.key === Qt.Key_Down && EditorActions.onLastLine(codeText)) || (event.key === Qt.Key_Right && pos === codeText.length) ? 1 : 0;
+                    for (let p = delta === 0 ? null : root; p; p = p.parent) {
+                        if (p.extendBlockSelection) {
+                            flushTimer();
+                            return p.extendBlockSelection(root.block, pos, delta, false);
+                        }
+                    }
+                    return false;
+                }
+
+                function indentLines(more: bool): void {
+                    if (codeText.readOnly) {
+                        return;
+                    }
+                    const text = codeText.text;
+                    const start = codeText.selectionStart;
+                    const end = codeText.selectionEnd;
+                    const from = text.lastIndexOf("\n", start - 1) + 1;
+                    // (A line only the end of the selection touches is not selected.)
+                    const last = end > start && text[end - 1] === "\n" ? end - 1 : end;
+                    const to = text.indexOf("\n", last) < 0 ? text.length : text.indexOf("\n", last);
+                    const lines = text.slice(from, to).split("\n");
+                    const out = lines.map(line => more ? (line.length > 0 ? "\t" + line : line) : line.replace(/^(\t| {1,4})/, "")).join("\n");
+                    if (out === lines.join("\n")) {
+                        return;
+                    }
+                    codeText.remove(from, to);
+                    codeText.insert(from, out);
+                    if (end > start) {
+                        codeText.select(from, from + out.length);
+                    } else {
+                        codeText.cursorPosition = Math.max(from, start - (to - from - out.length));
                     }
                 }
 
@@ -200,8 +265,16 @@ BlockTemplate {
                     if (EditorActions.handleKeyEvent(event)) {
                         return;
                     }
+                    EditorActions.caretX = -1;
+                    if (codeText.readOnly || codeText.gone()) {
+                        event.accepted = true;
+                        return;
+                    }
 
                     if (event.modifiers & Qt.ShiftModifier) {
+                        if (codeText.selectedText.length > 0) {
+                            codeText.remove(codeText.selectionStart, codeText.selectionEnd);
+                        }
                         editTimer.stop();
                         CommandManager.splitCode(root.block, codeText.lastSavedText, codeText.text, codeText.cursorPosition, languageTextField.lastSavedLanguage, languageTextField.text);
                         codeText.lastSavedText = codeText.text.substring(0, codeText.cursorPosition);
@@ -219,8 +292,12 @@ BlockTemplate {
                 }
 
                 Keys.onPressed: (event) => {
+                    EditorActions.noteKey(event);
                     if (EditorActions.handleKeyEvent(event)) {
                         return;
+                    }
+                    if (!editTimer.running) {
+                        codeText.lastSavedCursorPos = codeText.cursorPosition; // where undoing the next edit puts the caret
                     }
 
                     if (event.key === Qt.Key_Escape) {
@@ -259,34 +336,53 @@ BlockTemplate {
                             CommandManager.undo();
                         }
                         event.accepted = true;
+                        return;
+                    }
+
+                    if (EditorActions.suggesting && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+                            && (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete || (event.text.length > 0 && event.text.charCodeAt(0) >= 32))) {
+                        EditorActions.reviewPage?.suggestingHint(KI18n.i18nc("@info", "Suggesting mode: code is not changed, as there are no suggestions in code. Switch to Editing to change it."));
+                        event.accepted = true;
+                        return;
+                    }
+
+                    // Tab with lines selected indents them; Shift+Tab takes a step off the selected lines, or this one.
+                    if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && codeText.selectedText.length > 0)) {
+                        codeText.indentLines(event.key === Qt.Key_Tab);
+                        event.accepted = true;
+                        return;
+                    }
+
+                    // Backspace in an empty code block: a line of text again.
+                    if (event.key === Qt.Key_Backspace && codeText.length === 0 && !codeText.readOnly) {
+                        flushTimer();
+                        CommandManager.replaceWithParagraph(root.block);
+                        event.accepted = true;
+                        return;
+                    }
+
+                    if ((event.modifiers & Qt.ShiftModifier) && codeText.extendAcrossBlocks(event)) {
+                        event.accepted = true;
+                        return;
                     }
 
                     if (!(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier)) && codeText.selectedText.length === 0) {
                         if (event.key === Qt.Key_Left && codeText.cursorPosition === 0) {
-                            CommandManager.moveToPreviousBlock(root.block, "", 1000000);
                             flushTimer();
+                            CommandManager.moveToPreviousBlock(root.block, "", 1000000);
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Right && codeText.cursorPosition === codeText.length) {
+                            flushTimer();
                             CommandManager.moveToNextBlock(root.block, "", 0);
-                            flushTimer();
                             event.accepted = true;
                         }
                     }
 
-                    if (event.key === Qt.Key_Up) {
-                        let textBeforeCursor = codeText.text.substring(0, codeText.cursorPosition);
-                        if (textBeforeCursor.indexOf('\n') === -1) {
-                            CommandManager.moveToPreviousBlock(root.block, codeText.text, codeText.cursorPosition);
+                    if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                        const up = event.key === Qt.Key_Up;
+                        if (up ? EditorActions.onFirstLine(codeText) : EditorActions.onLastLine(codeText)) {
                             flushTimer();
-                            event.accepted = true;
-                        }
-                    }
-
-                    if (event.key === Qt.Key_Down) {
-                        let textAfterCursor = codeText.text.substring(codeText.cursorPosition);
-                        if (textAfterCursor.indexOf('\n') === -1) {
-                            CommandManager.moveToNextBlock(root.block, codeText.text, codeText.cursorPosition);
-                            flushTimer();
+                            EditorActions.leaveLine(root.block, codeText, up);
                             event.accepted = true;
                         }
                     }
@@ -306,11 +402,8 @@ BlockTemplate {
                             if (!isFallback) {
                                 root.cppModel.setFocusedBlock(null, -1);
                             } else {
-                                // Focus lost due to some unknown reason
-                                // We need to bring it back
-                                Qt.callLater(() => {
-                                    root.cppModel.requestFocus(root.block, root.cppModel.focusedBlockCursorPos());
-                                })
+                                // (A function of the field: not called when it is gone by then.)
+                                Qt.callLater(codeText.regainFocus);
                                 return;
                             }
                         }
@@ -334,14 +427,19 @@ BlockTemplate {
                 Connections {
                     target: root.cppModel
 
+                    function onEditsFlushRequested() {
+                        codeText.flushTimer();
+                    }
+
                     function onFocusRequested(requestedBlock, cursorPosition) {
                         if (requestedBlock === root.block) {
                             if (root.showDiagram) {
                                 root.sourceVisible = true;
                             }
                             if (cursorPosition >= 0) {
-                                codeText.cursorPosition = cursorPosition;
+                                codeText.cursorPosition = Math.min(cursorPosition, codeText.length);
                             }
+                            EditorActions.arrive(codeText);
                             codeText.forceActiveFocus();
                         } else {
                             if (root.isMermaid && root.hasCode) {
@@ -371,7 +469,7 @@ BlockTemplate {
                             return;
 
                         if (root.cppModel && root.block === root.cppModel.focusedBlock()) {
-                            codeText.cursorPosition = root.cppModel.focusedBlockCursorPos();
+                            codeText.cursorPosition = Math.min(root.cppModel.focusedBlockCursorPos(), codeText.length);
                             codeText.forceActiveFocus();
                         }
                     })

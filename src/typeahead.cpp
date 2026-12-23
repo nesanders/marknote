@@ -34,7 +34,7 @@ void TypeAhead::setWindow(QQuickWindow *window)
     // No editor came (nothing to type in): the keys mean what they always did.
     m_giveUp.setSingleShot(true);
     m_giveUp.setInterval(2000);
-    connect(&m_giveUp, &QTimer::timeout, this, &TypeAhead::sendNext, Qt::UniqueConnection);
+    connect(&m_giveUp, &QTimer::timeout, this, &TypeAhead::giveUp, Qt::UniqueConnection);
     Q_EMIT windowChanged();
 }
 
@@ -45,15 +45,19 @@ bool TypeAhead::editorHasFocus() const
         return false;
     }
     bool inNote = false;
+    bool found = false;
     for (const QQuickItem *i = item; i; i = i->parentItem()) {
         if (auto *block = i->property("block").value<TreeItem *>()) {
-            if (block == m_block) {
-                return true;
+            // (A block that was moved, a list item indented say, has a new editor: the old one, or
+            // what it is in, is in no list any more, and goes.)
+            if (const QVariant index = i->property("index"); index.isValid() && index.toInt() < 0) {
+                return false;
             }
+            found = found || block == m_block;
             inNote = true;
         }
     }
-    return !inNote || !m_block;
+    return found || !inNote || !m_block;
 }
 
 void TypeAhead::hold(QObject *block)
@@ -73,8 +77,17 @@ void TypeAhead::focusMoved()
     }
 }
 
+void TypeAhead::giveUp()
+{
+    m_holding = false;
+    sendNext();
+}
+
 void TypeAhead::sendNext()
 {
+    if (m_holding && !editorHasFocus()) {
+        return; // (a key sent since this was asked for moved the focus on: later, when it is there)
+    }
     // One at a time: an Enter among them waits for the next block's editor in turn.
     while (m_window && !m_keys.isEmpty()) {
         m_holding = false;

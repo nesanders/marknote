@@ -47,12 +47,12 @@ Item {
                 if (root.suggesting) {
                     // Whole blocks cannot be suggested for deletion: say so rather than delete them.
                     if (root.reviewPage) {
-                        root.reviewPage.suggestingHint();
+                        root.reviewPage.suggestingHint("");
                     }
                     return;
                 }
                 var blocks = CommandManager.model.selectedBlocks();
-                CommandManager.removeBlocks(blocks);
+                CommandManager.deleteBlocks(blocks);
             }
         }
     }
@@ -105,7 +105,8 @@ Item {
     property string mode: "editing"
     readonly property bool suggesting: mode === "suggesting"
     readonly property bool viewing: mode === "viewing"
-    onModeChanged: CommandManager.readOnly = root.viewing
+    // (From the mode itself: "viewing" may not have followed yet.)
+    onModeChanged: CommandManager.readOnly = root.mode === "viewing"
     // While a list item's handle is dragged sideways: levels to indent (+) or outdent (−) it by on drop.
     property int dragLevelDelta: 0
     // Set while a press starts dragging the selected rows (the selection stays).
@@ -146,6 +147,46 @@ Item {
     /// Whether @p text has inline Markdown to render (else a plain text field shows it as well).
     function hasMarkup(text: string): bool {
         return /[\[*_`~<&\\]/.test(text);
+    }
+
+    // Up and Down from block to block: the caret goes to the line right above or
+    // below, and stays in its place across the page, also past shorter lines.
+    property real caretX: -1 ///< that place, in the window, while only Up and Down are pressed
+    property var arriving: null ///< set while the caret moves: { x, fromBelow }
+
+    function onFirstLine(field: Item): bool {
+        return field.cursorRectangle.y <= field.positionToRectangle(0).y + 1;
+    }
+    function onLastLine(field: Item): bool {
+        return field.cursorRectangle.y >= field.positionToRectangle(field.length).y - 1;
+    }
+    /// From @p field's first line up to the block above, or from its last line down to the one below.
+    function leaveLine(block, field: Item, up: bool): void {
+        const x = root.caretX >= 0 ? root.caretX : field.mapToItem(null, field.cursorRectangle.x, 0).x;
+        root.caretX = x;
+        root.arriving = { x: x, fromBelow: up };
+        if (up) {
+            CommandManager.moveToPreviousBlock(block, field.text, field.cursorPosition);
+        } else {
+            CommandManager.moveToNextBlock(block, field.text, field.cursorPosition);
+        }
+        root.arriving = null;
+    }
+    /// The focus came to @p field: places its caret when it came with Up or Down.
+    function arrive(field: Item): void {
+        if (!root.arriving) {
+            root.caretX = -1;
+            return;
+        }
+        const line = field.positionToRectangle(root.arriving.fromBelow ? field.length : 0);
+        const x = field.mapFromItem(null, root.arriving.x, 0).x;
+        field.cursorPosition = field.positionAt(x, line.y + line.height / 2);
+    }
+    /// Another key than Up or Down: the next of those starts from where the caret is then.
+    function noteKey(event): void {
+        if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down) {
+            root.caretX = -1;
+        }
     }
 
     function handleKeyEvent(event): bool {

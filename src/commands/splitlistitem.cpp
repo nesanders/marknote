@@ -27,8 +27,8 @@ SplitListItemCommand::SplitListItemCommand(TreeItem *block, const QString &text,
     const QString leftText = m_text.left(m_splitIndex);
     const QString rightText = m_text.mid(m_splitIndex);
 
-    m_leftBlocks = TreeItem::fromMarkdown(leftText, block->doc());
-    m_rightBlocks = TreeItem::fromMarkdown(rightText, block->doc());
+    m_leftBlocks = TreeItem::fromMarkdown(TreeItem::withoutIndent(leftText), block->doc());
+    m_rightBlocks = TreeItem::fromMarkdown(TreeItem::withoutIndent(rightText), block->doc());
 
     m_ownsNewBlocks = true;
 }
@@ -46,6 +46,7 @@ void SplitListItemCommand::undo()
     }
 
     m_model->insertItem(m_parent, m_row, m_originalBlock);
+    m_model->updateListNumbers(m_parent->parent(), false);
 
     m_model->requestFocus(m_originalBlock, m_splitIndex);
 }

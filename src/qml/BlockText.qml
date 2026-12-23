@@ -700,12 +700,40 @@ Item {
                 interval: 500
                 repeat: false
                 onTriggered: {
-                    if (textEdit.lastSavedText !== textEdit.text) {
+                    if (textEdit.lastSavedText !== textEdit.text && !textEdit.gone()) {
                         CommandManager.editText(root.block, textEdit.lastSavedText, textEdit.text, textEdit.lastSavedCursorPos, textEdit.cursorPosition);
                         textEdit.lastSavedText = textEdit.text;
                         textEdit.lastSavedCursorPos = textEdit.cursorPosition;
                         textEdit.lastSavedTextParsed = false
                     }
+                }
+            }
+
+            /// Whether the block has left the note (merged, split, replaced by a sync):
+            /// this field goes too, and what still happens in it is no edit.
+            function gone(): bool {
+                return !root.block || !CommandManager.isInNote(root.block);
+            }
+            /// Before a key that may edit: where undoing the edit puts the caret.
+            function noteCaret(): void {
+                if (!editTimer.running) {
+                    textEdit.lastSavedCursorPos = textEdit.cursorPosition;
+                }
+            }
+            /// How much of the text is a heading's "## ".
+            function markLength(): int {
+                return /^#{1,6} +/.exec(textEdit.text)?.[0].length ?? 0;
+            }
+            /// Removes what is selected, as the mode and the block's review markers want.
+            function removeSelection(): void {
+                const a = textEdit.selectionStart;
+                const b = textEdit.selectionEnd;
+                if (EditorActions.suggesting) {
+                    textEdit.suggestReplace(a, b, "", false);
+                } else if (textEdit.hasMarkers) {
+                    textEdit.directReplace(a, b, "", false);
+                } else {
+                    textEdit.remove(a, b);
                 }
             }
 
@@ -774,9 +802,13 @@ Item {
                 }
                 textEdit.caretMoved();
             }
+            onPressed: EditorActions.caretX = -1
             function caretMoved(): void {
                 if (!root.editing) {
                     return;
+                }
+                if (textEdit.activeFocus && root.model?.focusedBlock() === root.block) {
+                    root.model.setFocusedBlock(root.block, textEdit.cursorPosition); // (the toolbar's actions keep the caret)
                 }
                 reviewSelectionTimer.restart();
                 if (textEdit.activeFocus) {
@@ -823,6 +855,12 @@ Item {
             }
 
             Keys.onReturnPressed: event => {
+                if (textEdit.gone()) {
+                    event.accepted = true;
+                    return;
+                }
+                EditorActions.caretX = -1;
+                textEdit.noteCaret();
                 // Ctrl+Enter: folds the toggle around, or opens it.
                 if ((event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) && CommandManager.toggleFold(root.block)) {
                     event.accepted = true;
@@ -878,9 +916,11 @@ Item {
                     return;
                 }
 
-                // Enter over a selection in a block with markers: the selection goes first (without cutting markers).
-                if (textEdit.hasMarkers && !EditorActions.suggesting && textEdit.selectionStart !== textEdit.selectionEnd) {
-                    textEdit.directReplace(textEdit.selectionStart, textEdit.selectionEnd, "", false);
+                // Enter over a selection: it goes first (one undo step with the split).
+                const over = textEdit.selectionStart !== textEdit.selectionEnd;
+                if (over) {
+                    CommandManager.beginMacro("Split");
+                    textEdit.removeSelection();
                 }
                 flushTimer();
                 const br = ReviewHelper.lineBreakAt(textEdit.text, textEdit.cursorPosition);
@@ -892,7 +932,7 @@ Item {
                     textEdit.lastSavedTextParsed = true;
                     CommandManager.splitCalloutTitle(root.block, blockText, cursorPos);
                 } else if (root.block.parent.type === MDOptions.ElementType.ListItem) {
-                    if (textEdit.text == "") {
+                    if (textEdit.text == "" && !over) {
                         if (!CommandManager.deIndentListItem(root.block, cursorPos)) {
                             CommandManager.convertToParagraph(root.block, cursorPos);
                         }
@@ -901,7 +941,7 @@ Item {
                         CommandManager.splitListItem(root.block, blockText, cursorPos);
                     }
                 } else if (root.block.parent.type === MDOptions.ElementType.Blockquote) {
-                    if (!textEdit.text == "" || !CommandManager.moveOutsideBlockquote(root.block, cursorPos)) {
+                    if (textEdit.text !== "" || over || !CommandManager.moveOutsideBlockquote(root.block, cursorPos)) {
                         textEdit.lastSavedTextParsed = true;
                         CommandManager.splitBlock(root.block, blockText, cursorPos);
                     }
@@ -910,14 +950,24 @@ Item {
                     CommandManager.splitBlock(root.block, blockText, cursorPos);
                 }
 
+                if (over) {
+                    CommandManager.endMacro();
+                }
                 root.editing = false;
                 event.accepted = true
             }
 
             Keys.onPressed: (event) => {
+                if (textEdit.gone() && !(event.modifiers & Qt.ControlModifier)) {
+                    event.accepted = true;
+                    return;
+                }
+                EditorActions.noteKey(event);
                 if (EditorActions.handleKeyEvent(event)) {
                     return;
                 }
+                textEdit.noteCaret();
+                const selected = textEdit.selectionStart !== textEdit.selectionEnd;
 
                 if (textEdit.viewingBlocks(event)) {
                     event.accepted = true;
@@ -958,16 +1008,35 @@ Item {
                 }
 
                 if (event.matches(StandardKey.SelectAll)) {
-                    if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
+                    // (A heading's text first, without its "## ": typing over that keeps the heading.)
+                    const mark = textEdit.markLength();
+                    if (textEdit.length <= mark || textEdit.selectionEnd - textEdit.selectionStart >= textEdit.length - mark) {
                         model.clearFocus();
                         model.selectAll(root.isTitle); // from the title itself, all of it
                         textEdit.focus = false;
                         event.accepted = true;
                         return;
                     }
+                    textEdit.select(mark, textEdit.length);
+                    event.accepted = true;
+                    return;
                 }
 
-                if (event.key === Qt.Key_Space) {
+                // Home in a heading: before its text, then before its "## ".
+                if (event.matches(StandardKey.MoveToStartOfLine) || event.matches(StandardKey.SelectStartOfLine)) {
+                    const mark = textEdit.markLength();
+                    if (mark > 0 && textEdit.cursorPosition > mark && EditorActions.onFirstLine(textEdit)) {
+                        if (event.modifiers & Qt.ShiftModifier) {
+                            textEdit.moveCursorSelection(mark, TextEdit.SelectCharacters);
+                        } else {
+                            textEdit.cursorPosition = mark;
+                        }
+                        event.accepted = true;
+                        return;
+                    }
+                }
+
+                if (event.key === Qt.Key_Space && !selected) {
                     if (CommandManager.autoTransform(root.block, textEdit.text, textEdit.cursorPosition, index)) {
                         textEdit.internalSet = true;
                         textEdit.text = root.md;
@@ -987,16 +1056,30 @@ Item {
                         CommandManager.undo();
                     }
                     event.accepted = true;
+                    return;
                 }
 
-                if (event.key === Qt.Key_Backspace && textEdit.cursorPosition === 0) {
-                    flushTimer();
-                    if (CommandManager.convertToParagraph(root.block, 0)) {
+                // Backspace at the start: a heading becomes text; text leaves its list or quote, or joins the block above.
+                // (With something selected it only deletes that, wherever the caret is.)
+                if (event.key === Qt.Key_Backspace && !selected) {
+                    const mark = textEdit.markLength();
+                    if (textEdit.cursorPosition === 0 || (mark > 0 && textEdit.cursorPosition === mark)) {
                         event.accepted = true;
+                        if (mark > 0 && !CommandManager.isEmptyAbove(root.block)) {
+                            textEdit.remove(0, mark);
+                            flushTimer(); // (as text right away)
+                            return;
+                        }
+                        flushTimer();
+                        // (An item of a list in a list goes out one level first.)
+                        const nested = root.block.parent.type === MDOptions.ElementType.ListItem && root.index === 0 && CommandManager.canDeIndentListItem(root.block);
+                        if (nested) {
+                            CommandManager.deIndentListItem(root.block, 0);
+                        } else if (!CommandManager.convertToParagraph(root.block, 0)) {
+                            CommandManager.mergeWithPreviousBlock(root.block, textEdit.text);
+                        }
                         return;
                     }
-
-                    CommandManager.mergeWithPreviousBlock(root.block, textEdit.text);
                 }
 
                 // Delete at the end pulls the next block's text up (a list item: its sub-items too).
@@ -1004,7 +1087,6 @@ Item {
                         && textEdit.cursorPosition === textEdit.length) {
                     flushTimer();
                     if (CommandManager.mergeWithNextBlock(root.block, textEdit.text)) {
-                        textEdit.lastSavedTextParsed = true;
                         event.accepted = true;
                         return;
                     }
@@ -1022,8 +1104,9 @@ Item {
                     if (root.block.parent.type === MDOptions.ElementType.ListItem) {
                         flushTimer();
                         CommandManager.deIndentListItem(root.block, textEdit.cursorPosition)
-                        event.accepted = true
                     }
+                    event.accepted = true; // (never away from the text)
+                    return;
                 }
 
                 if (event.key === Qt.Key_Tab) {
@@ -1031,6 +1114,12 @@ Item {
                         flushTimer();
                         CommandManager.indentListItem(root.block, textEdit.cursorPosition)
                         event.accepted = true
+                        return;
+                    }
+                    // Elsewhere no text gives way to a tab, and none begins with one (it would be code in Markdown).
+                    if (selected || textEdit.text.slice(textEdit.markLength(), textEdit.cursorPosition).trim().length === 0) {
+                        event.accepted = true;
+                        return;
                     }
                 }
 
@@ -1051,22 +1140,25 @@ Item {
                     }
                 }
 
-                if (event.key === Qt.Key_Up) {
-                    let textBeforeCursor = textEdit.text.substring(0, textEdit.cursorPosition);
-                    if (textBeforeCursor.indexOf('\n') === -1) {
-                        CommandManager.moveToPreviousBlock(root.block, textEdit.text, textEdit.cursorPosition);
+                // Up from the first line as shown, Down from the last one.
+                if ((event.key === Qt.Key_Up || event.key === Qt.Key_Down) && !(event.modifiers & (Qt.ShiftModifier | Qt.AltModifier))) {
+                    const up = event.key === Qt.Key_Up;
+                    if (up ? EditorActions.onFirstLine(textEdit) : EditorActions.onLastLine(textEdit)) {
                         flushTimer();
+                        EditorActions.leaveLine(root.block, textEdit, up);
                         event.accepted = true;
                     }
                 }
+            }
 
-                if (event.key === Qt.Key_Down) {
-                    let textAfterCursor = textEdit.text.substring(textEdit.cursorPosition);
-                    if (textAfterCursor.indexOf('\n') === -1) {
-                        CommandManager.moveToNextBlock(root.block, textEdit.text, textEdit.cursorPosition);
-                        flushTimer();
-                        event.accepted = true;
-                    }
+            /// The focus went to nothing in particular (the window lost it, or an item around took it): back here.
+            function regainFocus(): void {
+                // (Another window has it: it comes back with this one.)
+                if (typeof root === "undefined" || !root) {
+                    return; // (this field is going)
+                }
+                if (root.editing && !textEdit.gone() && textEdit.Window.active && !textEdit.activeFocus && root.model?.focusedBlock() === root.block) {
+                    textEdit.forceActiveFocus();
                 }
             }
 
@@ -1084,14 +1176,8 @@ Item {
                         if (!isFallback) {
                             model.setFocusedBlock(null, -1);
                         } else {
-                            // Focus lost due to some unknown reason
-                            // We need to bring it back
-                            Qt.callLater(() => {
-                                if (!root || !root.model) {
-                                    return; // (the block went meanwhile)
-                                }
-                                root.model.requestFocus(root.block, model.focusedBlockCursorPos());
-                            })
+                            // (A function of the field: not called when it is gone by then.)
+                            Qt.callLater(textEdit.regainFocus);
                             return;
                         }
                     }
@@ -1100,7 +1186,8 @@ Item {
                 
                     flushTimer();
                 
-                    if (!lastSavedTextParsed) {
+                    // (Typed here, or in a field this block had before; never after an undo, which could not be redone then.)
+                    if (!textEdit.gone() && (!lastSavedTextParsed || root.block.hasUnparsedMarkdown()) && !CommandManager.canRedo) {
                         CommandManager.parseBlock(root.block, textEdit.text);
                         lastSavedTextParsed = true;
                     }
@@ -1179,6 +1266,7 @@ Item {
                 if (cursorPosition >= 0) {
                     field.cursorPosition = Math.min(cursorPosition, field.length);
                 }
+                EditorActions.arrive(field);
 
                 field.forceActiveFocus();
             }
@@ -1187,6 +1275,9 @@ Item {
 
     Component.onCompleted: {
         Qt.callLater(() => {
+            if (typeof root === "undefined") {
+                return; // (the block went meanwhile)
+            }
             if (root && root.visible && root.block && root.block === model.focusedBlock()) {
                 root.editing = true;
                 if (!field) {

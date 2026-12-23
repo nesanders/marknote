@@ -202,8 +202,13 @@ Item {
             }
             const blocks = m.selectedBlocks();
             root.kbAnchor = -1;
-            CommandManager.insertParagraphBelow(blocks[blocks.length - 1], event.text);
-            CommandManager.removeBlocks(blocks);
+            CommandManager.typeOverBlocks(blocks, event.text);
+            return;
+        }
+        // Enter: into the text of the last one.
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.endKeyboardSelection(Math.max(root.kbAnchor, root.kbCursor), true);
+            event.accepted = true;
         }
     }
 
@@ -490,6 +495,7 @@ Item {
                 // No current block: a list gives it the focus when rows are added or
                 // removed (by a sync, say), away from the text being typed.
                 currentIndex: -1
+                keyNavigationEnabled: false // (keys a block does not use are nobody's: the list took the focus with them)
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 synchronousDrag: true

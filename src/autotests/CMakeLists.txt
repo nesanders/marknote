@@ -225,3 +225,9 @@ ecm_add_test(callouttest.cpp
     NAME_PREFIX "marknote-"
 )
 target_compile_definitions(callouttest PRIVATE CALLOUT_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/callouts.json")
+
+ecm_add_test(editortest.cpp
+    TEST_NAME editortest
+    LINK_LIBRARIES marknote_static marknote_staticplugin Qt::Test Qt::Quick Qt::QuickTest Qt::QuickControls2 Qt::Widgets
+    NAME_PREFIX "marknote-"
+)

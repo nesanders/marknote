@@ -23,7 +23,7 @@ SplitBlockCommand::SplitBlockCommand(TreeItem *block, const QString &text, int s
         m_leftBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }
 
-    m_rightBlocks = TreeItem::fromMarkdown(rightText, block->doc());
+    m_rightBlocks = TreeItem::fromMarkdown(TreeItem::withoutIndent(rightText), block->doc());
     if (m_rightBlocks.empty()) {
         m_rightBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }

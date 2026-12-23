@@ -25,8 +25,26 @@ EditTextCommand::~EditTextCommand()
 {
 }
 
+int EditTextCommand::id() const
+{
+    return ParseBlockCommand::Id;
+}
+
+bool EditTextCommand::mergeWith(const QUndoCommand *other)
+{
+    const auto *parse = dynamic_cast<const ParseBlockCommand *>(other);
+    if (!parse || m_parse || !parse->parses(m_block, m_newText)) {
+        return false;
+    }
+    m_parse = parse->done();
+    return true;
+}
+
 void EditTextCommand::undo()
 {
+    if (m_parse) {
+        m_parse->undo();
+    }
     m_model->setItemMD(m_block, m_oldText);
     m_model->requestFocus(m_block, m_oldCursorPosition);
 }
@@ -37,6 +55,9 @@ void EditTextCommand::redo()
 
     if (!m_isFirstTime) {
         m_model->requestFocus(m_block, m_newCursorPosition);
+    }
+    if (m_parse) {
+        m_parse->redo();
     }
 
     m_isFirstTime = false;

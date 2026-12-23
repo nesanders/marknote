@@ -40,6 +40,8 @@ public:
 
     int columnCount() const;
     TreeItem *parent();
+    /// The note's root, unless this block was taken out of it (then the topmost of what was taken out).
+    const TreeItem *topmost() const;
     int row() const;
 
     QVariantMap data() const;
@@ -63,6 +65,8 @@ public:
     static QList<TreeItem *> fromMarkdown(const QString &markdown, QSharedPointer<MD::Document> doc);
     /// The blocks @p markdown is where @p place is: as fromMarkdown, but one text or heading for the title of a callout or toggle.
     static QList<TreeItem *> fromMarkdownFor(const TreeItem *place, const QString &markdown);
+    /// Text as typed in a paragraph: four spaces or a tab before it do not make it code.
+    static QString withoutIndent(const QString &text);
     /// fromMarkdown in two steps, the first one safe on any thread: parses
     /// @p markdown (blocks grouped as on opening a note) for the note at @p notePath
     /// (notePath(), for relative links and images)…
@@ -87,7 +91,8 @@ public:
     /// (docs/attachments.md) with one raw item holding its exact text.
     static void groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// Keeps the line breaks right inside the dollars of formulas written over several lines.
-    static void keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+    /// And the ids of comments and suggestions in headings where they are.
+    static void keepAsWritten(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// Replace the review data line (docs/review.md) with a raw item holding its text.
     static void groupReview(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// A callout or toggle (docs/callouts.md), which has the type of a quote.
@@ -120,6 +125,8 @@ public:
     bool isParsed() const;
     void setUnparsedMarkdown(const QString &text);
     QString unparsedMarkdown() const;
+    /// Whether text was typed in it that is not parsed yet (so its type may not be what the text says).
+    Q_INVOKABLE bool hasUnparsedMarkdown() const;
     void clearUnparsedMarkdown();
     /// Sets the unparsed markdown without telling anyone; returns the previous one.
     QString swapUnparsedMarkdown(const QString &text);
@@ -149,7 +156,10 @@ public:
 private:
     QSharedPointer<MD::Document> m_doc;
     QSharedPointer<MD::Item> m_item;
+    QString unparsedHtml() const;
+
     QString m_unparsedMd;
+    mutable QString m_unparsedHtml; ///< of m_unparsedMd, made when it is asked for
     std::unique_ptr<QList<QList<QString>>> m_unparsedTableMd;
     int m_fold = -1;
 

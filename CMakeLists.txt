@@ -82,7 +82,7 @@ if (NOT ANDROID)
 endif()
 
 if (BUILD_TESTING)
-    find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test)
+    find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test QuickTest)
 endif()
 
 find_package(KF6KirigamiAddons 1.13.0 REQUIRED)

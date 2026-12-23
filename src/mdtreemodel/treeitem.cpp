@@ -230,7 +230,15 @@ QList<TreeItem *> TreeItem::fromMarkdownFor(const TreeItem *place, const QString
     if (place->isCalloutTitle()) {
         return {buildTree(Callouts::titleItem(markdown), place->doc())};
     }
-    return fromMarkdown(markdown, place->doc());
+    const QList<TreeItem *> items = fromMarkdown(withoutIndent(markdown), place->doc());
+    // (Blanks alone are no paragraph in Markdown; here they are an empty one, not what was there before.)
+    return items.isEmpty() ? QList<TreeItem *>{createTreeItem(MDOptions::ElementType::Paragraph, place->doc())} : items;
+}
+
+QString TreeItem::withoutIndent(const QString &text)
+{
+    static const QRegularExpression indent(u"^[ \\t]+(?=\\S)"_s);
+    return QString(text).remove(indent);
 }
 
 bool TreeItem::isCallout() const
@@ -406,16 +414,46 @@ static void keepFormulaLines(MD::Block *block, const QStringList &lines)
     }
 }
 
-void TreeItem::keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+/// "# A {==word==}{#c1} here": the parser takes the id of a comment or suggestion for the
+/// heading's own label, which goes to its end. Such a heading's text is read again without that.
+static void keepHeadingMarks(MD::Block *block, const QStringList &lines)
+{
+    static const QRegularExpression mark(u"(?:\\+\\+|--|==)\\}\\{#"_s);
+    static const QRegularExpression before(u"^[\\s>]*(?:(?:[-*+]|\\d{1,9}[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)*#{1,6}[ \\t]+"_s);
+    static const QRegularExpression closing(u"[ \\t]+#+[ \\t]*$"_s);
+    for (const auto &item : block->items()) {
+        if (item->type() == MD::ItemType::Heading) {
+            auto *heading = static_cast<MD::Heading *>(item.get());
+            QString line = lines.value(heading->startLine());
+            const auto found = mark.match(line);
+            // (The label is the first "{#" of the line.)
+            if (heading->originalLabel().isEmpty() || !found.hasMatch() || line.indexOf(u"{#"_s) != found.capturedEnd() - 2) {
+                continue;
+            }
+            if (const auto text = Callouts::titleItem(line.remove(before).remove(closing)).dynamicCast<MD::Paragraph>()) {
+                heading->setText(text);
+                heading->setOriginalLabel({});
+                heading->setLabel({});
+            }
+        } else if (auto *inner = dynamic_cast<MD::Block *>(item.get()); inner && item->type() != MD::ItemType::Paragraph) {
+            keepHeadingMarks(inner, lines);
+        }
+    }
+}
+
+void TreeItem::keepAsWritten(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
     if (doc && markdown.contains(u"$$"_s)) {
         keepFormulaLines(doc.get(), markdown.split(u'\n'));
+    }
+    if (doc && markdown.contains(u"}{#"_s)) {
+        keepHeadingMarks(doc.get(), markdown.split(u'\n'));
     }
 }
 
 void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
-    keepFormulas(doc, markdown);
+    keepAsWritten(doc, markdown);
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
     groupActions(doc, markdown);
@@ -590,7 +628,9 @@ QVariantMap TreeItem::data() const
     }
 
     if (!m_unparsedMd.isNull()) {
+        // What is shown is what the note says, whoever parses the block later (its text field, usually).
         map[u"md"_s] = m_unparsedMd;
+        map[u"html"_s] = unparsedHtml();
     }
 
     if (m_item->type() == MD::ItemType::Table && m_unparsedTableMd) {
@@ -645,6 +685,15 @@ MDOptions::ElementType TreeItem::type() const
 TreeItem *TreeItem::parent()
 {
     return m_parent;
+}
+
+const TreeItem *TreeItem::topmost() const
+{
+    const TreeItem *item = this;
+    while (item->m_parent) {
+        item = item->m_parent;
+    }
+    return item;
 }
 
 int TreeItem::row() const
@@ -777,8 +826,27 @@ TreeItem *TreeItem::createTreeItem(MDOptions::ElementType type, QSharedPointer<M
     return buildTree(createMDItem(type, text), doc);
 }
 
+QString TreeItem::unparsedHtml() const
+{
+    if (m_unparsedHtml.isNull()) {
+        m_unparsedHtml = u""_s;
+        const QList<TreeItem *> parsed = fromMarkdownFor(this, m_unparsedMd);
+        for (const TreeItem *item : parsed) {
+            m_unparsedHtml += MDDataGenerator::toHtml(item->m_item, doc());
+        }
+        qDeleteAll(parsed);
+    }
+    return m_unparsedHtml;
+}
+
+bool TreeItem::hasUnparsedMarkdown() const
+{
+    return !m_unparsedMd.isNull();
+}
+
 void TreeItem::setUnparsedMarkdown(const QString &text)
 {
+    m_unparsedHtml.clear();
     m_unparsedMd = text;
     Q_EMIT dataChanged();
 }
@@ -792,6 +860,7 @@ QString TreeItem::swapUnparsedMarkdown(const QString &text)
 {
     QString old = m_unparsedMd;
     m_unparsedMd = text;
+    m_unparsedHtml.clear();
     return old;
 }
 
@@ -842,6 +911,50 @@ void TreeItem::commitUnparsedMarkdown()
     Q_EMIT dataChanged();
 }
 
+namespace
+{
+/// What the text of one block reads as when that is several blocks (pasted paragraphs, say):
+/// all of them, written in the place of the one they were typed in.
+class SeveralBlocks : public MD::Block
+{
+public:
+    MD::ItemType type() const override
+    {
+        return static_cast<MD::ItemType>(static_cast<int>(MD::ItemType::UserDefined) + 2);
+    }
+    MD::Item::SharedPointer clone(MD::Document *doc = nullptr) const override
+    {
+        auto copy = QSharedPointer<SeveralBlocks>::create();
+        copy->applyBlock(*this, doc);
+        return copy;
+    }
+    void write(QTextStream &stream, MD::SerialiseHelper *helper) const override
+    {
+        for (qsizetype i = 0; i < items().size(); ++i) {
+            for (int line = 0; i > 0 && line < 2; ++line) { // (a blank line between them, in a tight list too)
+                stream << '\n';
+                helper->startLine(stream);
+            }
+            items().at(i)->write(stream, helper);
+        }
+    }
+};
+
+/// Whether a list item holds a paragraph that needs a blank line before it, or it is read as a part of what is above.
+bool needsBlankLine(const QSharedPointer<MD::Item> &listItem)
+{
+    const auto block = listItem.dynamicCast<MD::Block>();
+    for (qsizetype i = 1; block && i < block->items().size(); ++i) {
+        const auto above = block->items().at(i - 1)->type();
+        if (block->items().at(i)->type() == MD::ItemType::Paragraph
+            && (above == MD::ItemType::Paragraph || above == MD::ItemType::List || above == MD::ItemType::Blockquote)) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
 void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
 {
     struct Swap {
@@ -851,6 +964,7 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
     };
     QList<Swap> swaps;
     QList<TreeItem *> temporary;
+    QList<QSharedPointer<MD::List>> loosened;
 
     const std::function<void(TreeItem *)> apply = [&](TreeItem *item) {
         if (!item->m_unparsedMd.isNull() && item->m_parent && item->m_parent->m_item) {
@@ -859,10 +973,18 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
             if (parentBlock && r >= 0 && r < parentBlock->items().size()) {
                 const auto parsed = fromMarkdownFor(item, item->m_unparsedMd);
                 temporary << parsed;
-                if (!parsed.isEmpty() && parsed[0]->m_item) {
+                QSharedPointer<MD::Item> now = parsed.isEmpty() ? nullptr : parsed.first()->m_item;
+                if (parsed.size() > 1) {
+                    auto all = QSharedPointer<SeveralBlocks>::create();
+                    for (const TreeItem *one : parsed) {
+                        all->appendItem(one->m_item);
+                    }
+                    now = all;
+                }
+                if (now) {
                     swaps.append({parentBlock, r, parentBlock->items().at(r)});
                     parentBlock->removeItemAt(r);
-                    parentBlock->insertItem(r, parsed[0]->m_item);
+                    parentBlock->insertItem(r, now);
                 }
             }
         }
@@ -871,11 +993,19 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
                 apply(child);
             }
         }
+        const auto list = item->itemAs<MD::List>();
+        if (list && list->looseness() == MD::ListLooseness::Tight && std::ranges::any_of(list->items(), needsBlankLine)) {
+            list->setLooseness(MD::ListLooseness::Loose);
+            loosened << list;
+        }
     };
     apply(this);
 
     fn();
 
+    for (const auto &list : std::as_const(loosened)) {
+        list->setLooseness(MD::ListLooseness::Tight);
+    }
     for (auto it = swaps.crbegin(); it != swaps.crend(); ++it) {
         it->parent->removeItemAt(it->row);
         it->parent->insertItem(it->row, it->original);

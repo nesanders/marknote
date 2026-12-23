@@ -42,8 +42,9 @@ function edgeFor(view, range, forward) {
     // Already there: the whole line's start or end.
     if (to.head === range.head) to = EditorSelection.cursor(forward ? line.to : line.from, forward ? -1 : 1);
     if (!forward && to.head === line.from) {
-        // Indented, or in a quote: to the text first, then to the very start.
-        const indent = /^[\s>]*/.exec(line.text)[0].length;
+        // Indented, in a quote or a list, or a heading: to the text first, then to the very start.
+        // (So Shift+Home selects the text alone, and what replaces it is still an item or a heading.)
+        const indent = /^[\s>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?:#{1,6}[ \t]+)?/.exec(line.text)[0].length;
         if (indent && indent < line.length && range.head !== line.from + indent) to = EditorSelection.cursor(line.from + indent, 1);
     }
     return to;

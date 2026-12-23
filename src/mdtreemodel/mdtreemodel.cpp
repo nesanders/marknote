@@ -39,8 +39,6 @@ MDTreeModel::MDTreeModel(QObject *parent)
         }
     });
 
-    // TODO: Delete all blocks and then undo it. You will now see an extra paragraph which shouldn't
-    // have been there after undoing.
     connect(
         this,
         &MDTreeModel::modelEmpty,
@@ -353,6 +351,13 @@ void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
     m_pendingSuggestions = {};
     beginResetModel();
 
+    // The blocks shown until now go after the views have let go of them.
+    clearFocus();
+    clearSelection();
+    if (m_rootItem) {
+        TreeItem *old = m_rootItem.release();
+        QTimer::singleShot(2000, old, &QObject::deleteLater);
+    }
     if (document) {
         TreeItem *newRoot = TreeItem::buildTree(document, document);
         m_rootItem.reset(newRoot);
@@ -674,8 +679,20 @@ void MDTreeModel::updateListNumbers(TreeItem *list, bool reset)
 
 void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
 {
+    if (!block || block->topmost() != m_rootItem.get()) {
+        return; // (no longer in the note)
+    }
     while (block) {
         const auto data = block->data();
+        if (block->type() == MDOptions::ElementType::Table) {
+            // Its first cell, or its last.
+            const bool last = cursorPos == -1;
+            requestFocusOnTable(block,
+                                last ? data.value(u"rowCount"_s).toInt() - 1 : 0,
+                                last ? data.value(u"columnCount"_s).toInt() - 1 : 0,
+                                last ? -1 : 0);
+            return;
+        }
         // A to-do block takes the caret into its items (-1: its "Add item" field).
         if (data.contains(u"md"_s) || data.contains(u"text"_s) || block->type() == MDOptions::ElementType::Todo) {
             break;
@@ -690,7 +707,8 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
     reveal(block);
 
     if (cursorPos == -1 && block->type() != MDOptions::ElementType::Todo) {
-        cursorPos = block->data()[u"md"_s].value<QString>().length();
+        const auto data = block->data();
+        cursorPos = data.value(data.contains(u"text"_s) ? u"text"_s : u"md"_s).toString().length();
     }
 
     setFocusedBlock(block, cursorPos);

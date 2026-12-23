@@ -59,6 +59,17 @@ public:
     Q_INVOKABLE void focusEndOfDocument();
     /// Where Insert menu blocks go: below the focused block, else the last selected one, else the last block.
     Q_INVOKABLE TreeItem *insertionTarget() const;
+    /// Whether a block is (still) in the open note. A text field can outlive its block for a moment (it was
+    /// merged, split or synced away, or the note reloaded): what it does then is no edit of the note.
+    Q_INVOKABLE bool isInNote(TreeItem *block) const;
+    /// A paragraph with @p text in place of blocks.
+    Q_INVOKABLE void typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text);
+    /// Removes blocks, and puts the caret at the end of the text above them (or in what is below).
+    Q_INVOKABLE void deleteBlocks(const QList<TreeItem *> &blocks);
+    /// An empty paragraph in place of a block, with the caret in it.
+    Q_INVOKABLE void replaceWithParagraph(TreeItem *block);
+    /// Whether the block right above is an empty line (Backspace removes that, not the heading below it).
+    Q_INVOKABLE bool isEmptyAbove(TreeItem *block) const;
     Q_INVOKABLE void mergeWithPreviousBlock(TreeItem *block, const QString &text);
     Q_INVOKABLE void transformToBlockquote(TreeItem *block, int level, const QString &text);
     /// Callouts and toggles (docs/callouts.md). Puts @p block, with @p text, in a new one of type @p word
@@ -186,6 +197,10 @@ Q_SIGNALS:
 
 private:
     // With @p orTodo, a to-do block is a stop too (the caret moves into its items).
+    /// Backspace or Delete next to a table, code, a line or a card: selects it, or removes it once it is selected.
+    void removeObject(TreeItem *object, TreeItem *caretBlock, int cursorPosition);
+    /// Backspace or Delete in an empty line next to code or a table: the line goes, the caret goes in there.
+    bool leaveEmptyBlock(TreeItem *block, const QString &text, TreeItem *to, bool atEnd);
     TreeItem *getPreviousSibling(TreeItem *block, bool orTodo = false);
     TreeItem *getNextSibling(TreeItem *block, bool orTodo = false);
     /// A list item's first text block stands for the whole item (moves take its checkbox and sub-items).
@@ -204,6 +219,7 @@ private:
     QHash<MDTreeModel *, QUndoStack *> m_undoStacks;
     MDTreeModel *m_model;
     bool m_readOnly = false;
+    bool m_travelling = false; ///< undoing or redoing
     bool m_bypassReadOnly = false; ///< set while a push that viewing mode allows is made
 };
 

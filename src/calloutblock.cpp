@@ -274,7 +274,7 @@ QList<QSharedPointer<MD::Item>> itemsOf(const QString &markdown)
         return out;
     }
     const auto doc = parse(markdown);
-    TreeItem::keepFormulas(doc, markdown);
+    TreeItem::keepAsWritten(doc, markdown);
     for (const auto &item : doc->items()) {
         if (item->type() != MD::ItemType::Anchor) {
             out << item;
@@ -359,6 +359,7 @@ QSharedPointer<MD::Item> titleItem(const QString &title)
 {
     const auto one = [](const QString &text) -> QSharedPointer<MD::Item> {
         const auto doc = parse(text);
+        TreeItem::keepAsWritten(doc, text);
         QSharedPointer<MD::Item> only;
         for (const auto &item : doc->items()) {
             if (item->type() == MD::ItemType::Anchor) {

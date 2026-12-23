@@ -613,7 +613,8 @@ export function suggestEdit(text, from, to, insert, opts) {
         const l = lineOf(p);
         if (!l) return false;
         if (l.code) return true;
-        for (const [a, b] of scanLine(l.text).code) if (p > l.start + a && p < l.start + b) return true;
+        // (All of the code goes: then the marks go around it.)
+        for (const [a, b] of scanLine(l.text).code) if (p > l.start + a && p < l.start + b) return from > l.start + a || to < l.start + b;
         return false;
     };
     const suggestionAtPos = (p) => marks.find((m) => m.type !== 'comment' && p >= m.start && p < m.end);

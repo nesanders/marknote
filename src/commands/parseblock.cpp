@@ -6,6 +6,8 @@
 ParseBlockCommand::ParseBlockCommand(TreeItem *block, const QString &text, MDTreeModel *model, QUndoCommand *parent)
     : QUndoCommand(parent)
     , m_model(model)
+    , m_text(text)
+    , m_unparsedBefore(block->unparsedMarkdown())
     , m_originalParent(block->parent())
     , m_originalRow(block->row())
     , m_originalBlock(block)
@@ -21,13 +23,37 @@ ParseBlockCommand::~ParseBlockCommand()
 {
 }
 
+int ParseBlockCommand::id() const
+{
+    return Id;
+}
+
+bool ParseBlockCommand::parses(const TreeItem *block, const QString &text) const
+{
+    return block == m_originalBlock && text == m_text;
+}
+
+std::unique_ptr<ParseBlockCommand> ParseBlockCommand::done() const
+{
+    std::unique_ptr<ParseBlockCommand> same(new ParseBlockCommand);
+    same->m_model = m_model;
+    same->m_text = m_text;
+    same->m_unparsedBefore = m_unparsedBefore;
+    same->m_originalParent = m_originalParent;
+    same->m_originalRow = m_originalRow;
+    same->m_originalBlock = m_originalBlock;
+    same->m_newBlocks = m_newBlocks;
+    same->m_firstTime = false;
+    return same;
+}
+
 void ParseBlockCommand::undo()
 {
     for (int i = 0; i < m_newBlocks.size(); i++) {
         m_model->takeItem(m_originalParent, m_originalRow);
     }
 
-    m_originalBlock->commitUnparsedMarkdown();
+    m_originalBlock->setUnparsedMarkdown(m_unparsedBefore);
     m_model->insertItem(m_originalParent, m_originalRow, m_originalBlock);
 
     m_model->requestFocus(m_originalBlock);
