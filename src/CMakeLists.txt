@@ -111,6 +111,7 @@ ecm_add_qml_module(marknote_static
         qml/BlockCode.qml
         qml/BlockTable.qml
         qml/BlockText.qml
+        qml/DragOutOfText.qml
         qml/SpellUnderlines.qml
         qml/BlockTableCell.qml
         qml/BlockTodo.qml
@@ -217,6 +218,7 @@ ecm_add_qml_module(marknote_static
         commands/changelisttypecommand.h commands/changelisttypecommand.cpp
         commands/moveblockcommand.h commands/moveblockcommand.cpp
         commands/splitcode.h commands/splitcode.cpp
+        commands/insertitems.h commands/insertitems.cpp
         commands/insertparagraphbelow.h commands/insertparagraphbelow.cpp
         commands/insertrowintablecommand.h commands/insertrowintablecommand.cpp
         commands/insertcolumnintablecommand.h commands/insertcolumnintablecommand.cpp

@@ -162,6 +162,7 @@ BlockTemplate {
 
                 QQC2.TextField {
                     id: editor
+                    DragOutOfText {}
                     visible: false
                     Layout.fillWidth: true
                     padding: Kirigami.Units.smallSpacing

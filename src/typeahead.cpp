@@ -80,7 +80,10 @@ void TypeAhead::focusMoved()
 void TypeAhead::giveUp()
 {
     m_holding = false;
-    sendNext();
+    m_giveUp.stop();
+    if (!m_sending) { // (else the rest follow once the key being sent has done what it does)
+        sendNext();
+    }
 }
 
 void TypeAhead::sendNext()

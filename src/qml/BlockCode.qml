@@ -127,6 +127,7 @@ BlockTemplate {
             TextArea {
                 id: codeText
                 text: blockData.text
+                DragOutOfText {}
                 // (Suggesting: there are no suggestions in code, and it is not changed without one.)
                 readOnly: EditorActions.viewing || EditorActions.suggesting
                 font.family: Kirigami.Theme.fixedWidthFont.family
@@ -216,7 +217,7 @@ BlockTemplate {
                     for (let p = delta === 0 ? null : root; p; p = p.parent) {
                         if (p.extendBlockSelection) {
                             flushTimer();
-                            return p.extendBlockSelection(root.block, pos, delta, false);
+                            return p.extendBlockSelection(root.block, pos, delta);
                         }
                     }
                     return false;
@@ -318,12 +319,8 @@ BlockTemplate {
 
                     if (event.matches(StandardKey.SelectAll)) {
                         if (codeText.text.length === 0 || codeText.selectedText.length === codeText.text.length) {
-                            if (root.cppModel) {
-                                root.cppModel.clearFocus();
-                                root.cppModel.selectAll();
-                            }
-                            codeText.focus = false;
                             event.accepted = true;
+                            EditorActions.viewOf(root)?.selectAllBlocks(false);
                             return;
                         }
                     }

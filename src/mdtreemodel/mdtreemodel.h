@@ -112,18 +112,27 @@ public:
     /// Shift+click on a block's handle: selects the items from the selection's
     /// first one to this one (list items: whole items, same list).
     Q_INVOKABLE void extendSelection(TreeItem *block);
+    /// A drag with the mouse: selects what is between two blocks, them included. Of a list, quote or callout
+    /// that is only partly in between, those of its items or blocks that are.
+    Q_INVOKABLE void selectBetween(TreeItem *from, TreeItem *to);
     /// Ctrl+click on a block's handle: adds it to the selection or takes it out.
     Q_INVOKABLE void toggleSelection(TreeItem *block);
     /// Whether the block, or a block holding it (its list item), is selected.
     Q_INVOKABLE bool isInSelection(TreeItem *block) const;
     Q_INVOKABLE void selectAll(bool includeTitle = false);
-    /// The row of the top-level block holding @p block (-1 if none): the
-    /// rows a selection made with Shift+arrows covers.
+    /// The row of the top-level block holding @p block (-1 if none).
     Q_INVOKABLE int topLevelRow(TreeItem *block) const;
-    /// The number of top-level rows, the review data line not counted.
-    Q_INVOKABLE int topLevelCount() const;
-    /// The first (or last) text block inside top-level row @p row, to put the caret in.
-    Q_INVOKABLE TreeItem *edgeBlockOfRow(int row, bool last) const;
+    /// What Shift and the arrows go over, one after the other: the blocks, of a list its items, of a quote or
+    /// callout what is in it. The number of the first (or last) one that @p block is, or has in it (-1 if none).
+    Q_INVOKABLE int lineOf(TreeItem *block, bool last = false) const;
+    Q_INVOKABLE TreeItem *lineAt(int number) const;
+    /// The first or last line that is selected.
+    Q_INVOKABLE TreeItem *selectedLine(bool last) const;
+    /// Selects from @p anchor to the line that is @p steps on from @p cursor (or the note's first or last), or to the
+    /// next one that changes what is selected (an item is selected with those under it). Returns that line.
+    Q_INVOKABLE TreeItem *extendLines(TreeItem *anchor, TreeItem *cursor, int steps);
+    /// The first or last block with text in a block (itself, if it has text).
+    static TreeItem *edgeTextOf(TreeItem *item, bool last);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void clearFocus();
 
@@ -150,6 +159,14 @@ public:
     Q_INVOKABLE void flushReviewSelection();
     /// Text typed in the last moments, not in the model yet, goes in (editsFlushRequested).
     void flushEdits();
+    /// The Markdown of blocks as they are now (what was typed in them and is not parsed yet, too), in the
+    /// order of the note. Blocks in others among them, or no longer in the note, are left out.
+    QString markdownOf(const QList<TreeItem *> &blocks) const;
+    /// Puts what @p with holds (text of the same kind) in @p block, and the other way round: the block stays,
+    /// and so does what points at it (a selection, a menu, its text field).
+    void swapText(TreeItem *block, TreeItem *with);
+    /// Another block is in the place of a selected one.
+    void replaceSelected(TreeItem *old, const QList<TreeItem *> &now);
     QStringList resolvedComments() const;
     /// The review data line's text (empty when the note has none).
     Q_INVOKABLE QString reviewData() const;

@@ -131,6 +131,8 @@ public:
     /// Sets the unparsed markdown without telling anyone; returns the previous one.
     QString swapUnparsedMarkdown(const QString &text);
     void commitUnparsedMarkdown();
+    /// Exchanges what the two are (their Markdown item and its pieces), not where they are.
+    void swapContent(TreeItem *other);
     /// Run fn with text still being edited (not yet parsed) temporarily put
     /// into the document, so it can be serialized; then put everything back.
     void withUnparsedApplied(const std::function<void()> &fn);

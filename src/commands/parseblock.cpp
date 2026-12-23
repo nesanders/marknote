@@ -17,6 +17,9 @@ ParseBlockCommand::ParseBlockCommand(TreeItem *block, const QString &text, MDTre
     if (m_newBlocks.empty()) {
         m_newBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }
+    const auto type = block->type();
+    m_inPlace = m_newBlocks.size() == 1 && m_newBlocks.first()->type() == type
+        && (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading);
 }
 
 ParseBlockCommand::~ParseBlockCommand()
@@ -43,12 +46,19 @@ std::unique_ptr<ParseBlockCommand> ParseBlockCommand::done() const
     same->m_originalRow = m_originalRow;
     same->m_originalBlock = m_originalBlock;
     same->m_newBlocks = m_newBlocks;
+    same->m_inPlace = m_inPlace;
     same->m_firstTime = false;
     return same;
 }
 
 void ParseBlockCommand::undo()
 {
+    if (m_inPlace) {
+        m_originalBlock->swapUnparsedMarkdown(m_unparsedBefore);
+        m_model->swapText(m_originalBlock, m_newBlocks.first());
+        m_model->requestFocus(m_originalBlock);
+        return;
+    }
     for (int i = 0; i < m_newBlocks.size(); i++) {
         m_model->takeItem(m_originalParent, m_originalRow);
     }
@@ -61,12 +71,21 @@ void ParseBlockCommand::undo()
 
 void ParseBlockCommand::redo()
 {
+    if (m_inPlace) {
+        m_originalBlock->swapUnparsedMarkdown(QString());
+        m_model->swapText(m_originalBlock, m_newBlocks.first());
+        if (!std::exchange(m_firstTime, false)) {
+            m_model->requestFocus(m_originalBlock);
+        }
+        return;
+    }
     m_model->takeItem(m_originalParent, m_originalRow);
 
     int offset = m_originalRow;
     for (auto block : m_newBlocks) {
         m_model->insertItem(m_originalParent, offset++, block);
     }
+    m_model->replaceSelected(m_originalBlock, m_newBlocks);
 
     if (!m_firstTime) {
         m_model->requestFocus(m_newBlocks.first());

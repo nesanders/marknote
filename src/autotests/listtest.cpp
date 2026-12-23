@@ -240,6 +240,27 @@ private Q_SLOTS:
         QCOMPARE(d.md(), u"- [ ] c\n- [ ] d\n- [ ] a\n- [x] b\n  - [ ] b1\n"_s);
     }
 
+    // Items dragged over together with the text around the list move as they are.
+    void groupMoveOfItemsAndText()
+    {
+        const QString note = u"Above\n\n- one\n- two\n- three\n\nBelow\n\nEnd\n"_s;
+        Doc d(note);
+        d.model.selectBetween(d.at(u"Above"_s), d.at(u"two"_s));
+        QCOMPARE(d.model.selectedBlocks().size(), 3);
+        TreeItem *root = d.model.rootItem();
+        d.manager.moveBlocks(d.model.selectedBlocks(), root, root->childCount());
+        QCOMPARE(d.md(), u"- three\n\nBelow\n\nEnd\n\nAbove\n\n- one\n- two\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), note);
+        d.model.selectBetween(d.at(u"Below"_s), d.at(u"two"_s));
+        d.manager.moveBlocks(d.model.selectedBlocks(), root, d.at(u"Above"_s)->row());
+        QCOMPARE(d.md(), u"- two\n- three\n\nBelow\n\nAbove\n\n- one\n\nEnd\n"_s);
+        d.manager.undo();
+        QCOMPARE(d.md(), note);
+        d.manager.redo();
+        QCOMPARE(d.md(), u"- two\n- three\n\nBelow\n\nAbove\n\n- one\n\nEnd\n"_s);
+    }
+
     // The hidden review data (comments, the Google Doc link) is not deleted with the text.
     void selectAllLeavesTheReviewDataOut()
     {

@@ -161,6 +161,7 @@ Item {
     TextArea {
         id: textEdit
 
+        DragOutOfText {}
         text: root.md
         readOnly: EditorActions.viewing
         anchors.fill: parent
@@ -318,10 +319,8 @@ Item {
 
             if (event.matches(StandardKey.SelectAll)) {
                 if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
-                    model.clearFocus();
-                    model.selectAll();
-                    textEdit.focus = false;
                     event.accepted = true;
+                    EditorActions.viewOf(root)?.selectAllBlocks(false);
                     return;
                 }
             }
@@ -366,7 +365,7 @@ Item {
                 for (let p = root; p; p = p.parent) {
                     if (p.extendBlockSelection) {
                         flushTimer();
-                        p.extendBlockSelection(root.block, textEdit.cursorPosition, event.key === Qt.Key_Up ? -1 : 1, false);
+                        p.extendBlockSelection(root.block, textEdit.cursorPosition, event.key === Qt.Key_Up ? -1 : 1);
                         event.accepted = true;
                         return;
                     }

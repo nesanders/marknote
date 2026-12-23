@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 //
-// Markdown to safe HTML. Raw HTML in notes is not rendered, output is
+// Markdown to safe HTML. The lines of a paragraph stay lines, as in the editor
+// (text pasted from a PDF has many). Raw HTML in notes is not rendered, output is
 // sanitized, and "- [ ]" items become checkboxes that know their source line.
 
 import MarkdownIt from 'markdown-it';
@@ -12,8 +13,10 @@ import * as Database from './database.js';
 import { findCards } from './actions.js';
 import * as Review from './review.js';
 import * as Callouts from './callouts.js';
+import { strikethroughRule } from './tildes.js';
 
-const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: false });
+const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: true });
+md.use(strikethroughRule);
 
 // Desktop Marknote links images as file:///…; those are resolved to the copy in
 // Drive, never opened. Script-like schemes stay blocked.

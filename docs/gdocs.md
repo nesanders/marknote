@@ -63,7 +63,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | `>` quote | indented paragraph |
 | Callout, toggle (docs/callouts.md) | its title and content; paragraphs indented, lists, headings and code as elsewhere. The marker line is not sent |
 | fenced code, table rows | monospace paragraphs, one per line, as written (pictures in table rows are pictures) |
-| `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
+| `**bold**`, `*italic*`, `~strike~` or `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
 | `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |
 | soft line break inside a paragraph | line break (U+000B) |
 | comment lines (`<!-- … -->`: to-do and database markers, the review data), fence lines, `---` rules | not shown |

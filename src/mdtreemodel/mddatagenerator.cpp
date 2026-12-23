@@ -125,10 +125,29 @@ QString resolveImageLinks(const QString &html, const QString &noteDir)
     return resolveImageSources(html, noteDir);
 }
 
-/// The usual HTML, with formulas marked: "$" alone does not tell one from a price.
-class HtmlWithMath : public MD::details::HtmlVisitor
+/// The usual HTML, with the lines of a paragraph as they are in the note (text pasted from a PDF has many),
+/// and formulas marked: "$" alone does not tell one from a price.
+class NoteHtml : public MD::details::HtmlVisitor
 {
 protected:
+    void onAddLineEnding() override
+    {
+        // (Not twice after a line break that is written as one.)
+        if (justCollectFootnoteRefs() || m_inHeading || html().endsWith(u"<br />"_s) || html().endsWith(u"<br>"_s)) {
+            HtmlVisitor::onAddLineEnding();
+        } else {
+            html() += u"<br />"_s;
+        }
+    }
+
+    using HtmlVisitor::onHeading;
+    void onHeading(MD::Heading *heading) override
+    {
+        m_inHeading = true; // (edited as one line)
+        HtmlVisitor::onHeading(heading);
+        m_inHeading = false;
+    }
+
     void onMath(MD::Math *math) override
     {
         if (justCollectFootnoteRefs()) {
@@ -143,6 +162,9 @@ protected:
         html() += price ? text : MathHelper::mark(text, !math->isInline());
         closeStyle(math->closeStyles());
     }
+
+private:
+    bool m_inHeading = false;
 };
 
 QString toHtml(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc)
@@ -151,7 +173,7 @@ QString toHtml(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document
     doc->appendItem(item);
     applyIntermediateData(doc, fullDoc);
 
-    return capImageWidth(resolveImageSources(MD::toHtml<HtmlWithMath>(doc, false, {}, false), noteDirectory(fullDoc)));
+    return capImageWidth(resolveImageSources(MD::toHtml<NoteHtml>(doc, false, {}, false), noteDirectory(fullDoc)));
 }
 
 QString toMd(const QSharedPointer<MD::Item> &item)

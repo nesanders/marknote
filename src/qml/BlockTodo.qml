@@ -135,6 +135,14 @@ BlockTemplate {
         Qt.callLater(() => CommandManager.insertParagraphBelow(root.block, ""));
     }
 
+    function takeCaret(position: int): void {
+        if (position >= 0 && root.rows.count > 0) {
+            root.focusItem(0, position);
+        } else {
+            root.focusAddField(position);
+        }
+    }
+
     // Arrow keys from the blocks around (CommandManager.moveToPreviousBlock / moveToNextBlock):
     // a position >= 0 is the column in the first item, -1 the "Add item" field.
     Connections {
@@ -144,11 +152,7 @@ BlockTemplate {
         }
         function onFocusRequested(requestedBlock, cursorPosition) {
             if (requestedBlock === root.block) {
-                if (cursorPosition >= 0 && root.rows.count > 0) {
-                    root.focusItem(0, cursorPosition);
-                } else {
-                    root.focusAddField(cursorPosition < 0 ? -1 : cursorPosition);
-                }
+                root.takeCaret(cursorPosition);
             }
         }
     }
@@ -279,6 +283,9 @@ BlockTemplate {
         Component.onCompleted: {
             root.rows = openRepeater;
             root.adder = addField;
+            if (root.cppModel?.focusedBlock() === root.block) { // asked for before it was here (undo brought it back)
+                root.takeCaret(root.cppModel.focusedBlockCursorPos());
+            }
         }
 
         ColumnLayout {
@@ -583,6 +590,7 @@ BlockTemplate {
                                     QQC2.TextField {
                                         id: itemField
 
+                                        DragOutOfText {}
                                         Layout.fillWidth: true
                                         Component.onCompleted: text = openRow.itemText
                                         placeholderText: i18nc("@info:placeholder", "To-do")
@@ -634,7 +642,10 @@ BlockTemplate {
                                                     return;
                                                 }
                                                 // Split at the caret: the rest becomes the next item (one undo step).
-                                                const out = TodoHelper.splitItem(root.base(), line, cursorPosition);
+                                                // (What is selected goes first.)
+                                                const a = selectionStart;
+                                                const rest = selectedText.length > 0 ? TodoHelper.setText(root.base(), line, text.slice(0, a) + text.slice(selectionEnd)) : root.base();
+                                                const out = TodoHelper.splitItem(rest, line, a);
                                                 if (out.index >= 0) {
                                                     root.commitItems(out.markdown, out.index, 0);
                                                 }

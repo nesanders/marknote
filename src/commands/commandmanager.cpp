@@ -19,6 +19,7 @@
 #include "edittext.h"
 #include "indentlistitem.h"
 #include "insertcolumnintablecommand.h"
+#include "insertitems.h"
 #include "insertparagraphbelow.h"
 #include "insertrowintablecommand.h"
 #include "mergewithpreviousblock.h"
@@ -229,6 +230,21 @@ static bool isObject(const TreeItem *block)
     }
 }
 
+/// The items of a list, when that is all @p markdown is. (They are the caller's.)
+static QList<TreeItem *> listItemsOf(const QString &markdown, const TreeItem *place)
+{
+    const QList<TreeItem *> parsed = TreeItem::fromMarkdown(markdown, place->doc());
+    QList<TreeItem *> items;
+    if (parsed.size() == 1 && parsed.first()->type() == MDOptions::ElementType::List) {
+        items = parsed.first()->takeChildren(0);
+        for (TreeItem *item : std::as_const(items)) {
+            item->setParent(nullptr); // (they do not go with their list)
+        }
+    }
+    qDeleteAll(parsed);
+    return items;
+}
+
 /// A block's text that is to join the text @p before: a heading's "## " is no part of that (unless there is none before).
 static QString joinedTo(const QString &before, const QString &text)
 {
@@ -264,6 +280,16 @@ void CommandManager::typeOverBlocks(const QList<TreeItem *> &blocks, const QStri
         return;
     }
     stack->beginMacro(u"Replace blocks"_s);
+    if (TreeItem *item = blocks.last(); item->type() == MDOptions::ElementType::ListItem) {
+        // Items of a list: an item with the text.
+        const QList<TreeItem *> items = listItemsOf(u"- x"_s, item);
+        m_model->setItemMD(items.first()->child(0), text);
+        pushCommand(new InsertItemsCommand(item->parent(), item->row() + 1, items, m_model));
+        removeBlocks(blocks);
+        stack->endMacro();
+        m_model->requestFocus(items.first(), int(text.size()));
+        return;
+    }
     insertParagraphBelow(blocks.last(), text);
     removeBlocks(blocks);
     stack->endMacro();
@@ -1067,19 +1093,98 @@ bool CommandManager::restoreNote(const QString &notePath, const QString &markdow
 
 QString CommandManager::blocksToMarkdown(const QList<TreeItem *> &blocks) const
 {
-    auto doc = QSharedPointer<MD::Document>::create();
+    return m_model ? m_model->markdownOf(blocks) : QString();
+}
 
-    for (TreeItem *block : blocks) {
-        if (block && block->item()) {
-            doc->appendItem(block->item());
+QString CommandManager::copyBlocks(const QList<TreeItem *> &blocks)
+{
+    if (!m_model) {
+        return QString();
+    }
+    m_model->flushEdits();
+    m_copiedBlocks = blocksToMarkdown(blocks);
+    return m_copiedBlocks;
+}
+
+bool CommandManager::isCopiedBlocks(const QString &markdown) const
+{
+    return !markdown.isEmpty() && markdown.trimmed() == m_copiedBlocks;
+}
+
+bool CommandManager::pasteBlocks(TreeItem *block, const QString &before, const QString &after, const QString &markdown)
+{
+    auto stack = currentUndoStack();
+    if (!isInNote(block) || !stack || m_readOnly || markdown.trimmed().isEmpty() || block->isCalloutTitle()) {
+        return false;
+    }
+    TreeItem *item = block->parent()->type() == MDOptions::ElementType::ListItem && block->row() == 0 ? block->parent() : nullptr;
+    if (item) {
+        if (const QList<TreeItem *> items = listItemsOf(markdown, block); !items.isEmpty()) {
+            // Items into a list: after this one, which goes when there is nothing in it.
+            stack->beginMacro(u"Paste"_s);
+            const bool empty = before.trimmed().isEmpty() && after.trimmed().isEmpty() && item->childCount() == 1;
+            if (!after.trimmed().isEmpty()) {
+                pushCommand(new SplitListItemCommand(block, before + after, int(before.size()), m_model));
+            }
+            pushCommand(new InsertItemsCommand(item->parent(), item->row() + 1, items, m_model));
+            if (empty) {
+                removeBlocks({item});
+            }
+            stack->endMacro();
+            m_model->requestFocus(MDTreeModel::edgeTextOf(items.last(), true), -1);
+            return true;
         }
     }
+    // Text around the caret stays around what is pasted.
+    QStringList parts;
+    for (const QString &part : {before, markdown, after}) {
+        if (!part.trimmed().isEmpty()) {
+            parts << part.trimmed();
+        }
+    }
+    const int below = after.trimmed().isEmpty() ? 0 : 1;
+    TreeItem *parent = block->parent();
+    const int row = block->row();
+    const int count = parent->childCount();
+    pushCommand(new ParseBlockCommand(block, parts.join(u"\n\n"_s), m_model));
+    const int last = row + (parent->childCount() - count) - below;
+    m_model->requestFocus(MDTreeModel::edgeTextOf(parent->child(std::max(row, last)), true), -1);
+    return true;
+}
 
-    QString markdown;
-    QTextStream stream(&markdown);
-    MD::SerialiseHelper helper;
-    doc->write(stream, &helper);
-    return markdown.trimmed();
+void CommandManager::pasteOverBlocks(const QList<TreeItem *> &blocks, const QString &markdown)
+{
+    auto stack = currentUndoStack();
+    if (blocks.isEmpty() || !isInNote(blocks.last()) || !stack || m_readOnly || markdown.trimmed().isEmpty()) {
+        return;
+    }
+    stack->beginMacro(u"Paste"_s);
+    TreeItem *last = blocks.last();
+    TreeItem *made = nullptr;
+    if (last->type() == MDOptions::ElementType::ListItem) {
+        if (const QList<TreeItem *> items = listItemsOf(markdown, last); !items.isEmpty()) {
+            pushCommand(new InsertItemsCommand(last->parent(), last->row() + 1, items, m_model));
+            made = items.last();
+        }
+    }
+    if (!made) {
+        insertBlockBelow(blockBelowWhichTextGoes(last), markdown);
+        made = m_model->focusedBlock();
+    }
+    removeBlocks(blocks);
+    stack->endMacro();
+    if (isInNote(made)) {
+        m_model->requestFocus(made, -1);
+    }
+}
+
+TreeItem *CommandManager::blockBelowWhichTextGoes(TreeItem *block) const
+{
+    // A list holds items only: below all of it, then.
+    while (block && block->type() == MDOptions::ElementType::ListItem && block->parent()) {
+        block = block->parent();
+    }
+    return block;
 }
 
 bool CommandManager::saveFile(const QUrl &fileUrl)
@@ -1218,6 +1323,11 @@ void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targe
     for (TreeItem *m : top) {
         TreeItem *parent = prev ? prev->parent() : targetParent;
         int index = prev ? prev->row() + 1 : targetIndex;
+        if (prev && parent->type() == MDOptions::ElementType::List && parent != targetParent && m->type() != MDOptions::ElementType::ListItem) {
+            // Text after items that got a list of their own: below that.
+            index = parent->row() + 1;
+            parent = parent->parent();
+        }
         if (isValidMove(m, parent, index)) {
             pushCommand(new MoveBlockCommand(m, parent, index, m_model));
         }
@@ -1673,21 +1783,25 @@ bool CommandManager::autoTransform(TreeItem *block, const QString &text, int cur
 
 int CommandManager::getCursorInMdString(const QString &rawString, const QString &mdString, int index)
 {
-    int mdIndex = 0;
-    QString cleanedMdString = mdString;
-    cleanedMdString.replace(QRegularExpression(u"(\\r\\n|\\n|\\r)"_s), u" "_s);
-
-    int limit = qMin(index, static_cast<int>(rawString.length()));
-
-    for (int rawIndex = 0; rawIndex < limit; rawIndex++) {
-        while (mdIndex < cleanedMdString.length() && rawString.at(rawIndex) != cleanedMdString.at(mdIndex)) {
+    const auto isLineEnd = [](QChar c) {
+        return c == u'\n' || c == QChar::LineSeparator || c == QChar::ParagraphSeparator;
+    };
+    qsizetype mdIndex = 0;
+    const qsizetype limit = std::min<qsizetype>(index, rawString.length());
+    for (qsizetype rawIndex = 0; rawIndex < limit; rawIndex++) {
+        const QChar c = rawString.at(rawIndex);
+        if (isLineEnd(c)) {
+            // On to the next line, whatever makes the break ("  " or "\\" before it).
+            const qsizetype end = mdString.indexOf(u'\n', mdIndex);
+            mdIndex = end < 0 ? mdIndex : end + 1;
+            continue;
+        }
+        while (mdIndex < mdString.length() && c != mdString.at(mdIndex) && !(c == u' ' && isLineEnd(mdString.at(mdIndex)))) {
             mdIndex++;
         }
-
         mdIndex++;
     }
-
-    return qMin(mdIndex, static_cast<int>(cleanedMdString.length()));
+    return int(std::min<qsizetype>(mdIndex, mdString.length()));
 }
 
 void CommandManager::handleLink(const QString &linkString)

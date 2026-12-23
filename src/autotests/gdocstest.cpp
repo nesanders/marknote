@@ -6,6 +6,7 @@
 #include "../gdocs/gdocspicturefiles.h"
 #include "../gdocs/gdocsproject.h"
 #include "../gdocs/gdocssync.h"
+#include "../mdinlineparser/mdinlineparser.h"
 #include "../reviewblock.h"
 
 #include <QElapsedTimer>
@@ -377,6 +378,36 @@ private Q_SLOTS:
             if (ch != u'\n' && ch != LineBreak) {
                 QVERIFY(body.at(p.md0.at(i)) == ch || body.at(p.md0.at(i)) == u'\\');
             }
+        }
+    }
+
+    // "~struck~" and "~~struck~~": as the note shows it (and as the web app does, whose tests have the same cases).
+    void strikethrough()
+    {
+        QFile f(QFileInfo(QStringLiteral(GDOCS_FIXTURES)).absolutePath() + u"/strikethrough.json"_s);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            const QString md = one[u"md"_s].toString();
+            const QStringList expected = one[u"struck"_s].toVariant().toStringList();
+            const Projection p = project(u"- "_s + md + u'\n');
+            QStringList inDoc;
+            for (const Span &span : p.spans) {
+                if (span.style.strike) {
+                    inDoc << p.text.mid(span.start, span.end - span.start);
+                }
+            }
+            QCOMPARE(inDoc, expected);
+            QStringList shown;
+            const auto spans = MDInlineStyleParser().parse(md);
+            for (const MDInlineSpan &span : spans) {
+                if (span.type == MDOptions::InlineStyle::Strikethrough) {
+                    const int tildes = md.at(span.start + 1) == u'~' ? 2 : 1;
+                    shown << md.mid(span.start + tildes, span.end - span.start + 1 - 2 * tildes);
+                }
+            }
+            QCOMPARE(shown, expected);
         }
     }
 

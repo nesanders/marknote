@@ -7,6 +7,7 @@
 // a diagram or a to-do block.
 
 import { ViewPlugin } from '@codemirror/view';
+import { focusByClick } from './clickfocus.js';
 
 /** The change that gives the note an empty last paragraph, and where the cursor goes. */
 export function continueAtEnd(doc) {
@@ -36,10 +37,14 @@ const plugin = ViewPlugin.fromClass(class {
             if (e.clientY <= bottom) return;
             // Only the empty area under the text, not scrollbars or widgets placed there.
             if (e.target !== view.scrollDOM && e.target !== view.contentDOM && !e.target.classList?.contains('cm-scroller')) return;
+            const go = () => {
+                const { changes, cursor } = continueAtEnd(view.state.doc);
+                view.dispatch({ changes: changes ?? undefined, selection: { anchor: cursor }, scrollIntoView: true, userEvent: 'input' });
+            };
+            if (focusByClick(view, e, go)) return;
             e.preventDefault();
             e.stopPropagation();
-            const { changes, cursor } = continueAtEnd(doc);
-            view.dispatch({ changes: changes ?? undefined, selection: { anchor: cursor }, scrollIntoView: true, userEvent: 'input' });
+            go();
             view.focus();
         };
         view.scrollDOM.addEventListener('mousedown', this.down, true);

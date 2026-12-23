@@ -37,6 +37,8 @@ EditPage {
         richDocumentHandler: richdochandler
         tocPinned: tocDrawer.pinned
         docLink: googleDocLink
+        // (In a narrow window the toolbar is as wide as the page, and higher.)
+        covered: EditorActions.viewing ? 0 : root.canFitToolbar ? Kirigami.Units.gridUnit * 3 : mobileToolBar.height
     }
 
     // The note's Google Docs link (docs/gdocs.md): live sync while it is open.
