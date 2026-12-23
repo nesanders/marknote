@@ -127,7 +127,8 @@ BlockTemplate {
             TextArea {
                 id: codeText
                 text: blockData.text
-                readOnly: EditorActions.viewing
+                // (Suggesting: there are no suggestions in code, and it is not changed without one.)
+                readOnly: EditorActions.viewing || EditorActions.suggesting
                 font.family: Kirigami.Theme.fixedWidthFont.family
                 font.pointSize: root.fontSize
                 color: Kirigami.Theme.textColor
@@ -222,7 +223,7 @@ BlockTemplate {
                 }
 
                 function indentLines(more: bool): void {
-                    if (EditorActions.viewing) {
+                    if (codeText.readOnly) {
                         return;
                     }
                     const text = codeText.text;
@@ -265,7 +266,7 @@ BlockTemplate {
                         return;
                     }
                     EditorActions.caretX = -1;
-                    if (EditorActions.viewing || codeText.gone()) {
+                    if (codeText.readOnly || codeText.gone()) {
                         event.accepted = true;
                         return;
                     }
@@ -338,6 +339,13 @@ BlockTemplate {
                         return;
                     }
 
+                    if (EditorActions.suggesting && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+                            && (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete || (event.text.length > 0 && event.text.charCodeAt(0) >= 32))) {
+                        EditorActions.reviewPage?.suggestingHint(KI18n.i18nc("@info", "Suggesting mode: code is not changed, as there are no suggestions in code. Switch to Editing to change it."));
+                        event.accepted = true;
+                        return;
+                    }
+
                     // Tab with lines selected indents them; Shift+Tab takes a step off the selected lines, or this one.
                     if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && codeText.selectedText.length > 0)) {
                         codeText.indentLines(event.key === Qt.Key_Tab);
@@ -346,7 +354,7 @@ BlockTemplate {
                     }
 
                     // Backspace in an empty code block: a line of text again.
-                    if (event.key === Qt.Key_Backspace && codeText.length === 0 && !EditorActions.viewing) {
+                    if (event.key === Qt.Key_Backspace && codeText.length === 0 && !codeText.readOnly) {
                         flushTimer();
                         CommandManager.replaceWithParagraph(root.block);
                         event.accepted = true;

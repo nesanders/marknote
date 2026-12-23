@@ -445,7 +445,7 @@ void CommandManager::deleteBlocks(const QList<TreeItem *> &blocks)
     }
     removeBlocks(blocks);
     for (const auto &[block, position] : {std::pair(above, -1), std::pair(below, 0)}) {
-        if (isInNote(block) && block->type() != MDOptions::ElementType::Table) {
+        if (isInNote(block)) {
             m_model->requestFocus(block, position);
             return;
         }
@@ -495,12 +495,7 @@ bool CommandManager::leaveEmptyBlock(TreeItem *block, const QString &text, TreeI
     }
     m_model->clearSelection();
     removeBlocks({block});
-    if (table) {
-        const QVariantMap data = to->data();
-        m_model->requestFocusOnTable(to, atEnd ? data.value(u"rowCount"_s).toInt() - 1 : 0, atEnd ? data.value(u"columnCount"_s).toInt() - 1 : 0, atEnd ? -1 : 0);
-    } else {
-        m_model->requestFocus(to, atEnd ? int(getBlockText(to).size()) : 0);
-    }
+    m_model->requestFocus(to, atEnd ? -1 : 0);
     return true;
 }
 

@@ -47,7 +47,7 @@ Item {
                 if (root.suggesting) {
                     // Whole blocks cannot be suggested for deletion: say so rather than delete them.
                     if (root.reviewPage) {
-                        root.reviewPage.suggestingHint();
+                        root.reviewPage.suggestingHint("");
                     }
                     return;
                 }
@@ -105,7 +105,8 @@ Item {
     property string mode: "editing"
     readonly property bool suggesting: mode === "suggesting"
     readonly property bool viewing: mode === "viewing"
-    onModeChanged: CommandManager.readOnly = root.viewing
+    // (From the mode itself: "viewing" may not have followed yet.)
+    onModeChanged: CommandManager.readOnly = root.mode === "viewing"
     // While a list item's handle is dragged sideways: levels to indent (+) or outdent (−) it by on drop.
     property int dragLevelDelta: 0
     // Set while a press starts dragging the selected rows (the selection stays).

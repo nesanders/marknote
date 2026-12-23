@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "../commands/commandmanager.h"
+#include "../gdocs/gdocsfake.h"
+#include "../gdocs/gdocslink.h"
+#include "../gdocs/gdocssync.h"
 #include "../math/mathhelper.h"
 #include "../mdtreemodel/mdtreemodel.h"
 #include "../mermaid/mermaidimageprovider.h"
+#include "../reviewblock.h"
 #include "../rich_documenthandler.h"
 #include "../typeahead.h"
 
@@ -80,7 +84,7 @@ class EditorTest : public QObject
     QQuickItem *field() const
     {
         QQuickItem *item = m_window->activeFocusItem();
-        return item && item->inherits("QQuickTextEdit") ? item : nullptr;
+        return item && (item->inherits("QQuickTextEdit") || item->inherits("QQuickTextInput")) ? item : nullptr;
     }
 
     static TreeItem *blockOf(const QQuickItem *item)
@@ -357,6 +361,9 @@ class EditorTest : public QObject
         QTest::newRow("text and lists") << u"# Title one\n\nAlpha beta\n\n- one two\n- three\n  - four five\n- six\n\nGamma `code` delta\n\n1. first\n2. second\n\n- [ ] task\n- [x] done\n\n## Head two\n\nLast line\n"_s;
         QTest::newRow("quotes and toggles") << u"Start here\n\n> quote me\n>\n> more words\n\n> [!NOTE]\n> callout text\n> \n> - in it\n\n> [!toggle]+ open one\n> inside\n\n> [!toggle]- folded one\n> hidden\n\nEnd *here* now\n"_s;
         QTest::newRow("objects") << u"Start here\n\n```\ncode one\ncode two\n```\n\nBetween\n\n| aa | bb |\n| :--- | :--- |\n| cc | dd |\n\nUnder it\n\n---\n\nEnd here\n"_s;
+        QTest::newRow("formats") << u"Start **bold** and *slanted* words\n\nA [link](https://example.com/a) in it\n\n- `code` first\n- last `code`\n\n- [x] **done** ~~gone~~\n\nA line that is long enough to wrap, more than once at this width of the window, with a few **bold words** in the middle of it and some `code there` too, and then it goes on for a while until it is on the third line of the paragraph.\n\n### Third *one*\n\nEnd here\n"_s;
+        QTest::newRow("review") << u"Start here\n\nThe {--old--}{#s1}{++new++}{#s1} plan\n\n- one {==noted==}{#c1} two\n- three\n\n{==All of it==}{#c2}\n\nEnd here\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]},\"c2\":{\"posts\":[{\"author\":\"A\",\"text\":\"y\"}]}},\"suggestions\":{\"s1\":{\"author\":\"A\"}}} -->\n"_s;
+        QTest::newRow("cards") << u"Start here\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nBetween\n\n[📎 a.pdf](a.pdf)\n\nUnder it\n\n1. first\n2. second\n\n   more of it\n3. third\n\nEnd here\n"_s;
     }
 
     /// Without what is written differently for the same text.
@@ -443,6 +450,8 @@ class EditorTest : public QObject
                 } else if ((step == u"ctrl+Z"_s ? couldUndo : couldRedo) && now == was && (!field() || field()->property("text").toString() == typed)) {
                     wrong = u"(nothing undone)"_s;
                 }
+            } else if (note.contains(u"{#"_s) && (step.startsWith(u"type "_s) || step.contains(u"Return"_s) || step.contains(u"Delete"_s) || step.contains(u"Backspace"_s))) {
+                // (Edits go around the marks of comments and suggestions: reviewtest has what they do.)
             } else if (step.startsWith(u"type "_s) && mapped && !blocks) {
                 const QString letter = step.mid(5) + Caret;
                 expect(selection.hasMatch() ? QString(before).replace(span, letter) : QString(before).replace(Caret, letter));
@@ -458,7 +467,7 @@ class EditorTest : public QObject
                     if (letters(now).size() < letters(was).size() - letters(chosen).size()) {
                         wrong = u"(more is gone than was selected)"_s;
                     }
-                } else if (mapped) {
+                } else if (mapped && letters(chosen).isEmpty()) {
                     same(letters(now), letters(was), u"(the letters changed)"_s);
                 }
             } else if (step == u"ctrl+Backspace"_s) {
@@ -658,6 +667,8 @@ ApplicationWindow {
         row("enter: quote, over a selection", u"> One« two» three"_s, u"Return"_s, u"> One\n>\n> ‸three"_s);
         row("enter: title, over a selection", u"> [!toggle]+ One «two» three\n> body"_s, u"Return"_s, u"> [!toggle]+ One\n> ‸three\n>\n> body"_s);
         row("shift+enter: over a selection", u"One «two» three"_s, u"shift+Return"_s, u"One  \n‸ three"_s);
+        row("keys at once: each where the caret is by then", u"Title\n\nGam‸ma\n\n1. first"_s, u"~type y, ~Return, ~Down, ~Up, ~Backspace, wait 60"_s, u"Title\n\nGamy‸ma\n\n1. first"_s);
+        row("tab: then type at once", u"- one\n- tw‸o"_s, u"~Tab, ~type xy, wait 60"_s, u"- one\n  - twxy‸o"_s);
         row("enter: then type at once", u"One‸"_s, u"~Return, ~type two"_s, u"One\n\ntwo‸"_s);
         // Joining blocks.
         row("backspace: joins", u"One\n\n‸Two"_s, u"Backspace"_s, u"One‸Two"_s);
@@ -716,6 +727,9 @@ ApplicationWindow {
         row("tab: code lines", u"```\na\nb\nc‸\n```"_s, u"shift+Up, Tab"_s, u"```\na\n«\tb\n\tc»\n```"_s);
         row("shift+tab: code", u"```\na\n\tbc‸\n```"_s, u"shift+Tab"_s, u"```\na\nbc‸\n```"_s);
         row("spaces before a line", u"One‸"_s, u"Return, type      x, click One"_s, u"O‸ne\n\nx"_s);
+        // The ids of comments and suggestions in a heading are no labels of it.
+        row("review marks in headings", u"# T{++x++}{#s1}itle\n\n## {==One==}{#c1} two\n\n> [!toggle]+ ## A {--b--}{#s2} c\n> d\n\nEnd‸"_s, u"click End, type x"_s, u"# T{++x++}{#s1}itle\n\n## {==One==}{#c1} two\n\n> [!toggle]+ ## A {--b--}{#s2} c\n> d\n\nEx‸nd"_s);
+        row("a heading's own label", u"# Title{#own}\n\nEnd‸"_s, u"type x"_s, u"# Title{#own}\n\nEndx‸"_s);
         row("folded toggle: enter, undone", u"> [!toggle]- fol‸ded\n> hidden\n\nEnd"_s, u"Return, wait 600, ctrl+Z"_s, u"> [!toggle]- folded‸\n> hidden\n\nEnd"_s);
         // Several paragraphs in one field, before it is left: all of them are in the note.
         row("shift+enter in a heading", u"## One‸two\n\nEnd"_s, u"shift+Return"_s, u"## One\n\n‸two\n\nEnd"_s);
@@ -883,7 +897,7 @@ ApplicationWindow {
                               u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
                               u"wait 520"_s, u"away, back"_s};
         const QStringList words{u"Alpha"_s, u"one two"_s, u"three"_s, u"four"_s, u"Gamma"_s, u"second"_s, u"task"_s, u"Head"_s, u"Last"_s, u"Title"_s, u"Start"_s, u"quote"_s, u"more"_s,
-                                u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"Under"_s, u"cc"_s};
+                                u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"bold"_s, u"link"_s, u"first"_s, u"last"_s, u"done"_s, u"width"_s, u"while"_s, u"Third"_s, u"plan"_s, u"noted"_s, u"All of"_s, u"more of"_s, u"third"_s, u"Under"_s, u"cc"_s};
         for (int seed = first; seed < first + rounds; ++seed) {
             QRandomGenerator r(seed);
             const auto somewhere = [&]() {
@@ -929,6 +943,184 @@ ApplicationWindow {
                 }
             }
             fail(u"seed %1: %2\n   %3"_s.arg(QString::number(seed), steps.join(u", "_s), wrong));
+        }
+    }
+
+    /// Viewing changes nothing, whatever the keys. What is suggested leaves the note as it was once it is rejected.
+    void modes_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::addColumn<QString>("note");
+        for (const char *mode : {"viewing", "suggesting"}) {
+            QTest::addRow("%s", mode) << QString::fromLatin1(mode)
+                                      << u"# Title one\n\nAlpha *beta* gamma\n\n- one two\n- three\n\nGamma `code` delta\n\n| aa | bb |\n| :--- | :--- |\n| cc | dd |\n\n## Head two\n\nLast line\n"_s;
+        }
+    }
+    void modes()
+    {
+        QFETCH(QString, mode);
+        QFETCH(QString, note);
+        auto *actions = m_engine->singletonInstance<QObject *>("org.kde.marknote", "EditorActions");
+        QVERIFY(actions);
+        const auto restore = qScopeGuard([&]() {
+            actions->setProperty("mode", u"editing"_s);
+        });
+        const bool viewing = mode == u"viewing"_s;
+        QStringList any{u"type x"_s, u"type y"_s, u"type z"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Delete"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"End"_s, u"shift+Home"_s,
+                        u"shift+End"_s, u"shift+Left"_s, u"shift+Right"_s, u"ctrl+Left"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"click Alpha"_s, u"click three"_s, u"click Gamma"_s, u"click Last"_s, u"wait 520"_s};
+        if (viewing) {
+            any << u"Return"_s << u"shift+Return"_s << u"Tab"_s << u"shift+Tab"_s << u"shift+Down"_s << u"shift+Up"_s << u"ctrl+A"_s << u"click cc"_s << u"ctrl+shift+Z"_s;
+        }
+        const int rounds = qEnvironmentVariableIsSet("ROUNDS") ? qEnvironmentVariableIntValue("ROUNDS") : 4;
+        const int first = qEnvironmentVariableIntValue("SEED");
+        const auto check = [&](const QStringList &steps) -> QString {
+            actions->setProperty("mode", u"editing"_s);
+            model()->clearSelection();
+            model()->clearFocus();
+            model()->setDocument(TreeItem::parseMarkdown(note, QString()));
+            actions->setProperty("mode", mode);
+            settle();
+            if (m_manager.readOnly() != viewing) {
+                return u"(viewing is not read-only)"_s;
+            }
+            s_complaints.clear();
+            QString was = canonical(note);
+            for (const QString &step : steps) {
+                if (step.startsWith(u"click "_s) && placeOf(step.mid(6)).isNull()) {
+                    continue;
+                }
+                press(step);
+                model()->flushEdits();
+                const QString now = model()->toMarkdown();
+                const QString left = viewing ? now : Review::split(Review::apply(now, QJsonObject{{u"type"_s, u"rejectAll"_s}}).value_or(now)).body;
+                if (canonical(left) != canonical(note)) {
+                    return step + u"\n   before "_s + was + u"\n   after  "_s + canonical(now) + u"\n   left   "_s + canonical(left);
+                }
+                was = canonical(now);
+                if (!s_complaints.isEmpty()) {
+                    return step + u"\n   QML: "_s + std::exchange(s_complaints, {}).join(u'\n');
+                }
+            }
+            return {};
+        };
+        for (int seed = first; seed < first + rounds; ++seed) {
+            QRandomGenerator r(seed);
+            QStringList steps{u"click Alpha"_s};
+            for (int i = 0; i < 20; ++i) {
+                steps << any.at(r.bounded(int(any.size())));
+            }
+            QString wrong = check(steps);
+            if (wrong.isEmpty()) {
+                continue;
+            }
+            for (int i = int(steps.size()) - 1; i >= 0; --i) {
+                QStringList fewer = steps;
+                fewer.removeAt(i);
+                if (const QString still = check(fewer); !still.isEmpty()) {
+                    steps = fewer;
+                    wrong = still;
+                }
+            }
+            fail(u"seed %1: %2\n   %3"_s.arg(QString::number(seed), steps.join(u", "_s), wrong));
+        }
+    }
+
+    /// Back from viewing (or suggesting), what is typed is in the note again.
+    void backToEditing()
+    {
+        auto *actions = m_engine->singletonInstance<QObject *>("org.kde.marknote", "EditorActions");
+        for (const QString &mode : {u"viewing"_s, u"suggesting"_s, u"viewing"_s}) {
+            open(u"One‸\n\nTwo"_s);
+            actions->setProperty("mode", mode);
+            settle();
+            press(u"type x"_s);
+            press(u"wait 520"_s);
+            actions->setProperty("mode", u"editing"_s);
+            settle();
+            open(u"One‸\n\nTwo"_s);
+            press(u"type x"_s);
+            press(u"click Two"_s);
+            QCOMPARE(state(), u"Onex\n\nT‸wo"_s);
+            QVERIFY(shown().contains(u"Onex"_s));
+        }
+    }
+
+    /// With a linked Google Doc syncing all the while, the same keys give the same note.
+    void linkedDoc()
+    {
+        class SlowApi : public GDocs::FakeApi
+        {
+        public:
+            std::optional<QJsonObject> get(const QString &docId, GDocs::ApiError *error) override
+            {
+                QThread::msleep(40);
+                return FakeApi::get(docId, error);
+            }
+        };
+        const QString note = u"# Title one\n\nAlpha beta\n\n- one two\n- three `code` more\n  - four five\n- six\n\nGamma delta\n\n> quote me\n\n## Head two\n\nLast line\n"_s;
+        const QStringList any{u"type x"_s, u"type y"_s, u"type z"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Delete"_s, u"Return"_s, u"Return"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"End"_s,
+                              u"shift+Home"_s, u"shift+Home"_s, u"shift+End"_s, u"shift+Down"_s, u"Tab"_s, u"click Alpha"_s, u"click four"_s, u"click Gamma"_s, u"click Last"_s, u"click quote"_s, u"wait 30"_s, u"wait 520"_s};
+        const int rounds = qEnvironmentVariableIsSet("ROUNDS") ? qEnvironmentVariableIntValue("ROUNDS") : 4;
+        const int first = qEnvironmentVariableIntValue("SEED");
+        const auto run = [&](const QStringList &steps, int seed, bool linked, QString *problem) {
+            SlowApi api;
+            GoogleDocLink::setApiOverride(&api);
+            const auto done = qScopeGuard([]() {
+                GoogleDocLink::setApiOverride(nullptr);
+            });
+            QRandomGenerator r(seed);
+            const QString text = GDocs::publish(note, u"T"_s, api).text;
+            model()->clearSelection();
+            model()->clearFocus();
+            model()->setDocument(TreeItem::parseMarkdown(text, QString()));
+            settle();
+            GoogleDocLink link;
+            if (linked) {
+                link.setCommandManager(&m_manager);
+                link.setModel(model());
+                link.setActive(true);
+            }
+            for (const QString &step : steps) {
+                if (!step.startsWith(u"click "_s) || !placeOf(step.mid(6)).isNull()) {
+                    press(step);
+                }
+                if (linked && r.bounded(2)) {
+                    link.syncNow();
+                }
+            }
+            if (linked) {
+                // What is in the way of the last results is left; then nothing is left to do.
+                model()->clearSelection();
+                model()->clearFocus();
+                view()->forceActiveFocus();
+                for (int i = 0; i < 40 && (i < 3 || link.status() != u"synced"_s); ++i) {
+                    link.syncNow();
+                    for (int n = 0; n < 100 && link.busy(); ++n) {
+                        QTest::qWait(10);
+                    }
+                }
+                const GDocs::SyncResult again = GDocs::syncNote(model()->toMarkdown(), api);
+                if (again.docChanged || again.noteChanged) {
+                    *problem = u"(it does not settle: %1)"_s.arg(link.status());
+                }
+            }
+            settle(20);
+            model()->flushEdits();
+            s_complaints.clear();
+            return canonical(Review::split(model()->toMarkdown()).body);
+        };
+        for (int seed = first; seed < first + rounds; ++seed) {
+            QRandomGenerator r(seed);
+            QStringList steps{u"click three"_s};
+            for (int i = 0; i < 16; ++i) {
+                steps << any.at(r.bounded(int(any.size())));
+            }
+            QString problem;
+            const QString alone = run(steps, seed, false, &problem);
+            const QString linked = run(steps, seed, true, &problem);
+            if (alone != linked || !problem.isEmpty()) {
+                fail(u"seed %1: %2\n   alone  %3\n   linked %4\n   %5"_s.arg(QString::number(seed), steps.join(u", "_s), QString(alone).replace(u'\n', u"\\n"_s), QString(linked).replace(u'\n', u"\\n"_s), problem));
+            }
         }
     }
 };

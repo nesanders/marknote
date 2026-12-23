@@ -1096,7 +1096,8 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
         }
         for (const auto &[a, b] : scanLine(l->text).code) {
             if (p > l->start + a && p < l->start + b) {
-                return true;
+                // (All of the code goes: then the marks go around it.)
+                return from > l->start + a || to < l->start + b;
             }
         }
         return false;

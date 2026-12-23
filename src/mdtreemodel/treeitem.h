@@ -91,7 +91,8 @@ public:
     /// (docs/attachments.md) with one raw item holding its exact text.
     static void groupAttachments(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// Keeps the line breaks right inside the dollars of formulas written over several lines.
-    static void keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown);
+    /// And the ids of comments and suggestions in headings where they are.
+    static void keepAsWritten(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// Replace the review data line (docs/review.md) with a raw item holding its text.
     static void groupReview(const QSharedPointer<MD::Document> &doc, const QString &markdown);
     /// A callout or toggle (docs/callouts.md), which has the type of a quote.

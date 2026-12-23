@@ -414,16 +414,46 @@ static void keepFormulaLines(MD::Block *block, const QStringList &lines)
     }
 }
 
-void TreeItem::keepFormulas(const QSharedPointer<MD::Document> &doc, const QString &markdown)
+/// "# A {==word==}{#c1} here": the parser takes the id of a comment or suggestion for the
+/// heading's own label, which goes to its end. Such a heading's text is read again without that.
+static void keepHeadingMarks(MD::Block *block, const QStringList &lines)
+{
+    static const QRegularExpression mark(u"(?:\\+\\+|--|==)\\}\\{#"_s);
+    static const QRegularExpression before(u"^[\\s>]*(?:(?:[-*+]|\\d{1,9}[.)])[ \\t]+(?:\\[[ xX]\\][ \\t]+)?)*#{1,6}[ \\t]+"_s);
+    static const QRegularExpression closing(u"[ \\t]+#+[ \\t]*$"_s);
+    for (const auto &item : block->items()) {
+        if (item->type() == MD::ItemType::Heading) {
+            auto *heading = static_cast<MD::Heading *>(item.get());
+            QString line = lines.value(heading->startLine());
+            const auto found = mark.match(line);
+            // (The label is the first "{#" of the line.)
+            if (heading->originalLabel().isEmpty() || !found.hasMatch() || line.indexOf(u"{#"_s) != found.capturedEnd() - 2) {
+                continue;
+            }
+            if (const auto text = Callouts::titleItem(line.remove(before).remove(closing)).dynamicCast<MD::Paragraph>()) {
+                heading->setText(text);
+                heading->setOriginalLabel({});
+                heading->setLabel({});
+            }
+        } else if (auto *inner = dynamic_cast<MD::Block *>(item.get()); inner && item->type() != MD::ItemType::Paragraph) {
+            keepHeadingMarks(inner, lines);
+        }
+    }
+}
+
+void TreeItem::keepAsWritten(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
     if (doc && markdown.contains(u"$$"_s)) {
         keepFormulaLines(doc.get(), markdown.split(u'\n'));
+    }
+    if (doc && markdown.contains(u"}{#"_s)) {
+        keepHeadingMarks(doc.get(), markdown.split(u'\n'));
     }
 }
 
 void TreeItem::groupSpecialBlocks(const QSharedPointer<MD::Document> &doc, const QString &markdown)
 {
-    keepFormulas(doc, markdown);
+    keepAsWritten(doc, markdown);
     groupTodoBlocks(doc, markdown);
     groupDatabases(doc, markdown);
     groupActions(doc, markdown);

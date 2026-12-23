@@ -123,8 +123,8 @@ EditPage {
     Component.onCompleted: if (visible) EditorActions.reviewPage = root
     readonly property var reviewPanel: root.mainContentItem ? root.mainContentItem.reviewPanel : null
 
-    function suggestingHint(): void {
-        applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Suggesting mode: whole blocks are not deleted. Select their text and press Delete to suggest deleting it."));
+    function suggestingHint(text: string): void {
+        applicationWindow().showPassiveNotification(text || KI18n.i18nc("@info", "Suggesting mode: whole blocks are not deleted. Select their text and press Delete to suggest deleting it."));
     }
 
     function startReview(kind: string): void {

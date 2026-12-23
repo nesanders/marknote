@@ -684,6 +684,15 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
     }
     while (block) {
         const auto data = block->data();
+        if (block->type() == MDOptions::ElementType::Table) {
+            // Its first cell, or its last.
+            const bool last = cursorPos == -1;
+            requestFocusOnTable(block,
+                                last ? data.value(u"rowCount"_s).toInt() - 1 : 0,
+                                last ? data.value(u"columnCount"_s).toInt() - 1 : 0,
+                                last ? -1 : 0);
+            return;
+        }
         // A to-do block takes the caret into its items (-1: its "Add item" field).
         if (data.contains(u"md"_s) || data.contains(u"text"_s) || block->type() == MDOptions::ElementType::Todo) {
             break;

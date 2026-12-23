@@ -47,6 +47,12 @@ Rules:
 - A marker without an id is a suggestion or highlight of its own. It can be
   accepted or rejected, but has no author or thread.
 
+- In a heading an id is no label of the heading (`# Title {#label}`), which a
+  Markdown parser may take it for: the desktop app reads such headings again.
+- In suggesting mode, code cannot be marked. Where all of a piece of inline code
+  is deleted along with text around it, the marks go around it; a part of it is
+  edited directly, and code blocks are not changed on the desktop.
+
 Anything that breaks these rules is ordinary text.
 
 ## The review data

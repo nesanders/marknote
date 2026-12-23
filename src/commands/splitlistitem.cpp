@@ -46,6 +46,7 @@ void SplitListItemCommand::undo()
     }
 
     m_model->insertItem(m_parent, m_row, m_originalBlock);
+    m_model->updateListNumbers(m_parent->parent(), false);
 
     m_model->requestFocus(m_originalBlock, m_splitIndex);
 }

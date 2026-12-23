@@ -244,6 +244,56 @@ Item {
             }
         }
 
+        /// Suggesting mode: the edit "replace [from, to) with insert" becomes suggestions, as in text (BlockText.suggestReplace).
+        function suggestReplace(from: int, to: int, insert: string, forward: bool): void {
+            const r = ReviewHelper.suggestInBlock(textEdit.text, root.model.reviewData(), from, to, insert, forward);
+            if (!r.ok) {
+                return;
+            }
+            textEdit.text = r.text;
+            textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
+            if (r.newId.length > 0) {
+                root.model.addPendingSuggestion(r.newId, r.author, r.time);
+            }
+        }
+        /// The keys suggesting mode takes over; true when handled.
+        function handleSuggesting(event): bool {
+            if (!EditorActions.suggesting) {
+                return false;
+            }
+            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+            const a = textEdit.selectionStart;
+            const b = textEdit.selectionEnd;
+            const pos = textEdit.cursorPosition;
+            if (event.matches(StandardKey.Paste)) {
+                const text = ReviewHelper.clipboardText().replace(/\s*\n\s*/g, " ");
+                if (text.length > 0) suggestReplace(a, b, text, false);
+                return true;
+            }
+            if (event.matches(StandardKey.Cut)) {
+                textEdit.copy();
+                if (a !== b) suggestReplace(a, b, "", false);
+                return true;
+            }
+            if (event.key === Qt.Key_Backspace) {
+                const word = /\S*\s*$/.exec(textEdit.text.slice(0, pos))[0].length;
+                if (a !== b) suggestReplace(a, b, "", false);
+                else if (pos > 0) suggestReplace(ctrl ? pos - Math.max(1, word) : pos - 1, pos, "", false);
+                return true;
+            }
+            if (event.key === Qt.Key_Delete) {
+                const word = /^\s*\S*/.exec(textEdit.text.slice(pos))[0].length;
+                if (a !== b) suggestReplace(a, b, "", true);
+                else if (pos < textEdit.length) suggestReplace(pos, ctrl ? pos + Math.max(1, word) : pos + 1, "", true);
+                return true;
+            }
+            if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+                suggestReplace(a, b, event.text, false);
+                return true;
+            }
+            return false;
+        }
+
         Keys.onPressed: (event) => {
             EditorActions.noteKey(event);
             if (EditorActions.handleKeyEvent(event)) {
@@ -257,6 +307,11 @@ Item {
                 model.clearFocus();
                 model.clearSelection();
                 textEdit.focus = false;
+                event.accepted = true;
+                return;
+            }
+
+            if (textEdit.handleSuggesting(event)) {
                 event.accepted = true;
                 return;
             }

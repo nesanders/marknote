@@ -926,6 +926,23 @@
       }
     },
     {
+      "name": "all of a piece of code in the selection is suggested with it",
+      "input": "Say `x y` now.\n",
+      "from": 1,
+      "to": 11,
+      "insert": "",
+      "opts": {
+        "author": "Ann",
+        "time": "t",
+        "id": "s9",
+        "dir": "backward"
+      },
+      "expected": {
+        "text": "S{--ay `x y` n--}{#s9}ow.\n\n<!-- marknote-review {\"suggestions\":{\"s9\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+        "cursor": 1
+      }
+    },
+    {
       "name": "a selection over several lines",
       "input": "one two\nthree four\n",
       "from": 4,
