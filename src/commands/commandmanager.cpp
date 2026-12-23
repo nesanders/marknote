@@ -1323,6 +1323,11 @@ void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targe
     for (TreeItem *m : top) {
         TreeItem *parent = prev ? prev->parent() : targetParent;
         int index = prev ? prev->row() + 1 : targetIndex;
+        if (prev && parent->type() == MDOptions::ElementType::List && parent != targetParent && m->type() != MDOptions::ElementType::ListItem) {
+            // Text after items that got a list of their own: below that.
+            index = parent->row() + 1;
+            parent = parent->parent();
+        }
         if (isValidMove(m, parent, index)) {
             pushCommand(new MoveBlockCommand(m, parent, index, m_model));
         }
@@ -1778,21 +1783,25 @@ bool CommandManager::autoTransform(TreeItem *block, const QString &text, int cur
 
 int CommandManager::getCursorInMdString(const QString &rawString, const QString &mdString, int index)
 {
-    int mdIndex = 0;
-    QString cleanedMdString = mdString;
-    cleanedMdString.replace(QRegularExpression(u"(\\r\\n|\\n|\\r)"_s), u" "_s);
-
-    int limit = qMin(index, static_cast<int>(rawString.length()));
-
-    for (int rawIndex = 0; rawIndex < limit; rawIndex++) {
-        while (mdIndex < cleanedMdString.length() && rawString.at(rawIndex) != cleanedMdString.at(mdIndex)) {
+    const auto isLineEnd = [](QChar c) {
+        return c == u'\n' || c == QChar::LineSeparator || c == QChar::ParagraphSeparator;
+    };
+    qsizetype mdIndex = 0;
+    const qsizetype limit = std::min<qsizetype>(index, rawString.length());
+    for (qsizetype rawIndex = 0; rawIndex < limit; rawIndex++) {
+        const QChar c = rawString.at(rawIndex);
+        if (isLineEnd(c)) {
+            // On to the next line, whatever makes the break ("  " or "\\" before it).
+            const qsizetype end = mdString.indexOf(u'\n', mdIndex);
+            mdIndex = end < 0 ? mdIndex : end + 1;
+            continue;
+        }
+        while (mdIndex < mdString.length() && c != mdString.at(mdIndex) && !(c == u' ' && isLineEnd(mdString.at(mdIndex)))) {
             mdIndex++;
         }
-
         mdIndex++;
     }
-
-    return qMin(mdIndex, static_cast<int>(cleanedMdString.length()));
+    return int(std::min<qsizetype>(mdIndex, mdString.length()));
 }
 
 void CommandManager::handleLink(const QString &linkString)

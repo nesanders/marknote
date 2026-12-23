@@ -287,6 +287,7 @@ Item {
             color: root.color
             selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
 
+            DragOutOfText {}
 
             MouseArea {
                 anchors.fill: parent

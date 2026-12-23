@@ -44,6 +44,7 @@ Item {
     function leaveText(): void {
         richDocumentHandler.treeModel.clearFocus();
         root.forceActiveFocus();
+        typeAhead.giveUp();
     }
     function selectAllBlocks(includeTitle: bool): void {
         root.leaveText();
@@ -191,24 +192,6 @@ Item {
             event.accepted = true;
             return;
         }
-        if (root.kbAnchor < 0) {
-            // A selection made with the mouse: extend it from its ends.
-            const sel = m.selectedIndices;
-            if (sel.length === 0) {
-                // Items of a list: a plain arrow ends the selection at its start or end.
-                const back = event.key === Qt.Key_Up || event.key === Qt.Key_Left;
-                if (!shift && !ctrl && (back || event.key === Qt.Key_Down || event.key === Qt.Key_Right)) {
-                    const blocks = m.selectedBlocks();
-                    m.clearSelection();
-                    m.requestFocus(blocks[back ? 0 : blocks.length - 1], back ? 0 : -1);
-                    event.accepted = true;
-                }
-                return;
-            }
-            root.kbAnchor = Math.min(...sel);
-            root.kbCursor = Math.max(...sel);
-            root.kbAnchorBlock = null;
-        }
         const last = m.topLevelCount() - 1;
         let delta = 0;
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) delta = -1;
@@ -217,7 +200,25 @@ Item {
         else if (event.key === Qt.Key_PageDown) delta = root.pageRows;
         else if (event.key === Qt.Key_Home && ctrl) delta = -last - 1;
         else if (event.key === Qt.Key_End && ctrl) delta = last + 1;
-        if (delta !== 0 && shift) {
+        if (delta === 0) {
+            return;
+        }
+        if (root.kbAnchor < 0) {
+            // A selection made with the mouse: extend it from its ends.
+            const blocks = m.selectedBlocks();
+            if (m.selectedIndices.length < blocks.length && !shift && !ctrl) {
+                // Items of a list: a plain arrow ends the selection at its start or end.
+                m.clearSelection();
+                m.requestFocus(blocks[delta < 0 ? 0 : blocks.length - 1], delta < 0 ? 0 : -1);
+                event.accepted = true;
+                return;
+            }
+            const rows = blocks.map((block) => m.topLevelRow(block));
+            root.kbAnchor = Math.min(...rows);
+            root.kbCursor = Math.max(...rows);
+            root.kbAnchorBlock = null;
+        }
+        if (shift) {
             const next = Math.max(0, Math.min(last, root.kbCursor + delta));
             if (next === root.kbAnchor && root.kbCursor !== root.kbAnchor && root.kbAnchorBlock) {
                 // Back to where it started: the caret goes back in there.
@@ -233,7 +234,7 @@ Item {
             event.accepted = true;
             return;
         }
-        if (delta !== 0 && !shift && !ctrl) {
+        if (!ctrl) {
             // A plain arrow ends the selection at its start or end.
             const a = Math.min(root.kbAnchor, root.kbCursor);
             const b = Math.max(root.kbAnchor, root.kbCursor);
@@ -257,6 +258,7 @@ Item {
         function onHasSelectionChanged() {
             if (!richDocumentHandler.treeModel.hasSelection) {
                 root.kbAnchor = -1;
+                root.selectionPress = Qt.point(-1, -1);
             }
         }
     }
@@ -332,49 +334,52 @@ Item {
     property real selectionCurrentContentY: 0
     property bool isSelecting: false
     
-    property int selectionStartIndex: -1
-    property int selectionCurrentIndex: -1
+    property var selectionStartBlock: null
+    property point selectionPress: Qt.point(-1, -1) ///< where the button went down there, if dragOutOfText() found it
 
-    function getIndexAtContentY(yPos) {
-        let children = blockListView.contentItem.children;
-        let closestIndex = -1;
-        let minDistance = Infinity;
-        
-        for (let i = 0; i < children.length; ++i) {
-            let child = children[i];
-            if (child.index !== undefined) {
-                if (yPos >= child.y && yPos <= child.y + child.height) {
-                    return child.index;
-                }
-                
-                let distToTop = Math.abs(yPos - child.y);
-                let distToBottom = Math.abs(yPos - (child.y + child.height));
-                let dist = Math.min(distToTop, distToBottom);
-                
-                if (dist < minDistance) {
-                    minDistance = dist;
-                    closestIndex = child.index;
-                }
+    /// Where a point of the window is in the content of the list of blocks.
+    function contentPoint(scenePoint: point): point {
+        return blockListView.contentItem.mapFromItem(null, scenePoint.x, scenePoint.y);
+    }
+    /// The delegate at a height in the content of a list of blocks, or the nearest one.
+    function delegateAt(view: ListView, contentY: real): Item {
+        let nearest = null;
+        let distance = Infinity;
+        for (const child of view.contentItem.children) {
+            if (child.block === undefined || child.block === null || !child.visible) {
+                continue;
+            }
+            const away = Math.max(child.y - contentY, contentY - child.y - child.height, 0);
+            if (away < distance) {
+                distance = away;
+                nearest = child;
             }
         }
-        return closestIndex;
+        return nearest;
+    }
+    function getIndexAtContentY(contentY: real): int {
+        return root.delegateAt(blockListView, contentY)?.index ?? -1;
+    }
+    /// The innermost block there: in a list, the item's text.
+    function blockAtContentY(contentY: real): var {
+        let found = root.delegateAt(blockListView, contentY);
+        while (found?.childView && !found.block.folded) {
+            const inner = root.delegateAt(found.childView, found.childView.contentItem.mapFromItem(blockListView.contentItem, 0, contentY).y);
+            if (!inner) {
+                break;
+            }
+            found = inner;
+        }
+        return found?.block ?? null;
     }
 
     function updateSelection() {
         if (!isSelecting) return;
-        
-        selectionCurrentIndex = getIndexAtContentY(selectionCurrentContentY);
-        
-        if (selectionStartIndex !== -1 && selectionCurrentIndex !== -1) {
-            let start = Math.min(selectionStartIndex, selectionCurrentIndex);
-            let end = Math.max(selectionStartIndex, selectionCurrentIndex);
-            
-            let newSelected = [];
-            for (let i = start; i <= end; ++i) {
-                newSelected.push(i);
-            }
-            richDocumentHandler.treeModel.selectedIndices = newSelected;
+
+        if (!CommandManager.isInNote(root.selectionStartBlock)) { // (a sync may put others in its place)
+            root.selectionStartBlock = root.blockAtContentY(root.selectionStartContentY);
         }
+        richDocumentHandler.treeModel.selectBetween(root.selectionStartBlock, root.blockAtContentY(root.selectionCurrentContentY));
     }
 
     MouseArea {
@@ -427,10 +432,27 @@ Item {
                 
                 if (newContentY !== blockListView.contentY) {
                     blockListView.contentY = newContentY;
-                    root.selectionCurrentContentY = localY + blockListView.contentY;
+                    root.selectionCurrentContentY = root.contentPoint(selectionDragHandler.centroid.scenePosition).y;
                     root.updateSelection();
                 }
             }
+        }
+    }
+
+    /// A drag that started in the text being edited (DragOutOfText) is in another block now: it selects blocks
+    /// from here on. (Without the field, the handler below has the mouse.)
+    function dragOutOfText(scenePress: point, scenePoint: point): void {
+        const press = root.contentPoint(scenePress).y;
+        const now = root.contentPoint(scenePoint).y;
+        // (Not yet when the mouse only strays a little from the line.)
+        const slack = Math.min(Math.abs(now - press), Kirigami.Units.gridUnit * 0.4);
+        const from = root.blockAtContentY(press);
+        const to = root.blockAtContentY(now);
+        if (from !== to && from !== root.blockAtContentY(now > press ? now - slack : now + slack)) {
+            root.leaveText();
+            root.selectionStartBlock = from;
+            root.selectionPress = scenePress;
+            richDocumentHandler.treeModel.selectBetween(from, to);
         }
     }
 
@@ -439,21 +461,22 @@ Item {
         target: null
         onActiveChanged: {
             if (active) {
-                if (richDocumentHandler && richDocumentHandler.treeModel) {
-                    richDocumentHandler.treeModel.clearFocus();
+                // From where the button went down (the mouse is further already), as it was then: what
+                // is below moves up or down a little when the text being edited is left.
+                const outOfText = root.selectionPress.x >= 0; // (dragOutOfText saw it, this did not)
+                const press = root.contentPoint(outOfText ? root.selectionPress : centroid.scenePressPosition);
+                if (!outOfText) {
+                    root.selectionStartBlock = root.blockAtContentY(press.y);
                 }
-                root.forceActiveFocus();
-
+                root.leaveText();
+                const now = root.contentPoint(centroid.scenePosition);
+                root.selectionStartContentX = press.x;
+                root.selectionStartContentY = press.y;
+                root.selectionCurrentContentX = now.x;
+                root.selectionCurrentContentY = now.y;
                 root.isSelecting = true;
-                root.selectionStartContentX = centroid.position.x - blockListView.x + blockListView.contentX;
-                root.selectionStartContentY = centroid.position.y - blockListView.y + blockListView.contentY;
-                root.selectionCurrentContentX = centroid.position.x - blockListView.x + blockListView.contentX;
-                root.selectionCurrentContentY = centroid.position.y - blockListView.y + blockListView.contentY;
-                
-                root.selectionStartIndex = root.getIndexAtContentY(root.selectionStartContentY);
-                root.selectionCurrentIndex = root.selectionStartIndex;
-                
                 blockListView.interactive = false;
+                root.updateSelection();
             } else {
                 root.isSelecting = false;
                 blockListView.interactive = true;
@@ -461,17 +484,19 @@ Item {
         }
         onCentroidChanged: {
             if (active) {
-                root.selectionCurrentContentX = centroid.position.x - blockListView.x + blockListView.contentX;
-                root.selectionCurrentContentY = centroid.position.y - blockListView.y + blockListView.contentY;
+                const now = root.contentPoint(centroid.scenePosition);
+                root.selectionCurrentContentX = now.x;
+                root.selectionCurrentContentY = now.y;
                 root.updateSelection();
             }
         }
     }
 
     Rectangle {
+        parent: blockListView.contentItem
         visible: root.isSelecting
-        x: Math.min(root.selectionStartContentX, root.selectionCurrentContentX) - blockListView.contentX + blockListView.x
-        y: Math.min(root.selectionStartContentY, root.selectionCurrentContentY) - blockListView.contentY + blockListView.y
+        x: Math.min(root.selectionStartContentX, root.selectionCurrentContentX)
+        y: Math.min(root.selectionStartContentY, root.selectionCurrentContentY)
         width: Math.abs(root.selectionCurrentContentX - root.selectionStartContentX)
         height: Math.abs(root.selectionCurrentContentY - root.selectionStartContentY)
         color: Qt.alpha(Kirigami.Theme.highlightColor, 0.3)
@@ -490,8 +515,7 @@ Item {
             if (!drop.hasUrls || !richDocumentHandler.treeModel) {
                 return;
             }
-            const contentY = drop.y - blockListView.y + blockListView.contentY;
-            let index = root.getIndexAtContentY(contentY);
+            let index = root.getIndexAtContentY(root.contentPoint(root.mapToItem(null, drop.x, drop.y)).y);
             let item = index >= 0 ? blockListView.itemAtIndex(index) : null;
             if (!item && blockListView.count > 0) {
                 item = blockListView.itemAtIndex(blockListView.count - 1);

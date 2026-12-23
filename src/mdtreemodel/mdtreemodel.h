@@ -112,6 +112,9 @@ public:
     /// Shift+click on a block's handle: selects the items from the selection's
     /// first one to this one (list items: whole items, same list).
     Q_INVOKABLE void extendSelection(TreeItem *block);
+    /// A drag with the mouse: selects what is between two blocks, them included. Of a list, quote or callout
+    /// that is only partly in between, those of its items or blocks that are.
+    Q_INVOKABLE void selectBetween(TreeItem *from, TreeItem *to);
     /// Ctrl+click on a block's handle: adds it to the selection or takes it out.
     Q_INVOKABLE void toggleSelection(TreeItem *block);
     /// Whether the block, or a block holding it (its list item), is selected.

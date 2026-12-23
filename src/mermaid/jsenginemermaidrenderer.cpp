@@ -252,7 +252,8 @@ MermaidRenderResult JsEngineMermaidRenderer::renderSync(const MermaidRenderReque
     QEventLoop loop;
     renderAsync(request, [&syncResult, &loop](const MermaidRenderResult &res) {
         syncResult = res;
-        loop.quit();
+        // (Posted: from the worker's thread it may come before exec(), which would then wait forever.)
+        QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
     });
     loop.exec();
     return syncResult;

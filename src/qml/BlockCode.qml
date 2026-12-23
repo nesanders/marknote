@@ -127,6 +127,7 @@ BlockTemplate {
             TextArea {
                 id: codeText
                 text: blockData.text
+                DragOutOfText {}
                 // (Suggesting: there are no suggestions in code, and it is not changed without one.)
                 readOnly: EditorActions.viewing || EditorActions.suggesting
                 font.family: Kirigami.Theme.fixedWidthFont.family

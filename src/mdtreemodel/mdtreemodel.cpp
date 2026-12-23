@@ -711,6 +711,7 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
         cursorPos = data.value(data.contains(u"text"_s) ? u"text"_s : u"md"_s).toString().length();
     }
 
+    clearSelection(); // (an undo with blocks selected brings the caret back)
     setFocusedBlock(block, cursorPos);
     Q_EMIT focusRequested(block, cursorPos);
 }
@@ -752,6 +753,7 @@ void MDTreeModel::requestFocusOnTable(TreeItem *block, int row, int column, int 
         }
     }
 
+    clearSelection();
     setFocusedBlockToTable(block, row, column, cursorPos);
     Q_EMIT focusRequestedOnTable(block, row, column, cursorPos);
 }
@@ -887,6 +889,94 @@ void MDTreeModel::extendSelection(TreeItem *block)
     }
     const bool hadSelection = hasSelection();
     m_selectedBlocksList = next;
+    Q_EMIT selectedIndicesChanged();
+    Q_EMIT selectedBlocksChanged();
+    if (hadSelection != hasSelection()) {
+        Q_EMIT hasSelectionChanged();
+    }
+}
+
+// What a block is the first line of: a list item, or the callout or toggle it is the title of.
+static TreeItem *begunBy(TreeItem *block)
+{
+    for (;;) {
+        TreeItem *whole = block->isCalloutTitle() ? block->parent() : wholeItem(block);
+        if (whole == block) {
+            return block;
+        }
+        block = whole;
+    }
+}
+
+// The child of a block that is, or holds, one further in.
+static TreeItem *childWith(const TreeItem *block, TreeItem *inner)
+{
+    while (inner->parent() != block) {
+        inner = inner->parent();
+    }
+    return inner;
+}
+
+// Adds the blocks in @p holder from @p first (none: its start) to @p last (none: its end). Returns whether that is all.
+static bool takeBetween(TreeItem *holder, TreeItem *first, TreeItem *last, QList<TreeItem *> &taken)
+{
+    const qsizetype before = taken.size();
+    const int from = first ? childWith(holder, first)->row() : 0;
+    const int to = last ? childWith(holder, last)->row() : holder->childCount() - 1;
+    bool all = from == 0 && to == holder->childCount() - 1;
+    for (int i = from; i <= to; ++i) {
+        TreeItem *child = holder->child(i);
+        if (child->type() == MDOptions::ElementType::Review || child->type() == MDOptions::ElementType::Anchor) {
+            continue;
+        }
+        TreeItem *firstIn = first && first->isDescendantOf(child) ? first : nullptr;
+        TreeItem *lastIn = last && last->isDescendantOf(child) ? last : nullptr;
+        // (An item goes with what is under it, once its own line is in between.)
+        const bool begins = child->childCount() > 0 && begunBy(child->child(0)) != child->child(0);
+        if ((!firstIn && !lastIn) || (!firstIn && begins)) {
+            taken.append(child);
+        } else if (!takeBetween(child, firstIn, lastIn, taken)) {
+            all = false;
+        }
+    }
+    const bool listOrQuote = holder->type() == MDOptions::ElementType::List || holder->type() == MDOptions::ElementType::Blockquote;
+    if (all && listOrQuote) {
+        taken.remove(before, taken.size() - before);
+        taken.append(holder);
+    }
+    return all;
+}
+
+void MDTreeModel::selectBetween(TreeItem *from, TreeItem *to)
+{
+    TreeItem *root = m_rootItem.get();
+    if (!from || !to || !root || !from->isDescendantOf(root) || !to->isDescendantOf(root)) {
+        return;
+    }
+    from = begunBy(from);
+    to = begunBy(to);
+    if (from->isDescendantOf(to)) {
+        from = to;
+    } else if (to->isDescendantOf(from)) {
+        to = from;
+    }
+    const auto place = [](TreeItem *block) {
+        QList<int> rows;
+        for (; block->parent(); block = block->parent()) {
+            rows.prepend(block->row());
+        }
+        return rows;
+    };
+    if (place(to) < place(from)) {
+        std::swap(from, to);
+    }
+    QList<TreeItem *> between;
+    takeBetween(root, from, to, between);
+    if (between == m_selectedBlocksList) {
+        return;
+    }
+    const bool hadSelection = hasSelection();
+    m_selectedBlocksList = between;
     Q_EMIT selectedIndicesChanged();
     Q_EMIT selectedBlocksChanged();
     if (hadSelection != hasSelection()) {
@@ -1044,10 +1134,28 @@ QString MDTreeModel::markdownOf(const QList<TreeItem *> &blocks) const
         return place.first;
     });
 
+    // Whether items next to each other in the selection go in one list: those of a list, and of the lists in it.
+    const auto together = [](TreeItem *item, TreeItem *next) {
+        const auto outermost = [](TreeItem *at) {
+            TreeItem *list = nullptr;
+            for (; at; at = at->parent()) {
+                if (at->type() == MDOptions::ElementType::List) {
+                    list = at;
+                }
+            }
+            return list;
+        };
+        const auto kind = [](TreeItem *at) {
+            const auto listItem = at->itemAs<MD::ListItem>();
+            return listItem ? listItem->listType() : MD::ListItem::Unordered;
+        };
+        return item->parent() == next->parent() || (outermost(item) == outermost(next) && kind(item) == kind(next));
+    };
+
     QString markdown;
     m_rootItem->withUnparsedApplied([&]() {
         auto doc = QSharedPointer<MD::Document>::create();
-        TreeItem *listOfLast = nullptr;
+        TreeItem *lastItem = nullptr;
         for (const auto &[place, block] : std::as_const(places)) {
             TreeItem *parent = block->parent();
             const auto holder = parent->itemAs<MD::Block>();
@@ -1058,7 +1166,7 @@ QString MDTreeModel::markdownOf(const QList<TreeItem *> &blocks) const
             const auto list = parent->itemAs<MD::List>();
             if (!list) {
                 doc->appendItem(item);
-            } else if (parent == listOfLast) {
+            } else if (lastItem && together(lastItem, block)) {
                 doc->items().last().staticCast<MD::List>()->appendItem(item);
             } else {
                 // Items of a list: a list of them.
@@ -1067,7 +1175,7 @@ QString MDTreeModel::markdownOf(const QList<TreeItem *> &blocks) const
                 some->appendItem(item);
                 doc->appendItem(some);
             }
-            listOfLast = list ? parent : nullptr;
+            lastItem = list ? block : nullptr;
         }
         QTextStream stream(&markdown);
         MD::SerialiseHelper helper;

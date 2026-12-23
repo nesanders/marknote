@@ -84,5 +84,6 @@ void SplitListItemCommand::redo()
     }
 
     m_model->insertItem(m_parent->parent(), m_parent->row() + 1, m_removedList);
+    m_model->updateListNumbers(m_parent->parent(), false);
     m_model->requestFocus(m_rightBlocks.first(), 0);
 }

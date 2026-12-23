@@ -33,6 +33,8 @@ public:
 
     /// The focus is about to go to @p block's editor.
     Q_INVOKABLE void hold(QObject *block);
+    /// No editor is waited for any more (blocks are selected instead): the keys mean what they always do.
+    Q_INVOKABLE void giveUp();
     /// How many keys wait for an editor.
     int held() const
     {
@@ -50,7 +52,6 @@ private:
     bool editorHasFocus() const;
     void focusMoved();
     void sendNext();
-    void giveUp();
 
     QPointer<QQuickWindow> m_window;
     QPointer<QObject> m_block;

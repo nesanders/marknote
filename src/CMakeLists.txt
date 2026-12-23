@@ -111,6 +111,7 @@ ecm_add_qml_module(marknote_static
         qml/BlockCode.qml
         qml/BlockTable.qml
         qml/BlockText.qml
+        qml/DragOutOfText.qml
         qml/SpellUnderlines.qml
         qml/BlockTableCell.qml
         qml/BlockTodo.qml

@@ -161,6 +161,7 @@ Item {
     TextArea {
         id: textEdit
 
+        DragOutOfText {}
         text: root.md
         readOnly: EditorActions.viewing
         anchors.fill: parent
