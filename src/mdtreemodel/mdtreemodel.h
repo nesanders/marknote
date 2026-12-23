@@ -124,6 +124,8 @@ public:
     Q_INVOKABLE int topLevelCount() const;
     /// The first (or last) text block inside top-level row @p row, to put the caret in.
     Q_INVOKABLE TreeItem *edgeBlockOfRow(int row, bool last) const;
+    /// The first or last block with text in a block (itself, if it has text).
+    static TreeItem *edgeTextOf(TreeItem *item, bool last);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void clearFocus();
 
@@ -150,6 +152,14 @@ public:
     Q_INVOKABLE void flushReviewSelection();
     /// Text typed in the last moments, not in the model yet, goes in (editsFlushRequested).
     void flushEdits();
+    /// The Markdown of blocks as they are now (what was typed in them and is not parsed yet, too), in the
+    /// order of the note. Blocks in others among them, or no longer in the note, are left out.
+    QString markdownOf(const QList<TreeItem *> &blocks) const;
+    /// Puts what @p with holds (text of the same kind) in @p block, and the other way round: the block stays,
+    /// and so does what points at it (a selection, a menu, its text field).
+    void swapText(TreeItem *block, TreeItem *with);
+    /// Another block is in the place of a selected one.
+    void replaceSelected(TreeItem *old, const QList<TreeItem *> &now);
     QStringList resolvedComments() const;
     /// The review data line's text (empty when the note has none).
     Q_INVOKABLE QString reviewData() const;

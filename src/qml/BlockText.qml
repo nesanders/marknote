@@ -560,7 +560,7 @@ Item {
                             delta = (event.key === Qt.Key_PageUp ? -1 : 1) * p.pageRows;
                         }
                         flushTimer();
-                        return p.extendBlockSelection(root.block, pos, delta, !textEdit.lastSavedTextParsed);
+                        return p.extendBlockSelection(root.block, pos, delta);
                     }
                     p = p.parent;
                 }
@@ -620,6 +620,16 @@ Item {
                     const t = ReviewHelper.clipboardText();
                     if (t.length > 0) suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, t, false);
                     return;
+                }
+                // Blocks copied from a note go in as blocks, not as their Markdown.
+                const blocks = ReviewHelper.clipboardText();
+                if (CommandManager.isCopiedBlocks(blocks)) {
+                    const a = textEdit.selectionStart;
+                    const b = textEdit.selectionEnd;
+                    flushTimer();
+                    if (CommandManager.pasteBlocks(root.block, textEdit.text.slice(0, a), textEdit.text.slice(b), blocks)) {
+                        return;
+                    }
                 }
                 if (textEdit.hasMarkers) {
                     const c = ReviewHelper.clipboardText();
@@ -1011,10 +1021,8 @@ Item {
                     // (A heading's text first, without its "## ": typing over that keeps the heading.)
                     const mark = textEdit.markLength();
                     if (textEdit.length <= mark || textEdit.selectionEnd - textEdit.selectionStart >= textEdit.length - mark) {
-                        model.clearFocus();
-                        model.selectAll(root.isTitle); // from the title itself, all of it
-                        textEdit.focus = false;
                         event.accepted = true;
+                        EditorActions.viewOf(root)?.selectAllBlocks(root.isTitle); // from the title itself, all of it
                         return;
                     }
                     textEdit.select(mark, textEdit.length);
@@ -1187,7 +1195,7 @@ Item {
                     flushTimer();
                 
                     // (Typed here, or in a field this block had before; never after an undo, which could not be redone then.)
-                    if (!textEdit.gone() && (!lastSavedTextParsed || root.block.hasUnparsedMarkdown()) && !CommandManager.canRedo) {
+                    if (!textEdit.gone() && root.block.hasUnparsedMarkdown() && !CommandManager.canRedo) {
                         CommandManager.parseBlock(root.block, textEdit.text);
                         lastSavedTextParsed = true;
                     }

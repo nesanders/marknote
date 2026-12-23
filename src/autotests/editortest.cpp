@@ -15,6 +15,7 @@
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
 #include <QApplication>
+#include <QClipboard>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -209,7 +210,7 @@ class EditorTest : public QObject
         const int start = at->property("selectionStart").toInt();
         const int end = at->property("selectionEnd").toInt();
         const int caret = at->property("cursorPosition").toInt();
-        if (block->type() == MDOptions::ElementType::Table || !model()->setReviewSelection(block, at->property("text").toString(), start, end)) {
+        if (block->type() == MDOptions::ElementType::Table || block->type() == MDOptions::ElementType::Todo || !model()->setReviewSelection(block, at->property("text").toString(), start, end)) {
             return trimmed(note) + u"\n(caret in: "_s + at->property("text").toString() + u")"_s;
         }
         const QVariantMap sel = model()->reviewSelection();
@@ -267,6 +268,40 @@ class EditorTest : public QObject
             QVERIFY2(!at.isNull(), qPrintable(step));
             QTest::mouseClick(m_window, Qt::LeftButton, {}, at.toPoint());
             settle();
+            return;
+        }
+        if (step.startsWith(u"handle "_s) || step.startsWith(u"shift+handle "_s)) { // the handle of a block (its menu is closed again)
+            const bool shift = step.startsWith(u"shift+"_s);
+            const QPointF at = placeOf(step.section(u' ', 1));
+            QVERIFY2(!at.isNull(), qPrintable(step));
+            QTest::mouseMove(m_window, at.toPoint());
+            settle(20);
+            QQuickItem *handle = nullptr;
+            const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+                if (!item->isVisible()) {
+                    return;
+                }
+                if (item->objectName() == u"blockHandle"_s && std::abs(item->mapToScene(QPointF(0, item->height() / 2)).y() - at.y()) < 12) {
+                    handle = item;
+                }
+                for (QQuickItem *child : item->childItems()) {
+                    find(child);
+                }
+            };
+            find(m_window->contentItem());
+            QVERIFY2(handle, qPrintable(step));
+            const QPoint on = handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2)).toPoint();
+            QTest::mouseMove(m_window, on);
+            settle();
+            QTest::mouseClick(m_window, Qt::LeftButton, shift ? Qt::ShiftModifier : Qt::NoModifier, on);
+            settle();
+            if (!shift) {
+                auto *menu = view()->property("globalBlockContextMenu").value<QObject *>();
+                QTRY_VERIFY(menu->property("opened").toBool());
+                QMetaObject::invokeMethod(menu, "close");
+                QTRY_VERIFY(!menu->property("visible").toBool());
+                settle();
+            }
             return;
         }
         Qt::KeyboardModifiers mods;
@@ -398,6 +433,7 @@ class EditorTest : public QObject
     {
         model()->clearSelection();
         model()->clearFocus();
+        QGuiApplication::clipboard()->setText(u"pasted"_s);
         model()->setDocument(TreeItem::parseMarkdown(note, QString()));
         auto *typeAhead = m_window->findChild<TypeAhead *>();
         typeAhead->setWindow(nullptr); // (what an earlier try left there)
@@ -421,6 +457,12 @@ class EditorTest : public QObject
             const bool couldUndo = m_manager.canUndo();
             const bool couldRedo = m_manager.canRedo();
             const bool caret = field() && !blocks;
+            // What is copied is what the note says there.
+            if (blocks && !canonical(was).contains(canonical(chosen))) {
+                return u"(copying gives other text)\n   note   %1\n   copied %2"_s.arg(oneLine(was), oneLine(chosen));
+            }
+            const QString chars = field() ? field()->property("selectedText").toString() : QString();
+            const QString clip = QGuiApplication::clipboard()->text();
             const QString typed = field() ? field()->property("text").toString() : QString();
             for (const QString &part : step.split(u", "_s)) {
                 press(part);
@@ -470,7 +512,21 @@ class EditorTest : public QObject
                 } else if (mapped && letters(chosen).isEmpty()) {
                     same(letters(now), letters(was), u"(the letters changed)"_s);
                 }
+            } else if (step == u"ctrl+V"_s) {
+                // (In code and in what is no text there is less, or the same letters as markup.)
+                if ((mapped || blocks) && !note.contains(u"{#"_s)) {
+                    const QString left = blocks ? QString() : letters(QString(before).remove(span));
+                    if (!blocks) {
+                        same(letters(now), letters(left + clip), u"(other letters than pasted)"_s);
+                    }
+                }
+            } else if (step == u"ctrl+X"_s) {
+                if (!blocks && mapped && !note.contains(u"{#"_s)) {
+                    same(letters(now), letters(QString(before).remove(span)), u"(other letters than cut)"_s);
+                }
             } else if (step == u"ctrl+Backspace"_s) {
+            } else if (step.contains(u"Return"_s) && !mapped && !chars.isEmpty()) {
+                // (Over a selection that cannot be told in the note.)
             } else if (step.contains(u"Return"_s)) {
                 same(letters(now), letters(selection.hasMatch() ? QString(before).remove(span) : was), u"(the letters changed)"_s);
             } else if (step.contains(u"Tab"_s)) {
@@ -733,9 +789,35 @@ ApplicationWindow {
         row("folded toggle: enter, undone", u"> [!toggle]- fol‸ded\n> hidden\n\nEnd"_s, u"Return, wait 600, ctrl+Z"_s, u"> [!toggle]- folded‸\n> hidden\n\nEnd"_s);
         // Several paragraphs in one field, before it is left: all of them are in the note.
         row("shift+enter in a heading", u"## One‸two\n\nEnd"_s, u"shift+Return"_s, u"## One\n\n‸two\n\nEnd"_s);
+        row("to-do: enter over a selection", u"Start‸\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s, u"Down, Home, shift+End, Return, type x, wait 700"_s,
+            u"Start\n\n<!-- marknote-todo -->\n- [ ] \n- [ ] x\n- [ ] call home\n(caret in: x)"_s);
+        row("to-do: enter within an item", u"Start‸\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s, u"Down, Home, Right, Right, Right, Return, type x, wait 700"_s,
+            u"Start\n\n<!-- marknote-todo -->\n- [ ] buy\n- [ ] xmilk\n- [ ] call home\n(caret in: xmilk)"_s);
         // Blanks alone.
         row("spaces over all of a line", u"One\n\n«Two»\n\nThree"_s, u"type  , click Three, wait 600"_s, u"One\n\n\n\nTh‸ree"_s);
         row("shift+enter over all of a line", u"One\n\n«Two»\n\nThree"_s, u"shift+Return, click Three"_s, u"One\n\n\n\nTh‸ree"_s);
+        // Copying and pasting blocks. What was typed last is not parsed yet after an undo, say.
+        const QString list = u"- one‸\n- three\n\nTarget\n\nEnd"_s;
+        const QString twice = u"- one\n- two\n- three\n\nTarget\n\n- one\n- two\n- three‸\n\nEnd"_s;
+        row("copy: a list, its item just typed", list, u"Return, type two, handle one, shift+handle three, ctrl+C, click Target, End, Return, ctrl+V"_s, twice);
+        row("copy: a list, after an undo", list, u"Return, type two, wait 600, type x, wait 600, ctrl+Z, handle one, shift+handle three, ctrl+C, click Target, End, Return, ctrl+V"_s, twice);
+        row("copy: a list, from the bottom up", list, u"Return, type two, handle three, shift+handle one, ctrl+C, click Target, End, Return, ctrl+V"_s, twice);
+        row("copy: a list, with the keyboard", u"- one\n- two\n\nTar‸get"_s, u"shift+Up, ctrl+C, click Target, End, Return, ctrl+V"_s, u"- one\n- two\n\nTarget\n\n- one\n- two\n\nTarget‸"_s);
+        row("copy: a paragraph just typed", u"One‸\n\nTwo"_s, u"type x, handle One, ctrl+C, click Two, End, Return, ctrl+V"_s, u"Onex\n\nTwo\n\nOnex‸"_s);
+        row("copy: all, a line just typed", u"One‸\n\nTwo"_s, u"type x, ctrl+A, ctrl+A, ctrl+C, click Two, End, Return, ctrl+V"_s, u"Onex\n\nTwo\n\nOnex\n\nTwo‸"_s);
+        row("select all, a line just typed: backspace", u"One‸\n\nTwo"_s, u"type x, ctrl+A, ctrl+A, Backspace, type y"_s, u"y‸"_s);
+        row("paste blocks: at the end of a line", u"- one\n- two\n\nTarget‸"_s, u"handle one, shift+handle two, ctrl+C, click Target, End, ctrl+V"_s, u"- one\n- two\n\nTarget\n\n- one\n- two‸"_s);
+        row("paste blocks: within a line", u"One\n\nTwo\n\nTarget‸"_s, u"handle One, shift+handle Two, ctrl+C, click Target, ctrl+V"_s, u"One\n\nTwo\n\nTar\n\nOne\n\nTwo‸\n\nget"_s);
+        row("paste items: into an empty item", u"- one\n- two\n\nx\n\n1. three‸\n2. four"_s, u"handle one, shift+handle two, ctrl+C, click three, End, Return, ctrl+V"_s, u"- one\n- two\n\nx\n\n1. three\n2. one\n3. two‸\n4. four"_s);
+        row("paste items: within an item", u"- one\n- two\n\nx\n\n- thr‸ee"_s, u"handle one, shift+handle two, ctrl+C, click three, ctrl+V"_s, u"- one\n- two\n\nx\n\n- th\n- one\n- two‸\n- ree"_s);
+        row("paste items: undone", u"- one\n- two\n\nx\n\n- three‸"_s, u"handle one, shift+handle two, ctrl+C, click three, End, Return, ctrl+V, ctrl+Z"_s, u"- one\n- two\n\nx\n\n- three\n- ‸"_s);
+        row("paste over blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+C, handle Two, shift+handle Three, ctrl+V"_s, u"One\n\nOne‸"_s);
+        row("cut and paste blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+X, click Three, End, Return, ctrl+V"_s, u"Two\n\nThree\n\nOne‸"_s);
+        row("handle, then delete", u"One\n\nTwo\n\nThr‸ee"_s, u"handle One, Delete"_s, u"‸Two\n\nThree"_s);
+        row("handle of an item, then type", u"- one\n- two\n- three\n\nE‸nd"_s, u"handle two, type xy"_s, u"- one\n- xy‸\n- three\n\nEnd"_s);
+        row("handle of an item, then enter", u"- one\n- two\n- three\n\nE‸nd"_s, u"handle two, Return, type x"_s, u"- one\n- twox‸\n- three\n\nEnd"_s);
+        row("handle of an item, then an arrow", u"- one\n- two\n- three\n\nE‸nd"_s, u"handle two, Left, type x"_s, u"- one\n- x‸two\n- three\n\nEnd"_s);
+        row("paste over items", u"- one\n- two\n- three\n\nE‸nd"_s, u"handle one, ctrl+C, handle two, shift+handle three, ctrl+V"_s, u"- one\n- one‸\n\nEnd"_s);
         // Whole blocks.
         row("blocks: backspace", u"One\n\nT‸wo\n\nThree\n\nFour"_s, u"shift+Down, Backspace"_s, u"One‸\n\nFour"_s);
         row("blocks: backspace, undone", u"One\n\nT‸wo\n\nThree\n\nFour"_s, u"shift+Down, Backspace, ctrl+Z"_s, u"One‸\n\nTwo\n\nThree\n\nFour"_s);
@@ -894,7 +976,7 @@ ApplicationWindow {
         const int first = qEnvironmentVariableIntValue("SEED");
         const QStringList any{u"type x"_s, u"type y"_s, u"type z"_s, u"type x"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Delete"_s, u"Delete"_s, u"Return"_s, u"Return"_s,
                               u"shift+Return"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"Home"_s, u"End"_s, u"End"_s, u"shift+Home"_s, u"shift+Home"_s, u"shift+End"_s, u"shift+Left"_s, u"shift+Right"_s,
-                              u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
+                              u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"ctrl+C"_s, u"ctrl+V"_s, u"ctrl+V"_s, u"ctrl+X"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
                               u"wait 520"_s, u"away, back"_s};
         const QStringList words{u"Alpha"_s, u"one two"_s, u"three"_s, u"four"_s, u"Gamma"_s, u"second"_s, u"task"_s, u"Head"_s, u"Last"_s, u"Title"_s, u"Start"_s, u"quote"_s, u"more"_s,
                                 u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"bold"_s, u"link"_s, u"first"_s, u"last"_s, u"done"_s, u"width"_s, u"while"_s, u"Third"_s, u"plan"_s, u"noted"_s, u"All of"_s, u"more of"_s, u"third"_s, u"Under"_s, u"cc"_s};

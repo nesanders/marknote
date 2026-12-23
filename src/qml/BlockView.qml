@@ -33,11 +33,21 @@ Item {
         sequences: [StandardKey.SelectAll] // all of its keys (e.g. Ctrl+C and Ctrl+Insert)
         onActivated: {
             if (richDocumentHandler && richDocumentHandler.treeModel) {
-                richDocumentHandler.treeModel.clearFocus();
-                richDocumentHandler.treeModel.selectAll();
+                root.selectAllBlocks(false);
+            } else {
+                root.forceActiveFocus();
             }
-            root.forceActiveFocus();
         }
+    }
+
+    /// Ends the editing of text. What was typed is parsed then, before anything is done with the blocks.
+    function leaveText(): void {
+        richDocumentHandler.treeModel.clearFocus();
+        root.forceActiveFocus();
+    }
+    function selectAllBlocks(includeTitle: bool): void {
+        root.leaveText();
+        richDocumentHandler.treeModel.selectAll(includeTitle);
     }
 
     Shortcut {
@@ -100,8 +110,7 @@ Item {
     readonly property int pageRows: Math.max(1, Math.round(blockListView.height / (Kirigami.Units.gridUnit * 2.5)))
 
     /// From a text block being edited: starts a selection of blocks @p delta rows on (±Infinity: the note's start/end).
-    /// @p reparsed: the block has edits that leaving it parses (it is replaced).
-    function extendBlockSelection(block, cursorPos: int, delta: real, reparsed: bool): bool {
+    function extendBlockSelection(block, cursorPos: int, delta: real): bool {
         const m = richDocumentHandler ? richDocumentHandler.treeModel : null;
         if (!m) {
             return false;
@@ -111,10 +120,9 @@ Item {
             return false;
         }
         // Leave the block first: its edits are committed (and parsed) now.
-        m.clearFocus();
-        root.forceActiveFocus();
+        root.leaveText();
         root.kbAnchor = row;
-        root.kbAnchorBlock = reparsed ? m.edgeBlockOfRow(row, false) : block;
+        root.kbAnchorBlock = CommandManager.isInNote(block) ? block : m.edgeBlockOfRow(row, false); // (what was typed may be another block now)
         root.kbAnchorPos = cursorPos;
         root.kbCursor = Math.max(0, Math.min(m.topLevelCount() - 1, row + delta));
         root.applyKeyboardSelection();
@@ -146,18 +154,61 @@ Item {
         if (!m || !m.hasSelection) {
             return;
         }
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+        // Typing replaces the selected blocks with a paragraph holding the text.
+        if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+            event.accepted = true;
+            if (EditorActions.viewing) {
+                return;
+            }
+            if (EditorActions.suggesting) {
+                EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
+                return;
+            }
+            const blocks = m.selectedBlocks();
+            root.kbAnchor = -1;
+            CommandManager.typeOverBlocks(blocks, event.text);
+            return;
+        }
+        // Ctrl+V: what is on the clipboard in place of the blocks.
+        if (event.matches(StandardKey.Paste)) {
+            event.accepted = true;
+            if (EditorActions.suggesting) {
+                EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
+            } else if (!EditorActions.viewing) {
+                root.kbAnchor = -1;
+                CommandManager.pasteOverBlocks(m.selectedBlocks(), ReviewHelper.clipboardText());
+            }
+            return;
+        }
+        // Enter: into the text of the last one.
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            const blocks = m.selectedBlocks();
+            root.kbAnchor = -1;
+            m.clearSelection();
+            m.requestFocus(blocks[blocks.length - 1], -1);
+            event.accepted = true;
+            return;
+        }
         if (root.kbAnchor < 0) {
             // A selection made with the mouse: extend it from its ends.
             const sel = m.selectedIndices;
             if (sel.length === 0) {
+                // Items of a list: a plain arrow ends the selection at its start or end.
+                const back = event.key === Qt.Key_Up || event.key === Qt.Key_Left;
+                if (!shift && !ctrl && (back || event.key === Qt.Key_Down || event.key === Qt.Key_Right)) {
+                    const blocks = m.selectedBlocks();
+                    m.clearSelection();
+                    m.requestFocus(blocks[back ? 0 : blocks.length - 1], back ? 0 : -1);
+                    event.accepted = true;
+                }
                 return;
             }
             root.kbAnchor = Math.min(...sel);
             root.kbCursor = Math.max(...sel);
             root.kbAnchorBlock = null;
         }
-        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
-        const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
         const last = m.topLevelCount() - 1;
         let delta = 0;
         if (event.key === Qt.Key_Up || event.key === Qt.Key_Left) delta = -1;
@@ -189,26 +240,6 @@ Item {
             root.endKeyboardSelection(delta < 0 ? a : b, delta > 0);
             event.accepted = true;
             return;
-        }
-        // Typing replaces the selected blocks with a paragraph holding the text.
-        if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
-            event.accepted = true;
-            if (EditorActions.viewing) {
-                return;
-            }
-            if (EditorActions.suggesting) {
-                EditorActions.deleteBlockAction.trigger(); // says why whole blocks are not changed
-                return;
-            }
-            const blocks = m.selectedBlocks();
-            root.kbAnchor = -1;
-            CommandManager.typeOverBlocks(blocks, event.text);
-            return;
-        }
-        // Enter: into the text of the last one.
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-            root.endKeyboardSelection(Math.max(root.kbAnchor, root.kbCursor), true);
-            event.accepted = true;
         }
     }
 

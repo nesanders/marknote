@@ -993,7 +993,11 @@ TreeItem *MDTreeModel::edgeBlockOfRow(int row, bool last) const
     if (!root || row < 0 || row >= root->childCount()) {
         return nullptr;
     }
-    TreeItem *item = root->child(row);
+    return edgeTextOf(root->child(row), last);
+}
+
+TreeItem *MDTreeModel::edgeTextOf(TreeItem *item, bool last)
+{
     // Down to a block with text (as requestFocus does), its first or last.
     while (item && item->childCount() > 0) {
         const QVariantMap data = item->data();
@@ -1018,6 +1022,86 @@ void MDTreeModel::clearSelection()
 void MDTreeModel::clearFocus()
 {
     setFocusedBlock(nullptr, -1);
+}
+
+QString MDTreeModel::markdownOf(const QList<TreeItem *> &blocks) const
+{
+    QList<std::pair<QList<int>, TreeItem *>> places;
+    for (TreeItem *block : blocks) {
+        const bool inside = std::ranges::any_of(blocks, [block](TreeItem *other) {
+            return block && other && block != other && block->isDescendantOf(other);
+        });
+        if (!block || !block->parent() || inside || block->topmost() != m_rootItem.get()) {
+            continue;
+        }
+        QList<int> place;
+        for (TreeItem *at = block; at->parent(); at = at->parent()) {
+            place.prepend(at->row());
+        }
+        places.append({place, block});
+    }
+    std::ranges::sort(places, {}, [](const auto &place) {
+        return place.first;
+    });
+
+    QString markdown;
+    m_rootItem->withUnparsedApplied([&]() {
+        auto doc = QSharedPointer<MD::Document>::create();
+        TreeItem *listOfLast = nullptr;
+        for (const auto &[place, block] : std::as_const(places)) {
+            TreeItem *parent = block->parent();
+            const auto holder = parent->itemAs<MD::Block>();
+            const auto item = holder && holder->items().size() == parent->childCount() ? holder->items().at(block->row()) : block->item();
+            if (!item || item->type() == MD::ItemType::Anchor) {
+                continue;
+            }
+            const auto list = parent->itemAs<MD::List>();
+            if (!list) {
+                doc->appendItem(item);
+            } else if (parent == listOfLast) {
+                doc->items().last().staticCast<MD::List>()->appendItem(item);
+            } else {
+                // Items of a list: a list of them.
+                auto some = QSharedPointer<MD::List>::create();
+                some->setLooseness(list->looseness());
+                some->appendItem(item);
+                doc->appendItem(some);
+            }
+            listOfLast = list ? parent : nullptr;
+        }
+        QTextStream stream(&markdown);
+        MD::SerialiseHelper helper;
+        doc->write(stream, &helper);
+    });
+    return markdown.trimmed();
+}
+
+void MDTreeModel::swapText(TreeItem *block, TreeItem *with)
+{
+    block->swapContent(with);
+    if (TreeItem *parent = block->parent()) {
+        const int row = block->row();
+        if (const auto holder = parent->itemAs<MD::Block>(); holder && row < holder->items().size()) {
+            holder->removeItemAt(row);
+            holder->insertItem(row, block->item());
+        }
+        childModified(parent, row, row);
+    }
+    Q_EMIT block->dataChanged();
+}
+
+void MDTreeModel::replaceSelected(TreeItem *old, const QList<TreeItem *> &now)
+{
+    const qsizetype at = m_selectedBlocksList.indexOf(old);
+    if (at < 0) {
+        return;
+    }
+    m_selectedBlocksList.removeAt(at);
+    for (qsizetype i = 0; i < now.size(); ++i) {
+        m_selectedBlocksList.insert(at + i, now.at(i));
+    }
+    Q_EMIT selectedIndicesChanged();
+    Q_EMIT selectedBlocksChanged();
 }
 
 QString MDTreeModel::toMarkdown() const
@@ -1270,15 +1354,7 @@ int MDTreeModel::rowOfReviewId(const QString &id) const
         if (!child || !child->item() || !child->reviewMarkdown().isNull()) {
             continue;
         }
-        auto doc = QSharedPointer<MD::Document>::create();
-        doc->appendItem(child->item());
-        QString markdown;
-        QTextStream stream(&markdown);
-        MD::SerialiseHelper helper;
-        child->withUnparsedApplied([&]() {
-            doc->write(stream, &helper);
-        });
-        if (markdown.contains(tag)) {
+        if (markdownOf({child}).contains(tag)) {
             return i;
         }
     }

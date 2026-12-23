@@ -60,7 +60,7 @@ Rectangle {
         }
         if (menu) {
             if (root.cppModel) {
-                root.cppModel.clearFocus();
+                EditorActions.viewOf(root)?.leaveText();
                 if (!root.cppModel.hasSelection) {
                     root.cppModel.selectBlock(root.block);
                 }
@@ -358,6 +358,7 @@ Rectangle {
 
             MouseArea {
                 id: dragMouseArea
+                objectName: "blockHandle"
                 anchors.fill: parent
                 hoverEnabled: true
                 onContainsMouseChanged: root.handleHovered = containsMouse
@@ -385,7 +386,7 @@ Rectangle {
                         // Shift: select the rows from the first selected one to here; Ctrl: add or remove this one.
                         EditorActions.keepSelection = true;
                         if (root.cppModel) {
-                            root.cppModel.clearFocus();
+                            EditorActions.viewOf(root)?.leaveText();
                             if (mouse.modifiers & Qt.ShiftModifier) {
                                 root.cppModel.extendSelection(root.block);
                             } else {
@@ -404,7 +405,7 @@ Rectangle {
                     }
                 
                     if (root.cppModel && !root.cppModel.isInSelection(root.block)) {
-                        root.cppModel.clearFocus();
+                        EditorActions.viewOf(root)?.leaveText();
                         root.cppModel.selectBlock(root.block);
                     }
                     EditorActions.keepSelection = true;

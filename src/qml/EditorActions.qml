@@ -79,8 +79,7 @@ Item {
         onTriggered: {
             if (CommandManager.model && CommandManager.model.hasSelection) {
                 var blocks = CommandManager.model.selectedBlocks();
-                var mdText = CommandManager.blocksToMarkdown(blocks);
-                clipboard.content = mdText;
+                clipboard.content = CommandManager.copyBlocks(blocks);
             }
         }
     }
@@ -147,6 +146,15 @@ Item {
     /// Whether @p text has inline Markdown to render (else a plain text field shows it as well).
     function hasMarkup(text: string): bool {
         return /[\[*_`~<&\\]/.test(text);
+    }
+
+    /// The BlockView a block is in.
+    function viewOf(item: Item): Item {
+        let at = item;
+        while (at && !at.extendBlockSelection) {
+            at = at.parent;
+        }
+        return at;
     }
 
     // Up and Down from block to block: the caret goes to the line right above or

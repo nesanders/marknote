@@ -35,6 +35,8 @@ private:
     int m_originalRow = 0;
     TreeItem *m_originalBlock = nullptr;
     QList<TreeItem *> m_newBlocks;
+    /// The text stays text (or a heading one): its block gets what was parsed, instead of a new one in its place.
+    bool m_inPlace = false;
     bool m_firstTime = true;
 };
 

@@ -634,7 +634,10 @@ BlockTemplate {
                                                     return;
                                                 }
                                                 // Split at the caret: the rest becomes the next item (one undo step).
-                                                const out = TodoHelper.splitItem(root.base(), line, cursorPosition);
+                                                // (What is selected goes first.)
+                                                const a = selectionStart;
+                                                const rest = selectedText.length > 0 ? TodoHelper.setText(root.base(), line, text.slice(0, a) + text.slice(selectionEnd)) : root.base();
+                                                const out = TodoHelper.splitItem(rest, line, a);
                                                 if (out.index >= 0) {
                                                     root.commitItems(out.markdown, out.index, 0);
                                                 }

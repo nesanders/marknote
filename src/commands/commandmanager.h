@@ -170,6 +170,13 @@ public:
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.
     Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown);
     Q_INVOKABLE QString blocksToMarkdown(const QList<TreeItem *> &blocks) const;
+    /// The Markdown of blocks to copy; pasted again (isCopiedBlocks) they are blocks, not text.
+    Q_INVOKABLE QString copyBlocks(const QList<TreeItem *> &blocks);
+    Q_INVOKABLE bool isCopiedBlocks(const QString &markdown) const;
+    /// Blocks into the text of @p block, between @p before and @p after; false where only text can go.
+    Q_INVOKABLE bool pasteBlocks(TreeItem *block, const QString &before, const QString &after, const QString &markdown);
+    /// Blocks in place of blocks.
+    Q_INVOKABLE void pasteOverBlocks(const QList<TreeItem *> &blocks, const QString &markdown);
     Q_INVOKABLE bool saveFile(const QUrl &fileUrl);
 
     Q_INVOKABLE void moveToPreviousBlock(TreeItem *block, const QString &currentText, int cursorPosition);
@@ -197,6 +204,7 @@ Q_SIGNALS:
 
 private:
     // With @p orTodo, a to-do block is a stop too (the caret moves into its items).
+    TreeItem *blockBelowWhichTextGoes(TreeItem *block) const;
     /// Backspace or Delete next to a table, code, a line or a card: selects it, or removes it once it is selected.
     void removeObject(TreeItem *object, TreeItem *caretBlock, int cursorPosition);
     /// Backspace or Delete in an empty line next to code or a table: the line goes, the caret goes in there.
@@ -219,6 +227,7 @@ private:
     QHash<MDTreeModel *, QUndoStack *> m_undoStacks;
     MDTreeModel *m_model;
     bool m_readOnly = false;
+    QString m_copiedBlocks;
     bool m_travelling = false; ///< undoing or redoing
     bool m_bypassReadOnly = false; ///< set while a push that viewing mode allows is made
 };

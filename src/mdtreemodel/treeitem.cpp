@@ -870,6 +870,18 @@ void TreeItem::clearUnparsedMarkdown()
     Q_EMIT dataChanged();
 }
 
+void TreeItem::swapContent(TreeItem *other)
+{
+    std::swap(m_item, other->m_item);
+    std::swap(m_children, other->m_children);
+    for (TreeItem *item : {this, other}) {
+        for (TreeItem *child : std::as_const(item->m_children)) {
+            child->m_parent = item;
+            child->setParent(item);
+        }
+    }
+}
+
 void TreeItem::commitUnparsedMarkdown()
 {
     if (!m_unparsedMd.isNull()) {
