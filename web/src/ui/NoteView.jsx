@@ -15,10 +15,14 @@ import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel, leaveImage } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
+import { PromptDialog, UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
 import { mountActionCards } from './actioncards.js';
 import { findCards } from '../actions.js';
 import { setPageContext, decorateChips } from './pagechips.js';
+import { imageAt } from './livepreview.js';
+import { imageMarkdown } from '../images.js';
+import { WordCount } from './WordCount.jsx';
+import { findSlug } from '../turninto.js';
 import { goToPlaceInArticle, goToPlaceInEditor, placeInArticle, placeInEditor } from './place.js';
 import { colorCode } from './codecolors.js';
 import { LockedError } from '../library.js';
@@ -62,7 +66,7 @@ export function formatCreated(date) {
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
 export function NoteView({ library, item, editing, setEditing, focusOnOpen = false, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, onOpenItem, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
-    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {} }) {
+    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {}, goTo = null, onWentTo = () => {}, onCopyLink = null, pageLink = null }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
@@ -542,6 +546,17 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         else setTimeout(() => viewRef.current && goToPlaceInEditor(viewRef.current, at), 0); // (once it is there)
     }, [editing]);
     useEffect(() => setDocText(null), [editing, item.id]);
+    // A link to a block (its first words): the note opens there.
+    useEffect(() => {
+        if (!goTo || text === undefined) return;
+        onWentTo();
+        const line = findSlug(split.body, goTo);
+        if (line < 0) return;
+        setTimeout(() => {
+            if (viewRef.current) goToPlaceInEditor(viewRef.current, { line, offset: 24 });
+            else if (articleRef.current) goToPlaceInArticle(articleRef.current, { line, offset: 24 });
+        }, 60); // (once it is drawn)
+    }, [goTo, text === undefined]);
     const reviewText = editing && docText !== null ? docText : split.body;
     const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
     const [activeRef, setActiveRef] = useState(null);
@@ -869,10 +884,35 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         window.addEventListener('resize', on);
         return () => window.removeEventListener('resize', on);
     }, [tab, editing]);
+    // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
+    const blocked = () => {
+        if (suggesting) toast('This cannot be suggested. Switch to Editing mode (top right) to change it.', 'info');
+        return suggesting;
+    };
+    // What the blocks' menus and the keys need of the app.
+    const openLink = (href) => {
+        if (/^(https?|mailto):/i.test(href)) window.open(href, '_blank', 'noopener');
+        else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) onOpenPath(href, item);
+    };
+    // An image's caption and width (docs/images.md), from the menu of its block or a click on the caption.
+    const [captionOf, setCaptionOf] = useState(null); // {from, to, image}
+    const changeImage = (at, to) => {
+        viewRef.current?.dispatch({ changes: { from: at.from, to: at.to, insert: imageMarkdown({ ...at.image, ...to }) } });
+    };
+    const editCaption = (pos) => !blocked() && setCaptionOf(imageAt(viewRef.current.state, pos));
+    const imageItems = (view, src) => {
+        const text = view.state.sliceDoc(src.from, src.to);
+        const start = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?=!\[)/.exec(text);
+        const at = start && imageAt(view.state, src.from + start[0].length);
+        if (!at || at.to < src.to) return [];
+        return [
+            [at.image.caption ? 'Edit caption…' : 'Add caption…', 'caption', () => editCaption(at.from)],
+            at.image.width && ['Original size', 'image', () => !blocked() && changeImage(at, { width: 0 })],
+        ].filter(Boolean);
+    };
+    const blockEnv = { blocked, suggesting, openLink, editCaption, more: imageItems, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
     const run = (name, ...args) => () => {
-        if (!viewRef.current) return;
-        // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
-        if (suggesting) return toast('Formatting cannot be suggested. Switch to Editing mode (top right) to change it.', 'info');
+        if (!viewRef.current || blocked()) return;
         actions[name](viewRef.current, ...args);
     };
     const level = editing && viewRef.current ? headingLevel(viewRef.current.state) : -1;
@@ -897,7 +937,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             { icon: 'checklist', title: 'Checklist (Ctrl+Shift+9)', run: run('task') },
         ],
         insert: [
-            { icon: 'link', title: 'Insert link (Ctrl+K)', run: run('link') },
+            { icon: 'link', title: 'Insert link (Ctrl+K with text selected)', run: run('link') },
             { icon: 'noteLink', title: 'Insert note link', run: () => setNotePicker(true) },
             { icon: 'image', title: 'Insert image', run: () => fileInput.current?.click() },
             { icon: 'attach', title: 'Attach a file', run: () => chooseFile() },
@@ -973,6 +1013,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     {meta.tags.map((t) => <span class="chip small">{t}</span>)}
                     <button class="meta-button" onClick={onTags} title="Edit tags"><Icon name="tag" size={16} /><span>{meta.tags.length ? 'Edit' : 'Add Tag'}</span></button>
                 </span>
+                {text !== undefined && <WordCount body={reviewText} viewRef={viewRef} articleRef={articleRef} />}
             </div>}
             {error && <p class="error pad">{error}</p>}
             {locked && (
@@ -992,7 +1033,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onAction={() => setActionDialog(true)} actionEnv={actionEnv} onImageFiles={addImages}
-                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} />
+                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} blockEnv={blockEnv} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
                             addImages([...e.target.files]);
@@ -1024,6 +1065,13 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                             onCard={(line) => viewRef.current && insertBlockBelow(viewRef.current, `${line}\n`)}
                             onClose={() => {
                                 setActionDialog(false);
+                                viewRef.current?.focus();
+                            }} />
+                    )}
+                    {captionOf && (
+                        <PromptDialog title="Caption" label="Shown under the image" initial={captionOf.image.caption} optional okText="Set"
+                            onOk={(caption) => changeImage(captionOf, { caption })} onClose={() => {
+                                setCaptionOf(null);
                                 viewRef.current?.focus();
                             }} />
                     )}

@@ -1906,7 +1906,7 @@ async function demoSuggesting(browser, errors) {
     const before = await source();
     await page.click('.format-tab:has-text("Format")');
     await page.click('.format-bar [aria-label="Bold"]');
-    await page.waitForSelector('text=Formatting cannot be suggested');
+    await page.waitForSelector('text=This cannot be suggested');
     assert.equal(await source(), before);
     await page.click('.format-tab:has-text("Review")');
     // Back to editing: typing is plain again.
@@ -1960,6 +1960,103 @@ async function demoImagePaste(browser, errors) {
     });
     await setMode(page, 'Viewing'); // before the upload finishes
     await page.waitForFunction(() => document.querySelectorAll('.rendered img').length === 2, null, { timeout: 15000 });
+    await ctx.close();
+}
+
+// An image's width, by dragging the handle at its side, and its caption (docs/images.md).
+async function demoImageSize(browser, errors) {
+    const { ctx, page, now } = await noteWith(browser, errors, 'Above\n\nHere: \n\nBelow');
+    await page.evaluate(async () => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 400, height: 200 });
+        const c = canvas.getContext('2d');
+        c.fillStyle = '#4a8';
+        c.fillRect(0, 0, 400, 200);
+        const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+        const { view } = document.querySelector('.cm-content').cmTile;
+        view.dispatch({ changes: { from: 7, to: 13 }, selection: { anchor: 7 } });
+        const dt = new DataTransfer();
+        dt.items.add(new File([blob], 'green.png', { type: 'image/png' }));
+        document.querySelector('.cm-content').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForFunction(() => /green[^)]*\.png\)/.test(document.querySelector('.cm-content').cmTile.view.state.doc.toString()), null, { timeout: 15000 });
+    await page.keyboard.press('Control+End');
+    const img = page.locator('.cm-rendered-image img');
+    await page.waitForFunction(() => document.querySelector('.cm-rendered-image img')?.naturalWidth === 400);
+    const size = async () => {
+        const b = await img.boundingBox();
+        return [Math.round(b.width), Math.round(b.height)];
+    };
+    assert.deepEqual(await size(), [400, 200]);
+    const drag = async (by) => {
+        await img.hover();
+        const b = await page.locator('.image-resize').boundingBox();
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(b.x + b.width / 2 + by / 2, b.y + b.height / 2, { steps: 3 });
+        await page.mouse.move(b.x + b.width / 2 + by, b.y + b.height / 2, { steps: 3 });
+        await page.mouse.up();
+    };
+    const label = async () => /!\[([^\]]*)\]/.exec((await now()).replace('|', '|'))[1];
+    const plain = await label();
+    await img.evaluate((el) => (el.same = true));
+    await drag(-150);
+    assert.deepEqual(await size(), [250, 125]);
+    assert.equal(await label(), `${plain}|250`);
+    assert.equal(await img.evaluate((el) => el.same), true, 'the image is not loaded again');
+    // No wider than the text, no smaller than what can be seen.
+    await drag(3000);
+    const widest = (await size())[0];
+    assert.ok(widest > 400 && widest <= (await page.locator('.cm-line').first().boundingBox()).width, String(widest));
+    await drag(-3000);
+    assert.equal((await size())[0], 32);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    assert.deepEqual(await size(), [250, 125]);
+    // A click below the image is still where it looks to be.
+    await page.locator('.cm-line', { hasText: 'Below' }).click();
+    assert.match(await now(), /Be\|?l\|?o\|?w|\|Below/);
+    // The caption: from the menu, then by a click on it.
+    const menu = async (item) => {
+        await img.hover();
+        await page.waitForTimeout(80);
+        await page.locator('.cm-block-grip').click();
+        await page.locator('.cm-block-menu button', { hasText: item }).click();
+    };
+    await menu('Add caption');
+    await page.waitForSelector('.dialog input:focus');
+    await page.keyboard.type('A "green" (box)');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.cm-rendered-image .image-caption')?.textContent === 'A "green" (box)');
+    assert.match(await now(), /\|250\]\([^ ]+\.png "A \\"green\\" \(box\)"\)/);
+    await shot(page, 'image-caption');
+    await page.locator('.cm-rendered-image .image-caption').click();
+    await page.waitForSelector('.dialog input');
+    assert.equal(await page.inputValue('.dialog input'), 'A "green" (box)');
+    await page.fill('.dialog input', 'Green');
+    await page.keyboard.press('Enter');
+    // Both are in the shown note, at the same place and size.
+    await page.waitForFunction(() => document.querySelector('.cm-rendered-image .image-caption')?.textContent === 'Green');
+    await page.waitForTimeout(100);
+    const before = await img.boundingBox();
+    const below = await page.locator('.cm-line', { hasText: 'Below' }).boundingBox();
+    await setMode(page, 'Viewing');
+    await page.waitForFunction(() => document.querySelector('.rendered img')?.naturalWidth === 400);
+    await page.waitForTimeout(100);
+    const after = await page.locator('.rendered img').boundingBox();
+    assert.deepEqual([after.width, after.height, Math.round(after.x)], [before.width, before.height, Math.round(before.x)]);
+    assert.ok(Math.abs(after.y - before.y) < 2, `${after.y} ${before.y}`);
+    assert.ok(Math.abs((await page.locator('.rendered p', { hasText: 'Below' }).boundingBox()).y - below.y) < 3);
+    assert.equal(await page.locator('.rendered .image-caption').innerText(), 'Green');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-rendered-image img');
+    await menu('Original size');
+    assert.deepEqual(await size(), [400, 200]);
+    assert.equal(await label(), plain);
+    // While suggesting it stays as it is.
+    await setMode(page, 'Suggesting');
+    await page.keyboard.press('Control+End');
+    await drag(-100);
+    assert.deepEqual(await size(), [400, 200]);
     await ctx.close();
 }
 
@@ -2243,9 +2340,178 @@ async function demoJoinLines(browser, errors) {
     await setMode(page, 'Suggesting');
     await page.locator('.cm-line', { hasText: 'with its' }).click();
     await page.keyboard.press('Control+j');
-    await page.getByText('Formatting cannot be suggested').waitFor();
+    await page.getByText('This cannot be suggested').waitFor();
     assert.equal((await now()).replace('|', ''), text);
     assert.deepEqual(await page.evaluate(() => window.prevented), [true, true, true]);
+    await ctx.close();
+}
+
+/** An open note with `text` in the editor: {page, now(): its text with the caret as "|" or the selection between "[" and "]", put(at, to)}. */
+async function noteWith(browser, errors, text, options = {}) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'], ...options });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.locator('.tree .row:not(.folder) .row-title').first().click();
+    await page.waitForSelector('.cm-content');
+    await page.evaluate((insert) => {
+        const { view } = document.querySelector('.cm-content').cmTile;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert }, selection: { anchor: 0 } });
+        view.focus();
+    }, text);
+    const now = () => page.evaluate(() => {
+        const { state } = document.querySelector('.cm-content').cmTile.view;
+        const { from, to } = state.selection.main;
+        return state.doc.sliceString(0, from) + (from === to ? '|' : `[${state.doc.sliceString(from, to)}]`) + state.doc.sliceString(to);
+    });
+    const put = (word, from = 1, to = from) => page.evaluate(([w, a, b]) => {
+        const { view } = document.querySelector('.cm-content').cmTile;
+        const at = view.state.doc.toString().indexOf(w);
+        view.dispatch({ selection: { anchor: at + a, head: at + b } });
+        view.focus();
+    }, [word, from, to]);
+    return { ctx, page, now, put };
+}
+
+// Ctrl+D, Ctrl+K, Ctrl+Shift+Up/Down, Ctrl+U and its kin, and the count of words.
+async function demoBlockKeys(browser, errors) {
+    const text = 'One two\n\nThree\n\n- four\n- five\n\nLast **word**';
+    const { ctx, page, now, put } = await noteWith(browser, errors, text);
+    const count = page.locator('.word-count');
+    await page.waitForFunction(() => document.querySelector('.word-count')?.textContent === '7 words');
+    const press = async (key, want) => {
+        await page.keyboard.press(key);
+        assert.equal(await now(), want, key);
+    };
+    await put('Three');
+    await press('Control+d', 'One two\n\nThree\n\nT|hree\n\n- four\n- five\n\nLast **word**');
+    await page.waitForFunction(() => document.querySelector('.word-count')?.textContent === '8 words');
+    await press('Control+k', 'One two\n\nThree\n\n- |four\n- five\n\nLast **word**');
+    await press('Control+Shift+ArrowDown', 'One two\n\nThree\n\n- five\n- |four\n\nLast **word**');
+    await press('Control+Shift+ArrowUp', 'One two\n\nThree\n\n- |four\n- five\n\nLast **word**');
+    await press('Control+u', 'One two\n\nThree\n\n- |FOUR\n- five\n\nLast **word**');
+    await press('Control+Shift+U', 'One two\n\nThree\n\n- |four\n- five\n\nLast **word**');
+    await press('Control+Alt+u', 'One two\n\nThree\n\n- |Four\n- five\n\nLast **word**');
+    await press('Control+z', 'One two\n\nThree\n\n- |four\n- five\n\nLast **word**');
+    // Selected text: its case, how many words, and a link with Ctrl+K.
+    await put('One two', 0, 7);
+    await press('Control+u', '[ONE TWO]\n\nThree\n\n- four\n- five\n\nLast **word**');
+    await page.waitForFunction(() => document.querySelector('.word-count')?.textContent === '2 of 7 words');
+    await press('Control+k', '[[ONE TWO]](https://)\n\nThree\n\n- four\n- five\n\nLast **word**');
+    // Over several blocks: all of them go.
+    await page.keyboard.press('Control+z');
+    await put('Three', 2, 14);
+    await press('Control+k', 'ONE TWO\n\n- |five\n\nLast **word**'.replace('- |five', '|- five').replace('|- five', '- |five'));
+    // While suggesting nothing of it is done, and it is said why.
+    await setMode(page, 'Suggesting');
+    await put('five');
+    const before = await now();
+    for (const key of ['Control+d', 'Control+k', 'Control+u', 'Control+b', 'Control+Shift+ArrowUp']) await press(key, before);
+    await page.getByText('This cannot be suggested').first().waitFor();
+    // The rendered note counts what is selected too.
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.rendered li');
+    await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('.rendered li')));
+    await page.waitForFunction(() => /^1 of \d words$/.test(document.querySelector('.word-count')?.textContent));
+    assert.equal(await count.count(), 1);
+    await ctx.close();
+}
+
+// The menu of a block's handle; a link to a block, pasted and followed.
+async function demoHandleMenu(browser, errors) {
+    const rest = Array.from({ length: 40 }, (_, i) => `Line ${i}`).join('\n\n');
+    const { ctx, page, now, put } = await noteWith(browser, errors, `Alpha beta\n\n- one\n  - two\n- three\n\n${rest}\n\n## Far below\n\nEnd`);
+    const menu = async (word, ...items) => {
+        await put(word);
+        await page.waitForSelector('.cm-block-grip.visible');
+        await page.locator('.cm-line', { hasText: word }).first().hover();
+        await page.waitForTimeout(80);
+        await page.locator('.cm-block-grip').click();
+        for (const item of items) await page.locator('.cm-block-menu button', { hasText: item }).click();
+    };
+    const top = async () => (await now()).split('\n\nLine 0')[0];
+    await menu('Alpha', 'Turn into');
+    await shot(page, 'block-menu-turn-into');
+    assert.equal(await page.locator('.cm-block-menu button:disabled').innerText().then((x) => x.trim().split(/\s/)[0]), 'Text');
+    await page.locator('.cm-block-menu button', { hasText: 'Heading 2' }).click();
+    assert.equal(await top(), '## Alpha beta|\n\n- one\n  - two\n- three');
+    await menu('one', 'Turn into', 'Toggle');
+    assert.equal(await top(), '## Alpha beta\n\n> [!toggle]- one|\n> - two\n\n- three');
+    await page.keyboard.press('Control+z');
+    await menu('one', 'Duplicate');
+    assert.equal((await top()).replace('|', ''), '## Alpha beta\n\n- one\n  - two\n- one\n  - two\n- three');
+    await menu('one', 'Delete');
+    assert.equal((await top()).replace('|', ''), '## Alpha beta\n\n- one\n  - two\n- three');
+    await menu('Alpha');
+    await shot(page, 'block-menu');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.cm-block-menu').count(), 0);
+    // A link to the heading far below; pasted, it is a page link with its text.
+    await page.evaluate(() => {
+        const { view } = document.querySelector('.cm-content').cmTile;
+        view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf('Far') }, scrollIntoView: true });
+    });
+    await page.locator('.cm-line', { hasText: 'Far below' }).hover();
+    await page.waitForTimeout(80);
+    await page.locator('.cm-block-grip').click();
+    await page.locator('.cm-block-menu button', { hasText: 'Copy link' }).click();
+    await page.getByText('Link copied').waitFor();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(link, /[?&]note=[^&]+.*&at=far-below$/);
+    await page.evaluate(() => {
+        const { view } = document.querySelector('.cm-content').cmTile;
+        view.dispatch({ selection: { anchor: 13 }, scrollIntoView: true });
+    });
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Control+v');
+    assert.match(await top(), /^## Alpha beta\n\n\[[^\]]+ › Far below\]\([^)]+\.md#far-below\)\|/);
+    const inSight = () => page.waitForFunction(() => {
+        const el = [...document.querySelectorAll('.cm-line, .rendered h2')].find((x) => x.textContent.endsWith('Far below') && !x.textContent.includes('›'));
+        const r = el?.getBoundingClientRect();
+        return r && r.top > 60 && r.bottom < innerHeight;
+    });
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(1500); // (saved)
+    await page.locator('.cm-page-link').first().click({ modifiers: ['Control'] });
+    await inSight();
+    await ctx.close();
+}
+
+// Ctrl+P: a note by some letters of its name.
+async function demoQuickOpen(browser, errors) {
+    const { ctx, page } = await noteWith(browser, errors, 'Text');
+    await page.locator('.notebook-row, .sidebar button', { hasText: 'Projects' }).first().click();
+    await page.locator('.tree .row:not(.folder) .row-title').first().click();
+    await page.waitForSelector('.cm-content');
+    const titles = await page.locator('.tree .row:not(.folder) .row-title').allInnerTexts();
+    const open = () => page.locator('.note-title').innerText();
+    const first = await open();
+    await page.keyboard.press('Control+p');
+    await page.waitForSelector('.quick-open input:focus');
+    await shot(page, 'quick-open');
+    await page.keyboard.type('trip lis');
+    assert.equal((await page.locator('.quick-open .sheet-item.active .sheet-label').innerText()).split('\n')[0], 'Trip to Lisbon');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.note-title')?.textContent === 'Trip to Lisbon');
+    assert.equal(await page.locator('.quick-open').count(), 0);
+    // Enter at once goes back to the note before; the arrows go through the list.
+    await page.keyboard.press('Control+Alt+o');
+    await page.waitForSelector('.quick-open input:focus');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((t) => document.querySelector('.note-title')?.textContent === t, first);
+    await page.keyboard.press('Control+p');
+    await page.keyboard.press('ArrowDown');
+    const second = (await page.locator('.quick-open .sheet-item.active .sheet-label').innerText()).split('\n')[0];
+    assert.notEqual(second, 'Trip to Lisbon');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((t) => document.querySelector('.note-title')?.textContent === t, second);
+    await page.keyboard.press('Control+p');
+    await page.keyboard.type('qqqq');
+    await page.getByText('No notes match.').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.quick-open').count(), 0);
+    assert.ok(titles.length > 1);
     await ctx.close();
 }
 
@@ -2716,7 +2982,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

@@ -138,7 +138,7 @@ ecm_add_test(listtest.cpp
     NAME_PREFIX "marknote-"
 )
 
-target_compile_definitions(listtest PRIVATE JOINLINES_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/joinlines.json")
+target_compile_definitions(listtest PRIVATE JOINLINES_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/joinlines.json" WORDS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/words.json")
 
 ecm_add_test(gdocstest.cpp
     TEST_NAME gdocstest

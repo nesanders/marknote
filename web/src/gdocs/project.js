@@ -8,6 +8,7 @@
 import { lines as noteLines, parseMarks } from '../review.js';
 import { parseMarker } from '../callouts.js';
 import { tildesAt } from '../tildes.js';
+import { splitAlt } from '../images.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 const COMMENT_LINE = /^\s*<!--.*-->\s*$/;
@@ -247,7 +248,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
             const code = c === '`' ? /^(`+)(?!`).*?[^`]\1(?!`)/.exec(s.slice(i, end))?.[0].length : 0;
             const to = i + (code || 1);
             if (img) {
-                out.images.push({ src: img.url, alt: s.slice(i + 2, img.close), row: true });
+                out.images.push({ src: img.url, alt: s.slice(i + 2, img.close), title: img.title, row: true });
                 const ch = out.pictures?.get(img.url);
                 if (ch !== undefined) {
                     if (ch) emit(ch, i, img.end, sugg);
@@ -294,7 +295,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
                 const { close, url } = link;
                 const start = out.text.length;
                 if (c === '!') {
-                    out.images.push({ src: url, alt: s.slice(open + 1, close), row: false });
+                    out.images.push({ src: url, alt: s.slice(open + 1, close), title: link.title, row: false });
                     const ch = out.pictures?.get(url);
                     if (ch !== undefined) {
                         if (ch) emit(ch, i, link.end, sugg);
@@ -302,9 +303,11 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
                         continue;
                     }
                 }
-                inline(s, open + 1, close, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
+                // ("description|300": its width is not of the description, docs/images.md.)
+                const textEnd = c === '!' ? open + 1 + splitAlt(s.slice(open + 1, close)).alt.length : close;
+                inline(s, open + 1, textEnd, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
                 if (c !== '!') spanFrom(start, { link: url });
-                out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [close, link.end]] });
+                out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [textEnd, link.end]] });
                 i = link.end;
                 continue;
             }
@@ -335,7 +338,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
     }
 }
 
-/** The link or image whose "[" is at open: {close (its "]"), url, end}, or null. */
+/** The link or image whose "[" is at open: {close (its "]"), url, title (as written), end}, or null. */
 function linkAt(s, open, end) {
     const close = matching(s, open, end);
     if (close < 0 || s[close + 1] !== '(') return null;
@@ -352,7 +355,11 @@ function linkAt(s, open, end) {
             break;
         }
     }
-    return { close, end: paren + 1, url: angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0] };
+    // A title may have brackets of its own.
+    const url = angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0];
+    const after = angle ? from : s.indexOf(url, close + 2) + url.length;
+    const title = /^[ \t]+("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')[ \t]*\)/.exec(s.slice(after, end));
+    return { close, end: title ? after + title[0].length : paren + 1, url, title: title?.[1] ?? '' };
 }
 
 /** The "]" closing the "[" at open (nesting counted), or -1. */

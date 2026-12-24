@@ -6,6 +6,7 @@ import { Icon, ItemIcon } from './icons.jsx';
 import { normalizeTag } from '../frontmatter.js';
 import { EMOJI } from './emoji.js';
 import { noteLinkHref } from '../notelinks.js';
+import { find } from '../quickopen.js';
 import * as Todo from '../todo.js';
 import { cardLine } from '../actions.js';
 import { capture, destinationsOf } from '../actionflow.js';
@@ -38,13 +39,13 @@ export function Dialog({ title, onClose, children, footer, wide, className = '' 
     );
 }
 
-export function PromptDialog({ title, label, initial = '', okText = 'OK', onOk, onClose, hint }) {
+export function PromptDialog({ title, label, initial = '', okText = 'OK', onOk, onClose, hint, optional = false }) {
     const [value, setValue] = useState(initial);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const submit = async (e) => {
         e?.preventDefault();
-        if (!value.trim()) return;
+        if (!value.trim() && !optional) return;
         setBusy(true);
         try {
             await onOk(value.trim());
@@ -56,7 +57,7 @@ export function PromptDialog({ title, label, initial = '', okText = 'OK', onOk, 
     };
     return (
         <Dialog title={title} onClose={onClose}
-            footer={<><button onClick={onClose}>Cancel</button><button class="primary" disabled={!value.trim() || busy} onClick={submit}>{okText}</button></>}>
+            footer={<><button onClick={onClose}>Cancel</button><button class="primary" disabled={(!value.trim() && !optional) || busy} onClick={submit}>{okText}</button></>}>
             <form onSubmit={submit}>
                 <label class="field">
                     <span>{label}</span>
@@ -364,6 +365,57 @@ export function NoteLinkPicker({ library, from, onPick, onClose, onCreate = null
                 )}
             </div>
             {error && <p class="error">{error}</p>}
+        </Dialog>
+    );
+}
+
+/** Quick open (Ctrl+P): some letters of a note's name, and Enter. Before that, the notes opened last. */
+export function QuickOpen({ library, recent, onPick, onClose }) {
+    const [q, setQ] = useState('');
+    const [at, setAt] = useState(0);
+    const list = useRef(null);
+    const [elsewhere, setElsewhere] = useState([]); // the notes of other notebooks
+    useEffect(() => {
+        library.notesElsewhere().then((all) => setElsewhere(all.map((n) => ({ ...n, key: n.id, elsewhere: true })))).catch(() => {});
+    }, []);
+    const here = useMemo(() => {
+        const hidden = library.hiddenInboxId();
+        return [...library.items.values()].filter((i) => !i.isFolder && i.id !== hidden).map((item) => {
+            const path = library.pathOf(item.id) ?? '';
+            return { item, key: item.id, title: item.title, folder: path.split('/').slice(0, -1).join('/') };
+        });
+    }, []);
+    const found = useMemo(() => find([...here, ...elsewhere], q, recent).slice(0, 50), [q, elsewhere]);
+    useEffect(() => list.current?.children[at]?.scrollIntoView({ block: 'nearest' }), [at, q]);
+    const pick = (n) => {
+        onClose();
+        onPick(n);
+    };
+    const onKeyDown = (e) => {
+        const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
+        if (step) {
+            e.preventDefault();
+            setAt(Math.max(0, Math.min(found.length - 1, at + step)));
+        } else if (e.key === 'Enter' && found[at]) {
+            e.preventDefault();
+            pick(found[at]);
+        }
+    };
+    return (
+        <Dialog title="Quick Open" className="quick-open" onClose={onClose}>
+            <input type="search" placeholder="Part of a note’s name" aria-label="Open a note" role="combobox" aria-expanded="true" aria-controls="quick-open-notes"
+                aria-activedescendant={found[at] ? `quick-open-${at}` : undefined} value={q} onKeyDown={onKeyDown} onInput={(e) => {
+                    setQ(e.target.value);
+                    setAt(0);
+                }} />
+            <div class="note-pick" role="listbox" id="quick-open-notes" aria-label="Notes" ref={list}>
+                {found.map((n, i) => (
+                    <button role="option" id={`quick-open-${i}`} tabIndex={-1} class={'sheet-item' + (i === at ? ' active' : '')} aria-selected={i === at} onMouseMove={() => at !== i && setAt(i)} onClick={() => pick(n)}>
+                        <ItemIcon item={n.item ?? { icon: '' }} /> <span class="sheet-label">{n.title}{n.folder && <small class="sheet-hint">{n.folder}</small>}</span>
+                    </button>
+                ))}
+                {!found.length && <p class="hint">No notes match.</p>}
+            </div>
         </Dialog>
     );
 }

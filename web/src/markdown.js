@@ -5,6 +5,7 @@
 // (text pasted from a PDF has many). Raw HTML in notes is not rendered, output is
 // sanitized, and "- [ ]" items become checkboxes that know their source line.
 
+import { splitAlt } from './images.js';
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
@@ -223,9 +224,11 @@ md.renderer.rules.math_block = (tokens, idx) => {
 // Images are filled in later (from Drive, or the web for http links).
 md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
-    const alt = md.utils.escapeHtml(t.children ? md.renderer.renderInlineAsText(t.children, md.options, {}) : t.content);
-    const title = t.attrGet('title');
-    return `<img data-src="${md.utils.escapeHtml(t.attrGet('src') ?? '')}" alt="${alt}"${title ? ` title="${md.utils.escapeHtml(title)}"` : ''} loading="lazy">`;
+    const { alt, width } = splitAlt(t.children ? md.renderer.renderInlineAsText(t.children, md.options, {}) : t.content);
+    const title = md.utils.escapeHtml(t.attrGet('title') ?? '');
+    const alone = tokens.length === 1 && title; // its title is a caption (docs/images.md)
+    return `<img data-src="${md.utils.escapeHtml(t.attrGet('src') ?? '')}" alt="${md.utils.escapeHtml(alt)}"${title && !alone ? ` title="${title}"` : ''}${width ? ` width="${width}"` : ''} loading="lazy">`
+        + (alone ? `<span class="image-caption">${title}</span>` : '');
 };
 
 md.renderer.rules.fence = (tokens, idx) => {

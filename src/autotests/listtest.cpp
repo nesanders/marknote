@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "../joinlines.h"
+#include "../words.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QtTest/QtTest>
 #include <md4qt/parser.h>
 
@@ -284,6 +286,38 @@ private Q_SLOTS:
                 joined.text.insert(joined.from, u'«');
             }
             QVERIFY2(joined.text == one[u"joined"_s].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + joined.text));
+        }
+    }
+
+    // Counting words, and changing the case of text: the web app's tests have the same cases.
+    void words()
+    {
+        QFile f(QStringLiteral(WORDS_FIXTURES));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        const QJsonArray counts = cases[u"count"_s].toArray();
+        QVERIFY(!counts.isEmpty());
+        for (const QJsonValue &one : counts) {
+            const QString text = one[u"text"_s].toString();
+            const QString mask = Words::textMask(text);
+            QCOMPARE(mask.size(), text.size());
+            const int words = Words::count(mask);
+            QVERIFY2(words == one[u"words"_s].toInt(), qPrintable(one[u"name"_s].toString() + u": "_s + QString::number(words) + u' ' + QString(mask).replace(QChar(0), u'.')));
+        }
+        const QJsonArray changes = cases[u"case"_s].toArray();
+        QVERIFY(!changes.isEmpty());
+        for (const QJsonValue &one : changes) {
+            QString text = one[u"text"_s].toString();
+            const int from = int(text.indexOf(u'«'));
+            text.remove(u'«');
+            const int to = int(text.indexOf(u'»'));
+            text.remove(u'»');
+            for (const auto &[key, how] : {std::pair(u"upper"_s, Words::Case::Upper), std::pair(u"lower"_s, Words::Case::Lower), std::pair(u"capital"_s, Words::Case::Capital)}) {
+                Words::Changed changed = Words::changeCase(text, from, to, how, Words::textMask(text));
+                changed.text.insert(changed.to, u'»');
+                changed.text.insert(changed.from, u'«');
+                QVERIFY2(changed.text == one[key].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + changed.text));
+            }
         }
     }
 

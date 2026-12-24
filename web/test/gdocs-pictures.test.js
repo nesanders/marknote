@@ -305,6 +305,24 @@ test('a picture changed or renamed', async () => {
     await settled(t, r.text);
 });
 
+test('the width and the caption of a picture stay in the note (docs/images.md)', async () => {
+    const note = '# Trip\n\n![The beach|300](beach.png "At (or near) \\"the\\" beach")\n\nAnd on.\n\nLast words.\n';
+    const t = await setup(note);
+    assert.equal(t.doc(), 'Trip\n<beach.png>\nAnd on.\nLast words.\n');
+    let text = await settled(t, t.text);
+    assert.equal(bodyOf(text), note);
+    // Another width is nothing to the Doc.
+    const calls = t.api.calls.length;
+    text = await settled(t, (await t.sync(text.replace('|300', '|200'))).text);
+    assert.ok(!t.api.calls.slice(calls).some((c) => c.batchUpdate));
+    assert.equal(bodyOf(text), note.replace('|300', '|200'));
+    // Moved in the Doc, it comes back as it was.
+    t.api.movePicture(t.docId, t.api.pictures(t.docId)[0], 'words.');
+    const r = await t.sync(text);
+    assert.equal(bodyOf(r.text), '# Trip\n\nAnd on.\n\nLast ![The beach|200](beach.png "At (or near) \\"the\\" beach")words.\n');
+    await settled(t, r.text);
+});
+
 test('pictures that cannot be sent go as their descriptions, once', async () => {
     const note = 'One ![a lamp](lamp.svg) two ![a hat](missing.png) three ![](beach.png).\n';
     const api = new FakeDocs();

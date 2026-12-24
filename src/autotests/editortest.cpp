@@ -510,9 +510,9 @@ class EditorTest : public QObject
             // What is copied is what the note says there.
             const auto chosenBlocks = model()->selectedBlocks();
             const bool oneLevel = std::ranges::all_of(chosenBlocks, [&](TreeItem *block) {
-                return block->parent() == chosenBlocks.first()->parent();
+                return block->parent() == chosenBlocks.first()->parent() && (chosenBlocks.size() == 1 || block->parent()->type() != MDOptions::ElementType::BlockQuote);
             });
-            const auto text = [](const QString &md) { // (of blocks of several levels: without their indentation)
+            const auto text = [](const QString &md) { // (of blocks of several levels or in a quote: without their indentation and marks)
                 return QString(md)
                     .remove(QRegularExpression(u"\\[!\\w+\\]"_s))
                     .remove(QRegularExpression(u"[\\W_]+"_s, QRegularExpression::UseUnicodePropertiesOption));

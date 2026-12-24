@@ -1,0 +1,19 @@
+{
+    "parse": [
+        { "text": "![A photo](a.png)", "alt": "A photo", "width": 0, "dest": "a.png", "caption": "" },
+        { "text": "![A photo|300](dir/a%20b.png)", "alt": "A photo", "width": 300, "dest": "dir/a%20b.png", "caption": "" },
+        { "text": "![|120](a.png \"The *caption*\")", "alt": "", "width": 120, "dest": "a.png", "caption": "The *caption*" },
+        { "text": "![a | b |300x200](<a b.png> 'one')", "alt": "a | b", "width": 300, "dest": "<a b.png>", "caption": "one" },
+        { "text": "![a|b](a_(1).png \"say \\\"hi\\\" (twice)\")", "alt": "a|b", "width": 0, "dest": "a_(1).png", "caption": "say \"hi\" (twice)" },
+        { "text": "![a\\|40](a.png)", "alt": "a", "width": 40, "dest": "a.png", "caption": "" },
+        { "text": "![a|0](a.png)", "alt": "a|0", "width": 0, "dest": "a.png", "caption": "" }
+    ],
+    "not": ["![a](a.png) text", "text", "[a](a.png)", "![a](a.png)![b](b.png)", "![a](a.png \"open)"],
+    "write": [
+        { "text": "![A photo](a.png)", "width": 200, "made": "![A photo|200](a.png)" },
+        { "text": "![A photo|300](a.png \"One\")", "width": 0, "made": "![A photo](a.png \"One\")" },
+        { "text": "![](a.png)", "width": 99.6, "made": "![|100](a.png)" },
+        { "text": "![a|300](<a b.png>)", "caption": " A \"big\"\nday \\ ", "made": "![a|300](<a b.png> \"A \\\"big\\\" day \\\\\")" },
+        { "text": "![a|300](a.png 'x')", "caption": "", "made": "![a|300](a.png)" }
+    ]
+}

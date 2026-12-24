@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import { VERSION, updateReady } from '../update.js';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import * as Auth from '../auth.js';
 import { DriveApi } from '../drive.js';
 import { FakeDrive, seedDemo, seedEncryptedDemo } from '../fakedrive.js';
@@ -10,10 +10,14 @@ import { FakeDocs } from '../gdocs/fakedocs.js';
 import { DocsApi } from '../gdocs/docsapi.js';
 import { linkOf, docUrl } from '../gdocs/sync.js';
 import { localToday } from '../todo.js';
+import * as FM from '../frontmatter.js';
+import { findSlug } from '../turninto.js';
+import { textMask } from '../words.js';
+import { noteLinkHref } from '../notelinks.js';
 import { Library } from '../library.js';
 import { loadSettings, saveSettings } from '../settings.js';
 import { createStore, MemoryStore } from '../store.js';
-import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, TagEditor, UnlockDialog, ShareDocDialog } from './dialogs.jsx';
+import { ConfirmDialog, Dialog, IconPicker, Menu, MovePicker, PromptDialog, QuickOpen, TagEditor, UnlockDialog, ShareDocDialog } from './dialogs.jsx';
 import { VersionHistory } from './VersionHistory.jsx';
 import { Icon } from './icons.jsx';
 import { NoteView } from './NoteView.jsx';
@@ -74,7 +78,7 @@ function incomingLink() {
     const p = new URLSearchParams(location.search);
     try {
         if (p.get('note')) {
-            const link = { note: p.get('note'), nb: p.get('nb') ?? '' };
+            const link = { note: p.get('note'), nb: p.get('nb') ?? '', at: p.get('at') ?? '' };
             sessionStorage.setItem(LINK_KEY, JSON.stringify(link));
             return link;
         }
@@ -85,12 +89,14 @@ function incomingLink() {
 }
 const INCOMING_LINK = incomingLink();
 
-/** The address of a note, from its front-matter id. */
-export function noteUrl(noteId, notebookId) {
+/** The address of a note, from its front-matter id; `at` is a block of it (blockSlug). */
+export function noteUrl(noteId, notebookId, at = '') {
     const p = new URLSearchParams(location.search);
     p.set('note', noteId);
     if (notebookId) p.set('nb', notebookId);
     else p.delete('nb');
+    if (at) p.set('at', at);
+    else p.delete('at');
     return `${location.origin}${location.pathname}?${p}`;
 }
 
@@ -444,8 +450,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const note = noteId ? library.items.get(noteId) : null;
 
     /** Shows a note at start-up (on phones: notebooks › tree › note, so Back works). */
-    const showNote = (id) => {
+    const [goTo, setGoTo] = useState(null); // {id, at}: a block of a note to go to
+    const showNote = (id, at = '') => {
         setNoteId(id);
+        if (at) setGoTo({ id, at });
         if (!wide) {
             if (screen !== 'tree') {
                 history.replaceState({ screen: 'notebooks' }, '');
@@ -507,7 +515,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             toast('The linked note was not found. It may have been deleted, or be in a notebook that is not added here.', 'warning');
             return false;
         }
-        showNote(item.id);
+        showNote(item.id, l.at);
         return true;
     };
 
@@ -520,7 +528,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             if (!start) return;
             if (library.notebook !== start) await openNotebook(start, { keepNote: true });
             else await library.refresh().catch(() => {});
-            openLink({ note: link.note, nb: link.nb }, start);
+            openLink({ note: link.note, nb: link.nb, at: link.at }, start);
         };
         addEventListener('online', retry);
         return () => removeEventListener('online', retry);
@@ -532,7 +540,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         const item = library.findByNoteId(link.note);
         if (item) {
             doneWithLink();
-            showNote(item.id);
+            showNote(item.id, link.at);
         } else if (!library.hasLockedNotes()) {
             doneWithLink(); // unlocked, but the note is not in this notebook
             toast('The linked note was not found in this notebook.', 'warning');
@@ -548,6 +556,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         library.editFrontMatter(note.id, (raw) => raw).catch(() => {});
     }, [noteId, rev]);
 
+    // The notes opened last, for Quick open.
+    useEffect(() => {
+        if (!noteId || !library.items.has(noteId)) return;
+        setSettings((s) => (s.recentNotes?.[0] === noteId ? s : { ...s, recentNotes: [noteId, ...(s.recentNotes ?? []).filter((id) => id !== noteId)].slice(0, 50) }));
+    }, [noteId, Boolean(note)]);
+
     // The address bar shows the open note's link.
     useEffect(() => {
         if (link) return; // still opening one
@@ -559,18 +573,19 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             p.delete('note');
             p.delete('nb');
         }
+        p.delete('at');
         const query = p.toString();
         const url = location.pathname + (query ? `?${query}` : '');
         if (url !== location.pathname + location.search) history.replaceState(history.state, '', url);
     }, [noteId, note?.noteId, notebook?.id, link]);
 
-    const copyLink = async (item) => {
+    const copyLink = async (item, at = '') => {
         try {
             if (item.noteId) {
                 // Right away: Safari only allows copying during the click itself.
-                await navigator.clipboard.writeText(noteUrl(item.noteId, notebook?.id));
+                await navigator.clipboard.writeText(noteUrl(item.noteId, notebook?.id, at));
             } else {
-                const url = library.editFrontMatter(item.id, (raw) => raw).then(() => noteUrl(library.items.get(item.id)?.noteId, notebook?.id));
+                const url = library.editFrontMatter(item.id, (raw) => raw).then(() => noteUrl(library.items.get(item.id)?.noteId, notebook?.id, at));
                 if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
                     await navigator.clipboard.write([new ClipboardItem({ 'text/plain': url.then((u) => new Blob([u], { type: 'text/plain' })) })]);
                 } else {
@@ -581,6 +596,23 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         } catch (e) {
             toast(`Could not copy the link: ${e.message}`, 'error');
         }
+    };
+
+    /** A copied link to a note of this notebook as a page link (docs/pages.md) for the note `from`; null for any other text. */
+    const pageLink = (text, from, now) => {
+        if (!/^https?:\/\/\S+$/.test(text.trim())) return null;
+        const url = new URL(text.trim());
+        const id = url.origin === location.origin && url.pathname === location.pathname && url.searchParams.get('note');
+        const target = id && library.findByNoteId(id);
+        if (!target) return null;
+        const at = url.searchParams.get('at') ?? '';
+        const body = at && (target.id === from.id ? now : FM.split(library.text(target.id) ?? '').body);
+        const line = body ? findSlug(body, at) : -1;
+        // (A heading: with its text.)
+        const heading = line >= 0 && /^[ \t>]*(?:\[!\w+\][+-]?[ \t]*)?#{1,6}[ \t]/.test(body.split('\n')[line]) ? textMask(body).split('\n')[line].replaceAll('\0', '').trim() : '';
+        const name = `${target.title}${heading && heading !== target.title ? ` › ${heading}` : ''}`.replace(/[[\]]/g, '');
+        const href = noteLinkHref(library.pathOf(from.id) ?? '', library.pathOf(target.id));
+        return `[${name}](${href}${at ? `#${encodeURIComponent(at)}` : ''})`;
     };
 
     const openNote = (item) => {
@@ -626,14 +658,17 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         : { ...x, [which]: !x[which] }));
     const toggleFocus = () => setSettings((x) => ({ ...x, focusMode: !x.focusMode }));
 
-    // Keyboard shortcuts (desktop browsers).
-    useEffect(() => {
+    // Keyboard shortcuts (desktop browsers). (At once: the next key may come right after a dialog closes.)
+    useLayoutEffect(() => {
         const key = (e) => {
             if (dialog) return;
             const mod = e.ctrlKey || e.metaKey;
             if (mod && e.key.toLowerCase() === 'e' && !e.shiftKey) {
                 e.preventDefault();
                 filterRef.current?.focus();
+            } else if (mod && notebook && !e.shiftKey && ((e.code === 'KeyP' && !e.altKey) || (e.code === 'KeyO' && e.altKey))) {
+                e.preventDefault(); // (the browser's printing)
+                quickOpen();
             } else if (mod && e.key.toLowerCase() === 'n' && notebook) {
                 e.preventDefault();
                 newNote(null);
@@ -654,6 +689,12 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const toggleTag = (t) => setFilterTags((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
 
     // ---- actions ----
+    const quickOpen = () => setDialog(<QuickOpen library={library} recent={settings.recentNotes ?? []} onClose={() => setDialog(null)} onPick={async (n) => {
+        if (n.notebook) await openNotebook(n.notebook, { keepNote: true });
+        const item = n.item ?? library.items.get(n.id);
+        if (item) openNote(item);
+        else toast(`“${n.title}” is not in “${n.notebook.name}” anymore.`, 'warning');
+    }} />);
     const newNote = (parentId) => setDialog(
         <PromptDialog title="New Note" label="Name" initial="" okText="Create"
             onOk={async (name) => {
@@ -794,6 +835,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
     const notebookMenu = () => setDialog(
         <Menu title={notebook.name} onClose={() => setDialog(null)} items={[
             { label: 'New Note', icon: 'plus', action: () => newNote(null) },
+            { label: 'Quick Open…', icon: 'search', hint: 'A note by part of its name (Ctrl+P)', action: quickOpen },
             { label: 'New Folder…', icon: 'folderNew', action: () => newFolder(null), disabled: !library.online },
             { label: 'Set Notebook Icon…', icon: 'smile', action: () => setDialog(
                 <IconPicker title={`Icon for “${notebook.name}”`} current={notebook.dir?.['X-Marknote-Emoji']}
@@ -814,8 +856,16 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
 
     const openPath = (href, from) => {
         const target = library.noteAt(from.id, href);
-        if (target) openNote(target);
-        else toast(`No note at “${href.split('#')[0]}” in this notebook.`, 'warning');
+        let at = href.split('#')[1] ?? '';
+        try {
+            at = decodeURIComponent(at);
+        } catch {
+            // keep it as written
+        }
+        if (target) {
+            openNote(target);
+            if (at) setGoTo({ id: target.id, at });
+        } else toast(`No note at “${href.split('#')[0]}” in this notebook.`, 'warning');
     };
 
     // ---- layout ----
@@ -965,7 +1015,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             fontScale={settings.fontScale} setFontScale={(v) => setSettings((x) => ({ ...x, fontScale: v }))}
             reviewName={settings.reviewName ?? ''} setReviewName={(v) => setSettings((x) => ({ ...x, reviewName: v }))}
             showReview={settings.showReview} setShowReview={(v) => setSettings((x) => ({ ...x, showReview: v }))}
-            gdocRequest={gdocRequest?.id === note.id ? gdocRequest : null} onGdocRequestDone={() => setGdocRequest(null)} />
+            gdocRequest={gdocRequest?.id === note.id ? gdocRequest : null} onGdocRequestDone={() => setGdocRequest(null)}
+            goTo={goTo?.id === note.id ? goTo.at : null} onWentTo={() => setGoTo(null)} onCopyLink={library.isLockedNote(note.id) ? null : copyLink} pageLink={pageLink} />
     ) : (
         <section class="note-panel empty"><p class="hint">{notebook ? 'Choose a note, or create one with +.' : 'Choose a notebook.'}</p></section>
     );

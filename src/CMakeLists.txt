@@ -188,6 +188,7 @@ ecm_add_qml_module(marknote_static
         commands/callouts.h commands/callouts.cpp
         reviewblock.h reviewblock.cpp
         joinlines.h joinlines.cpp
+        words.h words.cpp
         reviewhighlighter.h reviewhighlighter.cpp
         linespacing.h linespacing.cpp
         spellcheck.h spellcheck.cpp
