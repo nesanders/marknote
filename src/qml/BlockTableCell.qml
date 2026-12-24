@@ -448,7 +448,7 @@ Item {
 
     Component.onCompleted: {
         Qt.callLater(() => {
-            if (typeof root === "undefined" || !root) {
+            if (typeof root === "undefined" || typeof root?.focused !== "function") {
                 return; // (the cell went meanwhile)
             }
             if (root.focused()) {

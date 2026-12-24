@@ -47,6 +47,7 @@ std::unique_ptr<ParseBlockCommand> ParseBlockCommand::done() const
     same->m_originalBlock = m_originalBlock;
     same->m_newBlocks = m_newBlocks;
     same->m_inPlace = m_inPlace;
+    same->m_caret = m_caret;
     same->m_firstTime = false;
     return same;
 }
@@ -56,7 +57,9 @@ void ParseBlockCommand::undo()
     if (m_inPlace) {
         m_originalBlock->swapUnparsedMarkdown(m_unparsedBefore);
         m_model->swapText(m_originalBlock, m_newBlocks.first());
-        m_model->requestFocus(m_originalBlock);
+        if (m_caret) {
+            m_model->requestFocus(m_originalBlock);
+        }
         return;
     }
     for (int i = 0; i < m_newBlocks.size(); i++) {
@@ -74,7 +77,7 @@ void ParseBlockCommand::redo()
     if (m_inPlace) {
         m_originalBlock->swapUnparsedMarkdown(QString());
         m_model->swapText(m_originalBlock, m_newBlocks.first());
-        if (!std::exchange(m_firstTime, false)) {
+        if (!std::exchange(m_firstTime, false) && m_caret) {
             m_model->requestFocus(m_originalBlock);
         }
         return;

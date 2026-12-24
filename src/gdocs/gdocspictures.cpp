@@ -145,6 +145,7 @@ Pictures::Pictures(const QJsonObject &link, PictureSource *source, std::function
         m_entries.insert(key.at(0),
                          Entry{e.value(u"src"_s).toString(),
                                e.value(u"alt"_s).toString(),
+                               e.value(u"title"_s).toString(),
                                strings(e.value(u"md5"_s)),
                                strings(e.value(u"objects"_s)),
                                e.value(u"ratio"_s).toDouble(),
@@ -240,12 +241,14 @@ void Pictures::assign(const QString &body, const QStringList &texts)
     m_chars.clear();
     QStringList found; // sources, in order
     QHash<QString, QString> alts;
+    QHash<QString, QString> titles;
     const QList<Image> images = project(body).images;
     m_rows.clear();
     for (const Image &image : images) {
         if (!alts.contains(image.src)) {
             found << image.src;
             alts.insert(image.src, image.alt);
+            titles.insert(image.src, image.title);
         }
         m_rows.insert(image.src);
     }
@@ -284,11 +287,12 @@ void Pictures::assign(const QString &body, const QStringList &texts)
         const QStringList before = ch.isNull() ? QStringList() : m_entries.value(ch).md5;
         if (ch.isNull() || (!md5.isEmpty() && !before.isEmpty() && !before.contains(md5) && !m_around.contains(ch))) {
             ch = free(QStringList{body} + texts);
-            m_entries.insert(ch, Entry{src, {}, {}, {}, 0, {}, false});
+            m_entries.insert(ch, Entry{src, {}, {}, {}, {}, 0, {}, false});
         }
         Entry &e = m_entries[ch];
         e.src = src;
         e.alt = alts.value(src);
+        e.title = titles.value(src);
         if (!md5.isEmpty() && !e.md5.contains(md5) && !m_around.contains(ch)) {
             e.md5 = before + QStringList{md5};
         }
@@ -297,7 +301,7 @@ void Pictures::assign(const QString &body, const QStringList &texts)
     // Those added in the Doc: files of the note once they are in its text (receive).
     for (const QString &id : std::as_const(m_fresh)) {
         if (charOf(id).isNull()) {
-            m_entries.insert(free(QStringList{body} + texts), Entry{u"marknote-picture:"_s + id, {}, {}, {id}, 0, {}, true});
+            m_entries.insert(free(QStringList{body} + texts), Entry{u"marknote-picture:"_s + id, {}, {}, {}, {id}, 0, {}, true});
             m_others.removeAll(id);
         }
     }
@@ -349,7 +353,7 @@ QString Pictures::markdown(QChar ch) const
         return {};
     }
     static const QRegularExpression space(u"\\s"_s);
-    return u"!["_s + it->alt + u"]("_s + (it->src.contains(space) ? u'<' + it->src + u'>' : it->src) + u')';
+    return u"!["_s + it->alt + u"]("_s + (it->src.contains(space) ? u'<' + it->src + u'>' : it->src) + (it->title.isEmpty() ? QString() : u' ' + it->title) + u')';
 }
 
 Pictures::Upload Pictures::receive(const QJsonObject &doc, QString &body, ApiError *error)
@@ -397,7 +401,7 @@ Pictures::Upload Pictures::receive(const QJsonObject &doc, QString &body, ApiErr
             all = false;
             continue;
         }
-        m_entries.insert(ch, Entry{file.src, altOf(doc, id), file.md5.isEmpty() ? QStringList() : QStringList{file.md5}, {id}, 0, {}, false});
+        m_entries.insert(ch, Entry{file.src, altOf(doc, id), {}, file.md5.isEmpty() ? QStringList() : QStringList{file.md5}, {id}, 0, {}, false});
         m_chars.remove(e.src);
         m_chars.insert(file.src, QString(ch));
         body.replace(link, markdown(ch));
@@ -557,6 +561,9 @@ void Pictures::keep(QJsonObject &link, const QJsonObject *doc) const
         QJsonObject o{{u"src"_s, e.src}, {u"objects"_s, QJsonArray::fromStringList(e.objects)}};
         if (!e.alt.isEmpty()) {
             o.insert(u"alt"_s, e.alt);
+        }
+        if (!e.title.isEmpty()) {
+            o.insert(u"title"_s, e.title);
         }
         if (!e.md5.isEmpty()) {
             o.insert(u"md5"_s, QJsonArray::fromStringList(e.md5));

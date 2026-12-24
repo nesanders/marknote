@@ -34,6 +34,9 @@ private:
     TreeItem *m_wrappedListItem = nullptr;
     TreeItem *m_wrappedList = nullptr;
 
+    int m_oldFirstNumber = -1;
+    int m_targetFirstNumber = -1;
+
     bool m_isValid = true;
 };
 

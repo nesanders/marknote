@@ -145,6 +145,7 @@ private:
     struct Entry {
         QString src;
         QString alt;
+        QString title;
         QStringList md5;
         QStringList objects;
         double ratio = 0;

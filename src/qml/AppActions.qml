@@ -35,6 +35,14 @@ QtObject {
         return root.window.findPage("RichEditPage");
     }
 
+    /// For what works in the text being edited: a menu takes the focus from it.
+    function inText(run: var): void {
+        const page = root.editorPage();
+        if (page) {
+            EditorActions.inText(() => run(page), root.window.activeFocusItem);
+        }
+    }
+
     function setSort(mode: string): void {
         Config.sortBehaviour = mode;
         Config.save();
@@ -223,6 +231,14 @@ QtObject {
 
     // Edit
 
+    property Kirigami.Action quickOpen: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Quick Open…")
+        tooltip: KI18n.i18nc("@info:tooltip", "Open a note by part of its name")
+        icon.name: "quickopen"
+        shortcut: "Ctrl+P"
+        onTriggered: root.window.openQuickOpen()
+    }
+
     property Kirigami.Action findNotes: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Filter Notes")
         icon.name: "view-filter"
@@ -252,7 +268,7 @@ QtObject {
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+1"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setHeadingLevel(1)
+        onTriggered: root.inText(page => page.setHeadingLevel(1))
     }
 
     property Kirigami.Action heading2: Kirigami.Action {
@@ -261,7 +277,7 @@ QtObject {
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+2"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setHeadingLevel(2)
+        onTriggered: root.inText(page => page.setHeadingLevel(2))
     }
 
     property Kirigami.Action heading3: Kirigami.Action {
@@ -270,7 +286,7 @@ QtObject {
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+3"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setHeadingLevel(3)
+        onTriggered: root.inText(page => page.setHeadingLevel(3))
     }
 
     property Kirigami.Action heading4: Kirigami.Action {
@@ -279,7 +295,7 @@ QtObject {
         icon.name: "format-text-heading"
         shortcut: "Ctrl+Alt+4"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setHeadingLevel(4)
+        onTriggered: root.inText(page => page.setHeadingLevel(4))
     }
 
     property Kirigami.Action paragraph: Kirigami.Action {
@@ -288,7 +304,7 @@ QtObject {
         icon.name: "format-text-paragraph"
         shortcut: "Ctrl+Alt+0"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setHeadingLevel(0)
+        onTriggered: root.inText(page => page.setHeadingLevel(0))
     }
 
     property Kirigami.Action bulletList: Kirigami.Action {
@@ -297,7 +313,7 @@ QtObject {
         icon.name: "format-list-unordered"
         shortcut: "Ctrl+Shift+8"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setListKind(1, true)
+        onTriggered: root.inText(page => page.setListKind(1, true))
     }
 
     property Kirigami.Action numberedList: Kirigami.Action {
@@ -306,7 +322,7 @@ QtObject {
         icon.name: "format-list-ordered"
         shortcut: "Ctrl+Shift+7"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setListKind(0, true)
+        onTriggered: root.inText(page => page.setListKind(0, true))
     }
 
     property Kirigami.Action checklist: Kirigami.Action {
@@ -315,7 +331,7 @@ QtObject {
         icon.name: "view-list-details"
         shortcut: "Ctrl+Shift+9"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.setListKind(2, true)
+        onTriggered: root.inText(page => page.setListKind(2, true))
     }
 
     property Kirigami.Action quoteBlock: Kirigami.Action {
@@ -324,7 +340,7 @@ QtObject {
         icon.name: "format-text-blockquote"
         shortcut: "Ctrl+Shift+."
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.toggleQuote()
+        onTriggered: root.inText(page => page.toggleQuote())
     }
 
     property Kirigami.Action codeBlock: Kirigami.Action {
@@ -333,7 +349,7 @@ QtObject {
         icon.name: "format-text-code"
         shortcut: "Ctrl+Alt+C"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.toggleCodeBlock()
+        onTriggered: root.inText(page => page.toggleCodeBlock())
     }
 
     property Kirigami.Action joinLines: Kirigami.Action {
@@ -342,7 +358,7 @@ QtObject {
         icon.name: "format-justify-fill"
         shortcut: "Ctrl+J"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.joinLines()
+        onTriggered: root.inText(page => page.joinLines())
     }
 
     property Kirigami.Action moveBlockUp: Kirigami.Action {
@@ -351,7 +367,7 @@ QtObject {
         icon.name: "go-up"
         shortcut: "Ctrl+Alt+Up"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.moveBlockBy(-1)
+        onTriggered: root.inText(page => page.moveBlockBy(-1))
     }
 
     property Kirigami.Action moveBlockDown: Kirigami.Action {
@@ -360,7 +376,54 @@ QtObject {
         icon.name: "go-down"
         shortcut: "Ctrl+Alt+Down"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.moveBlockBy(1)
+        onTriggered: root.inText(page => page.moveBlockBy(1))
+    }
+
+    property Kirigami.Action duplicateBlock: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Duplicate Block")
+        tooltip: KI18n.i18nc("@info:tooltip", "Put a copy of the block below it")
+        icon.name: "edit-duplicate"
+        shortcut: "Ctrl+D"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.duplicateBlocks())
+    }
+
+    // (Ctrl+K, with no text selected: linkOrDelete.)
+    property Kirigami.Action deleteBlock: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Delete Block (Ctrl+K)")
+        tooltip: KI18n.i18nc("@info:tooltip", "Delete the block, or all that is selected")
+        icon.name: "edit-delete"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.deleteBlocks())
+    }
+
+    // Case, with Kate's keys
+
+    property Kirigami.Action uppercase: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Uppercase")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make capitals of the selected text, or of the word at the cursor")
+        icon.name: "format-text-uppercase"
+        shortcut: "Ctrl+U"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.changeCase(0))
+    }
+
+    property Kirigami.Action lowercase: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Lowercase")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make small letters of the selected text, or of the word at the cursor")
+        icon.name: "format-text-lowercase"
+        shortcut: "Ctrl+Shift+U"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.changeCase(1))
+    }
+
+    property Kirigami.Action capitalize: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Capitalize")
+        tooltip: KI18n.i18nc("@info:tooltip", "Begin each selected word, or the word at the cursor, with a capital")
+        icon.name: "format-text-capitalize"
+        shortcut: "Ctrl+Alt+U"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.changeCase(2))
     }
 
     // Inline formatting and links
@@ -371,7 +434,7 @@ QtObject {
         icon.name: "format-text-bold"
         shortcut: StandardKey.Bold
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.toggleBold()
+        onTriggered: root.inText(page => page.toggleBold())
     }
 
     property Kirigami.Action italic: Kirigami.Action {
@@ -380,7 +443,7 @@ QtObject {
         icon.name: "format-text-italic"
         shortcut: StandardKey.Italic
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.toggleItalic()
+        onTriggered: root.inText(page => page.toggleItalic())
     }
 
     property Kirigami.Action strikethrough: Kirigami.Action {
@@ -389,16 +452,15 @@ QtObject {
         icon.name: "format-text-strikethrough"
         shortcut: "Ctrl+Shift+X"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.toggleStrikethrough()
+        onTriggered: root.inText(page => page.toggleStrikethrough())
     }
 
     property Kirigami.Action insertLink: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Insert Link…")
-        tooltip: KI18n.i18nc("@info:tooltip", "Insert a link, with the selected text as its text")
+        tooltip: KI18n.i18nc("@info:tooltip", "Insert a link, with the selected text as its text (Ctrl+K with text selected)")
         icon.name: "insert-link-symbolic"
-        shortcut: "Ctrl+K"
         enabled: root.canFormat
-        onTriggered: root.editorPage()?.insertLink()
+        onTriggered: root.inText(page => page.insertLink())
     }
 
     // Comments and suggested edits (docs/review.md)

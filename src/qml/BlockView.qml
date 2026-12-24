@@ -57,6 +57,129 @@ Item {
             root.activeItem?.joinLines?.();
         }
     }
+    /// The field with the caret, or what it is in, that has a function of its own for a key (a row of a to-do block).
+    function fieldWith(name: string): Item {
+        for (let at = root.activeItem; at && at !== root; at = at.parent) {
+            if (typeof at[name] === "function") {
+                return at;
+            }
+        }
+        return null;
+    }
+    /// What the keys for blocks act on: all that is selected, or the block with the caret.
+    function keyBlocks(): var {
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            return m.selectedBlocks();
+        }
+        const block = m.focusedBlock();
+        return CommandManager.isInNote(block) ? [block] : [];
+    }
+    /// The block with the caret, with what was typed in it parsed: before it is copied or moved, not after
+    /// that (an undo would undo only the parsing, or the typing with it).
+    function typedBlock(): var {
+        const m = richDocumentHandler.treeModel;
+        const block = m.focusedBlock();
+        if (!CommandManager.isInNote(block)) {
+            return null;
+        }
+        const line = m.lineOf(block);
+        if (line >= 0) {
+            root.leaveText();
+        }
+        return CommandManager.isInNote(block) ? block : m.lineAt(line);
+    }
+    /// Ctrl+D.
+    function duplicateBlocks(): void {
+        const row = root.fieldWith("duplicateRow");
+        if (row) {
+            row.duplicateRow();
+            return;
+        }
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            CommandManager.duplicateBlocks(m.selectedBlocks(), null, 0);
+            return;
+        }
+        const pos = Math.max(0, m.focusedBlockCursorPos());
+        const block = root.typedBlock();
+        if (block) {
+            CommandManager.duplicateBlocks([block], block, pos);
+        }
+    }
+    /// Ctrl+K.
+    function deleteBlocks(): void {
+        const row = root.fieldWith("deleteRow");
+        if (row) {
+            row.deleteRow();
+            return;
+        }
+        CommandManager.deleteBlocks(root.keyBlocks(), true);
+    }
+    /// Ctrl+Shift+Up and Down.
+    function moveBlocks(delta: int): void {
+        const row = root.fieldWith("moveRow");
+        if (row) {
+            row.moveRow(delta);
+            return;
+        }
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            CommandManager.moveBlocksBy(m.selectedBlocks(), delta);
+            return;
+        }
+        const pos = m.focusedBlockCursorPos();
+        const block = root.typedBlock();
+        if (block) {
+            CommandManager.moveBlockBy(block, delta);
+            m.requestFocus(block, pos);
+        }
+    }
+    /// Another case for what is selected, or for the word at the caret (0 upper, 1 lower, 2 capitals).
+    function changeCase(how: int): void {
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            CommandManager.changeCaseOf(m.selectedBlocks(), how);
+            return;
+        }
+        const own = root.fieldWith("changeCase");
+        if (own) {
+            own.changeCase(how);
+            return;
+        }
+        // Code, or a cell of a table.
+        const field = root.activeItem;
+        if (!field || field.readOnly !== false || field.selectionStart === undefined) {
+            return;
+        }
+        const was = field.text;
+        const r = CommandManager.changedCase(was, field.selectionStart, field.selectionEnd, how, m.focusedBlock()?.data.type !== MDOptions.ElementType.Code);
+        if (r.text === was) {
+            return;
+        }
+        let from = 0;
+        while (was[from] === r.text[from]) ++from;
+        let end = 0;
+        while (end < was.length - from && end < r.text.length - from && was[was.length - 1 - end] === r.text[r.text.length - 1 - end]) ++end;
+        field.remove(from, was.length - end);
+        field.insert(from, r.text.slice(from, r.text.length - end));
+        field.select(r.from, r.to);
+    }
+    /// Shows a block, with the caret at its start.
+    function goToBlock(block): void {
+        if (!block) {
+            return;
+        }
+        richDocumentHandler.treeModel.requestFocus(block, 0);
+        let top = block;
+        while (top.parent && top.parent.parent) {
+            top = top.parent;
+        }
+        const row = top.parent ? top.parent.children.indexOf(top) : -1;
+        if (row >= 0) {
+            Qt.callLater(() => blockListView.positionViewAtIndex(row, top === block ? ListView.Beginning : ListView.Contain));
+        }
+    }
     function selectAllBlocks(includeTitle: bool): void {
         root.leaveText();
         richDocumentHandler.treeModel.selectAll(includeTitle);

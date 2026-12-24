@@ -407,7 +407,7 @@ BlockTemplate {
                         flushTimer();
                         if (root.isMermaid && root.hasCode) {
                             Qt.callLater(() => {
-                                if (!root) return;
+                                if (typeof root === "undefined" || !root) return; // (gone meanwhile)
                                 if (!codeText.activeFocus && !languageTextField.activeFocus) {
                                     root.sourceVisible = false;
                                 }
@@ -462,7 +462,7 @@ BlockTemplate {
 
                 Component.onCompleted: {
                     Qt.callLater(() => {
-                        if (!root)
+                        if (typeof root === "undefined" || !root) // (gone meanwhile)
                             return;
 
                         if (root.cppModel && root.block === root.cppModel.focusedBlock()) {
@@ -550,7 +550,7 @@ BlockTemplate {
                 onActiveFocusChanged: {
                     if (!activeFocus && root.isMermaid && root.hasCode) {
                         Qt.callLater(() => {
-                            if (!root) return;
+                            if (typeof root === "undefined" || !root) return; // (gone meanwhile)
                             if (!codeText.activeFocus && !languageTextField.activeFocus) {
                                 root.sourceVisible = false;
                             }

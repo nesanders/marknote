@@ -68,6 +68,12 @@ private Q_SLOTS:
         QCOMPARE(PageLinks::href(nb + u"/Launch plan/Venues/Lisbon.md"_s, nb + u"/Folder/Note.md"_s), u"../../Folder/Note.md"_s);
         write(nb + u"/A (1)/50% <done>.md"_s);
         QCOMPARE(PageLinks::markdown(nb + u"/Scratch.md"_s, nb + u"/A (1)/50% <done>.md"_s), u"[50% <done>](A%20%281%29/50%25%20%3Cdone%3E.md)"_s);
+        // To a block of a note (its first words), and what the link opens.
+        const QString link = PageLinks::markdown(nb + u"/Folder/Note.md"_s, nb + u"/Scratch.md"_s, u"Scratch › [Größe] of it"_s, u"größe-of-it"_s);
+        QCOMPARE(link, u"[Scratch › Größe of it](../Scratch.md#gr%C3%B6%C3%9Fe-of-it)"_s);
+        QVERIFY(PageLinks::isPageLink(u"../Scratch.md#gr%C3%B6%C3%9Fe-of-it"_s));
+        QCOMPARE(PageLinks::resolve(u"../Scratch.md#gr%C3%B6%C3%9Fe-of-it"_s, nb + u"/Folder/Note.md"_s), nb + u"/Scratch.md"_s);
+        QCOMPARE(PageLinks::markdown(nb + u"/A.md"_s, nb + u"/A.md"_s, u"A"_s, QString()), u"[A](A.md)"_s);
         QCOMPARE(PageLinks::resolve(u"A%20%281%29/50%25%20%3Cdone%3E.md"_s, nb + u"/Scratch.md"_s), nb + u"/A (1)/50% <done>.md"_s);
         QCOMPARE(PageLinks::resolve(u"../Scratch.md"_s, QUrl::fromLocalFile(nb + u"/Folder/Note.md"_s).toString()), nb + u"/Scratch.md"_s);
 
@@ -114,6 +120,21 @@ private Q_SLOTS:
         const QString html2 = MDDataGenerator::toHtml(doc2->items().at(1), doc2);
         const QString chips2 = PageLinks::renderHtml(html2, nb + u"/Launch plan.md"_s, u"#123456"_s, u"#999999"_s);
         QVERIFY2(chips2.contains(u"\">Scratch</span></a>"_s), qPrintable(chips2));
+
+        // Links to blocks are chips too, and lead to the note and the block.
+        const QString md3 = u"[Note › Größe](Folder/Note.md#gr%C3%B6%C3%9Fe) and [up](../Scratch.md#one-two), [not there](Gone.md#one), [here](#one).\n"_s;
+        write(nb + u"/Folder/Deep/X.md"_s);
+        for (const auto &[folder, note, link] : {std::tuple(nb, u"/Launch plan.md"_s, u"/Folder/Note.md#gr%C3%B6%C3%9Fe"_s), std::tuple(QString(nb + u"/Folder"_s), u"/Note.md"_s, u"/Scratch.md#one-two"_s)}) {
+            QByteArray utf83 = md3.toUtf8();
+            QTextStream stream3(&utf83);
+            auto doc3 = parser.parse(stream3, folder, note.mid(1));
+            const QString html3 = MDDataGenerator::toHtml(doc3->items().at(1), doc3);
+            QVERIFY2(html3.contains(u"href=\""_s + nb + link + u'"'), qPrintable(html3));
+            QVERIFY2(html3.contains(u"href=\"Gone.md#one\""_s) && html3.contains(u"href=\"#one"_s), qPrintable(html3));
+            QVERIFY(PageLinks::isRenderedPageLink(nb + link));
+            QCOMPARE(PageLinks::resolve(nb + link, folder + note), nb + link.section(u'#', 0, 0));
+            QVERIFY(!PageLinks::renderHtml(html3, folder + note, u"#123456"_s, u"#999999"_s).contains(u"href=\""_s + nb + link + u"\">"_s));
+        }
     }
 
     void testInlineHtml()

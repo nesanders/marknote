@@ -48,6 +48,9 @@
 #include "mdtreemodel/mddatagenerator.h"
 #include "todoblock.h"
 #include "joinlines.h"
+#include "noteimage.h"
+#include "turninto.h"
+#include "words.h"
 #include <QDesktopServices>
 #include <QRegularExpression>
 #include <QUrl>
@@ -313,6 +316,279 @@ void CommandManager::joinLinesOf(const QList<TreeItem *> &blocks)
     stack->endMacro();
 }
 
+QVariantMap CommandManager::changedCase(const QString &text, int from, int to, int how, bool markdown) const
+{
+    const Words::Changed changed = Words::changeCase(text, from, to, Words::Case(std::clamp(how, 0, 2)), markdown ? Words::textMask(text) : text);
+    return {{u"text"_s, changed.text}, {u"from"_s, changed.from}, {u"to"_s, changed.to}};
+}
+
+void CommandManager::changeCaseOf(const QList<TreeItem *> &blocks, int how)
+{
+    auto stack = currentUndoStack();
+    if (!stack || m_readOnly) {
+        return;
+    }
+    m_model->flushEdits();
+    // As Markdown, item by item: whatever is in them, only its text changes.
+    QList<std::pair<TreeItem *, QString>> changed;
+    const std::function<void(TreeItem *)> look = [&](TreeItem *block) {
+        const auto type = block->type();
+        if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading || type == MDOptions::ElementType::Code || type == MDOptions::ElementType::Table) {
+            const QString text = type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading ? getBlockText(block) : blocksToMarkdown({block});
+            if (const QString other = changedCase(text, 0, int(text.size()), how, true).value(u"text"_s).toString(); other != text) {
+                changed.append({block, other});
+            }
+            return;
+        }
+        const auto children = block->children();
+        for (TreeItem *child : children) {
+            look(child);
+        }
+    };
+    for (TreeItem *block : topmostOf(blocks)) {
+        look(block);
+    }
+    if (changed.isEmpty()) {
+        return;
+    }
+    stack->beginMacro(u"Change case"_s);
+    for (const auto &[block, text] : std::as_const(changed)) {
+        parseBlock(block, text);
+    }
+    stack->endMacro();
+}
+
+QVariantMap CommandManager::pictureOf(const QString &markdown) const
+{
+    const auto image = markdown.startsWith(u"!["_s) ? NoteImage::parse(markdown) : std::nullopt;
+    return image ? QVariantMap{{u"alt"_s, image->alt}, {u"width"_s, image->width}, {u"caption"_s, image->caption}} : QVariantMap();
+}
+
+void CommandManager::setPicture(TreeItem *block, int width, const QString &caption)
+{
+    auto image = isInNote(block) ? NoteImage::parse(getBlockText(block)) : std::nullopt;
+    if (!image || m_readOnly) {
+        return;
+    }
+    const QString before = image->markdown();
+    image->width = std::clamp(width, 0, NoteImage::MaxWidth);
+    image->caption = caption;
+    if (image->markdown() != before) {
+        auto *command = new ParseBlockCommand(block, image->markdown(), m_model);
+        if (m_model->focusedBlock() != block) {
+            command->leaveCaret();
+        }
+        pushCommand(command);
+    }
+}
+
+int CommandManager::wordsIn(const QString &markdown, int from, int to) const
+{
+    const QString mask = Words::textMask(markdown);
+    return Words::count(QStringView(mask).mid(from, to < 0 ? -1 : to - from));
+}
+
+QStringList CommandManager::blockKinds() const
+{
+    return TurnInto::kinds();
+}
+
+QString CommandManager::blockKind(TreeItem *block) const
+{
+    TreeItem *item = movable(block);
+    return isInNote(item) ? TurnInto::kindOf(blocksToMarkdown({item})) : QString();
+}
+
+bool CommandManager::turnInto(TreeItem *block, const QString &kind)
+{
+    TreeItem *item = movable(block);
+    auto stack = currentUndoStack();
+    if (!isInNote(item) || !stack || m_readOnly) {
+        return false;
+    }
+    m_model->flushEdits();
+    const QString made = TurnInto::into(blocksToMarkdown({item}), kind);
+    if (made.isNull()) {
+        return false;
+    }
+    stack->beginMacro(u"Turn into %1"_s.arg(kind));
+    if (item->type() == MDOptions::ElementType::ListItem && kind.endsWith(u"ist"_s)) {
+        // Another kind of list: as the toolbar does it.
+        const bool ordered = kind == u"Numbered list";
+        const auto md = item->itemAs<MD::ListItem>();
+        const bool wasOrdered = md && md->listType() == MD::ListItem::Ordered;
+        if (isTaskItem(item) != (kind == u"Checklist")) {
+            toggleTaskItem(item);
+        }
+        if (ordered != wasOrdered && item->childCount() > 0) {
+            changeListType(item->child(0), ordered ? 0 : 1);
+        }
+        stack->endMacro();
+        if (isInNote(item)) {
+            m_model->requestFocus(item, -1);
+        }
+        return true;
+    }
+    QList<TreeItem *> gone{item};
+    TreeItem *below = item;
+    if (item->type() == MDOptions::ElementType::ListItem) {
+        // The list ends above it, and goes on in another one below.
+        below = item->parent();
+        gone = below->children().mid(item->row());
+        const QString rest = blocksToMarkdown(gone.mid(1));
+        insertBlockBelow(below, rest);
+    }
+    if (made.trimmed().isEmpty()) {
+        insertParagraphBelow(below, QString());
+    } else {
+        insertBlockBelow(below, made);
+    }
+    TreeItem *fresh = below->parent()->child(below->row() + 1);
+    removeBlocks(gone);
+    stack->endMacro();
+    m_model->requestFocus(fresh, -1);
+    if (TreeItem *title = fresh; title && title->isCallout()) {
+        // (Its first text, not the last.)
+        while (title->childCount() > 0) {
+            title = title->child(0);
+        }
+        m_model->requestFocus(title, -1);
+    }
+    return true;
+}
+
+void CommandManager::duplicateBlocks(const QList<TreeItem *> &blocks, TreeItem *focused, int position)
+{
+    auto stack = currentUndoStack();
+    if (!stack || m_readOnly) {
+        return;
+    }
+    m_model->flushEdits();
+    const QList<TreeItem *> top = topmostOf(blocks);
+    if (top.isEmpty() || !isInNote(top.last())) {
+        return;
+    }
+    // A comment stays with the text it is on, a suggestion with its author, and a to-do item with its card
+    // (docs/todo.md): the copy is a new one.
+    static const QRegularExpression comment(uR"(\{==([\s\S]*?)==\}(?:\{#[A-Za-z0-9_-]+\})?)"_s);
+    static const QRegularExpression id(uR"(([+-]\}|~~\})\{#[A-Za-z0-9_-]+\})"_s);
+    static const QRegularExpression row(uR"(^([ \t>]*[-*+][ \t]+\[[ xX]\][ \t].*?)[ \t]+\^[a-z0-9]{4,8}[ \t]*$)"_s, QRegularExpression::MultilineOption);
+    const QString markdown = blocksToMarkdown(top).replace(comment, u"\\1"_s).replace(id, u"\\1"_s).replace(row, u"\\1"_s);
+    // Where the caret is in the block.
+    QList<int> rows;
+    if (top.size() == 1 && focused && (focused == top.first() || focused->isDescendantOf(top.first()))) {
+        for (TreeItem *at = focused; at != top.first(); at = at->parent()) {
+            rows.prepend(at->row());
+        }
+    }
+    TreeItem *last = top.last();
+    QList<TreeItem *> made;
+    stack->beginMacro(u"Duplicate"_s);
+    if (last->type() == MDOptions::ElementType::ListItem) {
+        made = listItemsOf(markdown, last);
+        if (!made.isEmpty()) {
+            pushCommand(new InsertItemsCommand(last->parent(), last->row() + 1, made, m_model));
+        }
+    }
+    if (made.isEmpty()) {
+        TreeItem *below = blockBelowWhichTextGoes(last);
+        TreeItem *parent = below->parent();
+        const int from = below->row() + 1;
+        const int before = parent->childCount();
+        insertBlockBelow(below, markdown);
+        for (int i = from; i < from + parent->childCount() - before; ++i) {
+            made.append(parent->child(i));
+        }
+    }
+    stack->endMacro();
+    if (made.isEmpty()) {
+        return;
+    }
+    if (top.size() > 1) {
+        m_model->clearFocus();
+        m_model->selectBetween(made.first(), made.last());
+        return;
+    }
+    TreeItem *at = made.first();
+    for (const int child : std::as_const(rows)) {
+        at = child < at->childCount() ? at->child(child) : at;
+    }
+    m_model->requestFocus(at, focused ? position : 0);
+}
+
+bool CommandManager::moveBlocksBy(const QList<TreeItem *> &blocks, int delta)
+{
+    const QList<TreeItem *> top = topmostOf(blocks);
+    if (top.isEmpty() || delta == 0 || m_readOnly) {
+        return false;
+    }
+    if (top.size() == 1) {
+        return moveBlockBy(top.first(), delta);
+    }
+    TreeItem *parent = top.first()->parent();
+    for (qsizetype i = 0; i < top.size(); ++i) {
+        if (top.at(i)->parent() != parent || top.at(i)->row() != top.first()->row() + i) {
+            return false; // (not next to each other)
+        }
+    }
+    // The one on the other side goes past them all.
+    TreeItem *other = delta < 0 ? parent->child(top.first()->row() - 1) : parent->child(top.last()->row() + 1);
+    const int index = delta < 0 ? top.last()->row() + 1 : top.first()->row();
+    if (!other || (other->item() && other->item()->type() == MD::ItemType::Anchor) || other->type() == MDOptions::ElementType::Review || !isValidMove(other, parent, index)) {
+        return false;
+    }
+    pushCommand(new MoveBlockCommand(other, parent, index, m_model));
+    m_model->selectBetween(top.first(), top.last());
+    return true;
+}
+
+QString CommandManager::blockSlug(TreeItem *block) const
+{
+    TreeItem *item = movable(block);
+    return isInNote(item) ? TurnInto::slug(blocksToMarkdown({item})) : QString();
+}
+
+TreeItem *CommandManager::blockOfSlug(const QString &slug) const
+{
+    if (!m_model || !m_model->rootItem() || slug.isEmpty()) {
+        return nullptr;
+    }
+    const QString want = slug.toLower();
+    TreeItem *near = nullptr;
+    const std::function<TreeItem *(TreeItem *)> look = [&](TreeItem *block) -> TreeItem * {
+        const auto children = block->children();
+        if (children.isEmpty()) {
+            const QString its = TurnInto::slug(blocksToMarkdown({block}));
+            if (its == want) {
+                return block;
+            }
+            if (!near && its.startsWith(want)) {
+                near = block;
+            }
+            return nullptr;
+        }
+        for (TreeItem *child : children) {
+            if (TreeItem *found = look(child)) {
+                return found;
+            }
+        }
+        return nullptr;
+    };
+    TreeItem *found = look(m_model->rootItem());
+    return found ? found : near;
+}
+
+QString CommandManager::headingText(TreeItem *block) const
+{
+    static const QRegularExpression mark(uR"(^[ \t]*#{1,6}[ \t])"_s);
+    TreeItem *at = movable(block);
+    if (at && at->isCallout() && at->childCount() > 0) {
+        at = at->child(0);
+    }
+    const QString text = getBlockText(at);
+    return mark.match(text).hasMatch() ? Words::textMask(text).remove(QChar(0)).simplified() : QString();
+}
+
 void CommandManager::typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text)
 {
     auto stack = currentUndoStack();
@@ -491,11 +767,13 @@ void CommandManager::mergeWithPreviousBlock(TreeItem *block, const QString &text
     pushCommand(new MergeWithPreviousBlockCommand(block, joinedTo(getBlockText(target), text), target, m_model));
 }
 
-void CommandManager::deleteBlocks(const QList<TreeItem *> &blocks)
+void CommandManager::deleteBlocks(const QList<TreeItem *> &chosen, bool onward)
 {
-    if (blocks.isEmpty() || !m_model || m_readOnly) {
+    if (chosen.isEmpty() || !m_model || m_readOnly) {
         return;
     }
+    // (Ctrl+K in the text of an item, or in a title, is for all of it.)
+    const QList<TreeItem *> blocks = onward ? topmostOf(chosen) : chosen;
     const auto goes = [&blocks](TreeItem *block) {
         return std::ranges::any_of(blocks, [block](TreeItem *gone) {
             return block == gone || block->isDescendantOf(gone);
@@ -509,8 +787,12 @@ void CommandManager::deleteBlocks(const QList<TreeItem *> &blocks)
     while (below && goes(below)) {
         below = getNextSibling(below);
     }
+    if (onward) {
+        m_model->flushEdits(); // (what was just typed comes back with an undo)
+    }
     removeBlocks(blocks);
-    for (const auto &[block, position] : {std::pair(above, -1), std::pair(below, 0)}) {
+    using Place = std::pair<TreeItem *, int>;
+    for (const auto &[block, position] : onward ? std::array{Place(below, 0), Place(above, -1)} : std::array{Place(above, -1), Place(below, 0)}) {
         if (isInNote(block)) {
             m_model->requestFocus(block, position);
             return;
@@ -1309,9 +1591,8 @@ void CommandManager::moveListItem(TreeItem *sourceBlock, TreeItem *targetParent,
     stack->endMacro();
 }
 
-void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targetParent, int targetIndex)
+QList<TreeItem *> CommandManager::topmostOf(const QList<TreeItem *> &blocks)
 {
-    // Whole items, each once, none inside another, in document order.
     QList<TreeItem *> items;
     for (TreeItem *b : blocks) {
         TreeItem *m = movable(b);
@@ -1341,6 +1622,12 @@ void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targe
     std::sort(top.begin(), top.end(), [&](TreeItem *a, TreeItem *b) {
         return path(a) < path(b);
     });
+    return top;
+}
+
+void CommandManager::moveBlocks(const QList<TreeItem *> &blocks, TreeItem *targetParent, int targetIndex)
+{
+    const QList<TreeItem *> top = topmostOf(blocks);
     if (top.isEmpty()) {
         return;
     }

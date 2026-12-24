@@ -2398,6 +2398,21 @@ async function demoBlockKeys(browser, errors) {
     await press('Control+u', '[ONE TWO]\n\nThree\n\n- four\n- five\n\nLast **word**');
     await page.waitForFunction(() => document.querySelector('.word-count')?.textContent === '2 of 7 words');
     await press('Control+k', '[[ONE TWO]](https://)\n\nThree\n\n- four\n- five\n\nLast **word**');
+    // The same from the toolbar and the block's menu.
+    await page.keyboard.press('Control+z');
+    await put('One TWO'.toUpperCase(), 0, 3);
+    await page.locator('.format-bar button[aria-label="Change case"]').click();
+    await shot(page, 'case-menu');
+    await page.locator('.case-menu button', { hasText: 'lowercase' }).click();
+    assert.equal((await now()).split('\n')[0], '[one] TWO');
+    await page.keyboard.press('Control+z');
+    await put('Last');
+    await page.locator('.cm-line', { hasText: 'Last' }).hover();
+    await page.waitForTimeout(80);
+    await page.locator('.cm-block-grip').click();
+    await page.locator('.cm-block-menu button', { hasText: 'Change case' }).click();
+    await page.locator('.cm-block-menu button', { hasText: 'UPPERCASE' }).click();
+    assert.match(await now(), /LA?\|?A?ST \*\*WORD\*\*$/);
     // Over several blocks: all of them go.
     await page.keyboard.press('Control+z');
     await put('Three', 2, 14);
@@ -2496,18 +2511,26 @@ async function demoQuickOpen(browser, errors) {
     await page.waitForFunction(() => document.querySelector('.note-title')?.textContent === 'Trip to Lisbon');
     assert.equal(await page.locator('.quick-open').count(), 0);
     // Enter at once goes back to the note before; the arrows go through the list.
+    await page.waitForTimeout(100);
     await page.keyboard.press('Control+Alt+o');
-    await page.waitForSelector('.quick-open input:focus');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter'); // (before the notes of the other notebooks are there)
     await page.waitForFunction((t) => document.querySelector('.note-title')?.textContent === t, first);
+    await page.waitForTimeout(100);
     await page.keyboard.press('Control+p');
     await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.querySelectorAll('.quick-open .sheet-item').length > 10);
     const second = (await page.locator('.quick-open .sheet-item.active .sheet-label').innerText()).split('\n')[0];
     assert.notEqual(second, 'Trip to Lisbon');
     await page.keyboard.press('Enter');
     await page.waitForFunction((t) => document.querySelector('.note-title')?.textContent === t, second);
+    await page.waitForSelector('.cm-content');
+    await page.waitForTimeout(300);
+    await page.locator('.cm-content').click();
+    const text = () => page.evaluate(() => document.querySelector('.cm-content').cmTile.view.state.doc.toString());
+    const was = await text();
     await page.keyboard.press('Control+p');
-    await page.keyboard.type('qqqq');
+    await page.keyboard.type('qqqq'); // (all of it is for the dialog)
+    assert.equal(await text(), was);
     await page.getByText('No notes match.').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.quick-open').count(), 0);

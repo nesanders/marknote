@@ -155,7 +155,9 @@ export function random(seed) {
 export async function pictureCase(seed, length = 8) {
     const rnd = random(seed * 104729);
     const table = rnd(2) ? '| What | Look |\n| --- | --- |\n| x | ![](dddd.png) |\n\n' : '';
-    const c = { pictures: true, note: `# Top\n\nAlpha ![](a.png) beta.\n\n- item\n- ![b](bb.png)\n\n${table}![](ccc.png)\n\nOmega.\n`, steps: [] };
+    // (Every other one with widths and captions, docs/images.md.)
+    const [b, c3] = seed % 2 ? ['![b](bb.png)', '![](ccc.png)'] : ['![b|300](bb.png "A (b) \\"caption\\"")', '![|120](ccc.png "One")'];
+    const c = { pictures: true, note: `# Top\n\nAlpha ![](a.png) beta.\n\n- item\n- ${b}\n\n${table}${c3}\n\nOmega.\n`, steps: [] };
     const srcs = ['a.png', 'bb.png', 'ccc.png', 'dddd.png', 'eeeee.png'];
     let state = await replay(c, () => {});
     let ben = 0;

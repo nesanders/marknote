@@ -99,6 +99,9 @@ ecm_add_qml_module(marknote_static
         # Block Editor
         qml/EditorActions.qml
         qml/BlockContextMenu.qml
+        qml/BlockMenuItem.qml
+        qml/BlockPicture.qml
+        qml/QuickOpenDialog.qml
         qml/BlockView.qml
         qml/BlockTemplate.qml
         qml/BlockChooser.qml
@@ -189,6 +192,11 @@ ecm_add_qml_module(marknote_static
         reviewblock.h reviewblock.cpp
         joinlines.h joinlines.cpp
         words.h words.cpp
+        turninto.h turninto.cpp
+        quickopen.h quickopen.cpp
+        noteimage.h noteimage.cpp
+        wordcounter.h wordcounter.cpp
+        quickopenhelper.h quickopenhelper.cpp
         reviewhighlighter.h reviewhighlighter.cpp
         linespacing.h linespacing.cpp
         spellcheck.h spellcheck.cpp

@@ -158,6 +158,9 @@ const draggedField = StateField.define({
 const handleEnv = Facet.define({ combine: (v) => v[0] ?? (() => ({})) });
 const KIND_ICONS = { Text: 'text', 'Bulleted list': 'list', 'Numbered list': 'numbered', Checklist: 'checklist', Quote: 'quote', Callout: 'info', Toggle: 'chevron', 'Code block': 'code' };
 
+/** In this order in the block menu and the toolbar: [name, for actions.changeCase, keys]. */
+export const CASES = [['UPPERCASE', 'upper', 'Ctrl+U'], ['lowercase', 'lower', 'Ctrl+Shift+U'], ['Capitalize Words', 'capital', 'Ctrl+Alt+U']];
+
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 
 const plugin = ViewPlugin.fromClass(class {
@@ -359,6 +362,11 @@ const plugin = ViewPlugin.fromClass(class {
             now && ['Turn into', 'suggest', () => this.openMenu(src, KINDS.map((kind) => [kind, KIND_ICONS[kind] ?? 'heading', kind === now ? null : own(() => turnBlock(view, kind, { ...src, several: false })), kind === now ? '✓' : ''])), '›'],
             ['Duplicate', 'copy', own(() => duplicateBlocks(view, at)), 'Ctrl+D'],
             slug && env.copyLink && ['Copy link', 'link', () => env.copyLink(slug)],
+            env.changeCase && ['Change case', 'font', () => this.openMenu(src, CASES.map(([label, how, keys]) => [label, 'font', own(() => {
+                // Of what is selected in the block, else of all of it.
+                const { from, to, empty } = state.selection.main;
+                env.changeCase(view, how, [!empty && from >= at.from && to <= at.to ? { from, to } : { from: at.from, to: at.to }]);
+            }), keys])), '›'],
             ...(several ? [] : env.more?.(view, src) ?? []),
             '-',
             ['Move up', 'up', move(-1), 'Ctrl+Shift+↑'],
@@ -431,7 +439,7 @@ const plugin = ViewPlugin.fromClass(class {
 
 /**
  * `env` gives what the menu needs of the app: {blocked(): whether blocks cannot be
- * changed now (and says so), copyLink(slug), more(view, src): further items}.
+ * changed now (and says so), copyLink(slug), changeCase(view, how, ranges), more(view, src): further items}.
  */
 export function blockHandles(env = () => ({})) {
     return [draggedField, handleEnv.of(env), plugin];

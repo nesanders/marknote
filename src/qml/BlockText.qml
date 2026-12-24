@@ -13,7 +13,7 @@ import org.kde.ki18n
 Item {
     id: root
 
-    implicitHeight: editing && field ? field.implicitHeight : textView.implicitHeight
+    implicitHeight: editing && field ? field.implicitHeight : pictureLoader.item ? pictureLoader.item.implicitHeight : textView.implicitHeight
     implicitWidth: editing && field ? field.implicitWidth : textView.implicitWidth
 
     /// Where the text is edited. Made when editing first starts: a note has many
@@ -188,15 +188,35 @@ Item {
         }
     }
 
+    /// The picture that is all there is in the block (docs/images.md), or null.
+    readonly property var picture: {
+        const md = root.md ?? "";
+        const picture = md.startsWith("![") ? CommandManager.pictureOf(md) : null;
+        return picture?.caption !== undefined ? picture : null;
+    }
+    Loader {
+        id: pictureLoader
+        width: root.width
+        active: root.picture !== null
+        visible: !root.editing
+        z: 1 // (above the text's mouse area)
+        sourceComponent: BlockPicture {
+            block: root.block
+            picture: root.picture
+            source: /<img[^>]*? src="([^"]*)"/.exec(root.html ?? "")?.[1].replace(/&amp;/g, "&") ?? ""
+            fontSize: root.fontSize
+        }
+    }
+
     TextEdit {
         id: textView
 
         anchors.fill: parent
-        text: root.styledHtml
+        text: root.picture === null ? root.styledHtml : ""
         textFormat: Text.RichText
         color: root.color
         wrapMode: root.effectiveWrapMode
-        visible: !root.editing
+        visible: !root.editing && root.picture === null
         readOnly: true
         selectByMouse: false
         persistentSelection: true // Find shows its match here
@@ -248,8 +268,16 @@ Item {
         ToolTip.delay: Kirigami.Units.toolTipDelay
 
         onClicked: (mouse) => {
+            if (root.picture) {
+                root.model.requestFocus(root.block, root.md.length); // (its Markdown)
+                return;
+            }
             let link = textView.linkAt(mouse.x, mouse.y);
             if (link.length > 0 && PageLinkHelper.isPageLink(link) && EditorActions.openPageLink(link)) {
+                return;
+            }
+            if (link.startsWith("#") && (mouse.modifiers & Qt.ControlModifier)) {
+                EditorActions.openBlockLink(link); // (of this note)
                 return;
             }
             if (link.length > 0 && (mouse.modifiers & Qt.ControlModifier)) {
@@ -617,9 +645,21 @@ Item {
                         return;
                     }
                 }
+                // A copied link to a block, as it is from here.
+                const link = EditorActions.pastedLink(ReviewHelper.clipboardText());
                 if (EditorActions.suggesting) {
-                    const t = ReviewHelper.clipboardText();
+                    const t = link || ReviewHelper.clipboardText();
                     if (t.length > 0) suggestReplace(textEdit.selectionStart, textEdit.selectionEnd, t, false);
+                    return;
+                }
+                if (link) {
+                    if (textEdit.hasMarkers) {
+                        directReplace(textEdit.selectionStart, textEdit.selectionEnd, link, false);
+                    } else {
+                        textEdit.remove(textEdit.selectionStart, textEdit.selectionEnd);
+                        textEdit.insert(textEdit.cursorPosition, link);
+                    }
+                    flushTimer();
                     return;
                 }
                 // Blocks copied from a note go in as blocks, not as their Markdown.
@@ -643,6 +683,14 @@ Item {
             function joinLines(): void {
                 const selected = textEdit.selectionStart !== textEdit.selectionEnd;
                 const r = CommandManager.joinedLines(textEdit.text, selected ? textEdit.selectionStart : textEdit.cursorPosition, selected ? textEdit.selectionEnd : textEdit.cursorPosition);
+                setOnPurpose(r);
+            }
+            /// Another case for what is selected, or for the word at the caret (BlockView.changeCase).
+            function changeCase(how: int): void {
+                setOnPurpose(CommandManager.changedCase(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, how, true));
+            }
+            /// Changes all of the text to @p r.text, with @p r.from to @p r.to selected. One step to undo.
+            function setOnPurpose(r: var): void {
                 if (r.text === textEdit.text) {
                     return;
                 }
@@ -854,6 +902,12 @@ Item {
                     textEdit.replaceRange(Math.min(t.start, textEdit.length), Math.min(t.end, textEdit.length), EditorActions.pendingSpelling);
                     return;
                 }
+                if (what === "run") {
+                    const run = EditorActions.pendingRun;
+                    EditorActions.pendingRun = null;
+                    if (run) Qt.callLater(run); // (once the whole window knows where the focus is)
+                    return;
+                }
                 if (what === "paste") textEdit.smartPaste();
                 else if (what === "cut") textEdit.smartCut();
                 else textEdit.copy();
@@ -1004,6 +1058,15 @@ Item {
                     model.clearFocus();
                     model.clearSelection();
                     textEdit.focus = false;
+                    event.accepted = true;
+                    return;
+                }
+
+                // A line, table … that Backspace or Delete selected next to the text: either of them takes it out.
+                if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && !selected && model.hasSelection && !EditorActions.suggesting) {
+                    const at = textEdit.cursorPosition;
+                    CommandManager.removeBlocks(model.selectedBlocks());
+                    model.requestFocus(root.block, at);
                     event.accepted = true;
                     return;
                 }

@@ -66,10 +66,35 @@ public:
     Q_INVOKABLE QVariantMap joinedLines(const QString &text, int from, int to) const;
     /// Makes one line of the lines of each paragraph in some blocks.
     Q_INVOKABLE void joinLinesOf(const QList<TreeItem *> &blocks);
+    /// Another case (0 upper, 1 lower, 2 each word's first letter) for text, or for the word at the caret (words.h): {text, from, to}.
+    /// @p markdown: what is no text in it stays (all of it is in code).
+    Q_INVOKABLE QVariantMap changedCase(const QString &text, int from, int to, int how, bool markdown) const;
+    Q_INVOKABLE void changeCaseOf(const QList<TreeItem *> &blocks, int how);
+    /// The picture a text is (docs/images.md): {alt, width (0: its own), caption}; empty when it is anything else.
+    Q_INVOKABLE QVariantMap pictureOf(const QString &markdown) const;
+    /// Another width and caption for the picture a block is. One undo step.
+    Q_INVOKABLE void setPicture(TreeItem *block, int width, const QString &caption);
+    /// The words of a text (words.h), or of a part of it.
+    Q_INVOKABLE int wordsIn(const QString &markdown, int from = 0, int to = -1) const;
+    /// What can be made of a block with turnInto (turninto.h), and what it is of that (empty: it stays what it is).
+    Q_INVOKABLE QStringList blockKinds() const;
+    Q_INVOKABLE QString blockKind(TreeItem *block) const;
+    /// Makes another kind of block of a block (a list item: of the item). One undo step.
+    Q_INVOKABLE bool turnInto(TreeItem *block, const QString &kind);
+    /// Puts a copy of blocks below them, with the caret at @p position in that of @p focused, or with the copies selected.
+    Q_INVOKABLE void duplicateBlocks(const QList<TreeItem *> &blocks, TreeItem *focused, int position);
+    /// Moves blocks next to each other one place up (delta < 0) or down (> 0) among their siblings. They stay selected.
+    Q_INVOKABLE bool moveBlocksBy(const QList<TreeItem *> &blocks, int delta);
+    /// A link to a block: its first words (turninto.h), and the block they are of, or null.
+    Q_INVOKABLE QString blockSlug(TreeItem *block) const;
+    Q_INVOKABLE TreeItem *blockOfSlug(const QString &slug) const;
+    /// The text of a heading, without Markdown; empty for any other block.
+    Q_INVOKABLE QString headingText(TreeItem *block) const;
     /// A paragraph with @p text in place of blocks.
     Q_INVOKABLE void typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text);
-    /// Removes blocks, and puts the caret at the end of the text above them (or in what is below).
-    Q_INVOKABLE void deleteBlocks(const QList<TreeItem *> &blocks);
+    /// Removes blocks, and puts the caret at the end of the text above them (or in what is below); with
+    /// @p onward (Ctrl+K, as in Kate) in what is below first.
+    Q_INVOKABLE void deleteBlocks(const QList<TreeItem *> &blocks, bool onward = false);
     /// An empty paragraph in place of a block, with the caret in it.
     Q_INVOKABLE void replaceWithParagraph(TreeItem *block);
     /// Whether the block right above is an empty line (Backspace removes that, not the heading below it).
@@ -215,6 +240,8 @@ private:
     bool leaveEmptyBlock(TreeItem *block, const QString &text, TreeItem *to, bool atEnd);
     TreeItem *getPreviousSibling(TreeItem *block, bool orTodo = false);
     TreeItem *getNextSibling(TreeItem *block, bool orTodo = false);
+    /// Whole items, each once, none inside another, in document order.
+    static QList<TreeItem *> topmostOf(const QList<TreeItem *> &blocks);
     /// A list item's first text block stands for the whole item (moves take its checkbox and sub-items).
     static TreeItem *movable(TreeItem *block);
     /// A list item dropped onto another item's text goes before/after that item in its list.

@@ -248,11 +248,11 @@ export const actions = {
     },
     duplicate: (v) => duplicateBlocks(v),
     moveBlock: (v, dir) => moveBlockBy(v, dir),
-    /** Another case ("upper", "lower", "capital") for what is selected, or the word at the caret; not for addresses and other syntax. */
-    changeCase: (v, how) => {
+    /** Another case ("upper", "lower", "capital") for what is selected, or the word at the caret; not for addresses and other syntax. `only`: for these ranges ([{from, to}]) instead. */
+    changeCase: (v, how, only = v.state.selection.ranges) => {
         const body = v.state.doc.toString();
         const mask = textMask(body);
-        const changes = v.state.selection.ranges.flatMap((r) => caseChanges(body, r.from, r.to, how, mask));
+        const changes = only.flatMap((r) => caseChanges(body, r.from, r.to, how, mask));
         if (changes.length) {
             // (What was selected stays so, when a letter becomes two.)
             const set = v.state.changes(changes);

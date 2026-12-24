@@ -5,6 +5,7 @@ pragma Singleton
 import QtQuick
 import org.kde.kirigami as Kirigami
 import org.kde.marknote // For CommandManager
+import org.kde.ki18n
 import org.kde.kquickcontrolsaddons as KQuickControlsAddons
 
 Item {
@@ -94,6 +95,28 @@ Item {
     // focus back and run the action (pendingClipboard: "cut", "copy", "paste").
     property var clipboardTarget: null
     property string pendingClipboard: ""
+    /// Where the caret or selection was in the text when a menu opened over it (menuOpens), or null.
+    property var menuTarget: null
+    property var pendingRun: null
+    function menuOpens(): void {
+        const t = root.clipboardTarget;
+        const model = CommandManager.model;
+        root.menuTarget = t && model && !model.hasSelection && model.focusedBlock() === t.block ? t : null;
+    }
+    /// Runs something that works in the text being edited: at once with its keys, and from a menu (which took
+    /// the focus from it) when the text has its focus and its selection again.
+    function inText(run: var, focused: Item): void {
+        const t = root.menuTarget;
+        root.menuTarget = null;
+        if (focused instanceof TextEdit || focused instanceof TextInput || !t || !CommandManager.isInNote(t.block)) {
+            run();
+            return;
+        }
+        root.clipboardTarget = t;
+        root.pendingRun = run;
+        root.pendingClipboard = "run";
+        CommandManager.model.requestFocus(t.block, t.start);
+    }
     // The misspelled word right-clicked in a text block ({block, start, end,
     // word, suggestions}) and the correction chosen (pendingClipboard "spell").
     property var spellTarget: null
@@ -119,6 +142,30 @@ Item {
         }
     }
 
+    /// A link to a block, as it was copied: {text, note (its path), slug, label}.
+    property var copiedLink: null
+    /// Copies a link to a block: a page link (docs/pages.md) as it is from the notebook's top folder. Pasted into a note, it is right there.
+    function copyBlockLink(block): void {
+        const slug = CommandManager.blockSlug(block);
+        const heading = CommandManager.headingText(block);
+        const name = NavigationController.noteName.replace(/\.md$/, "");
+        const label = heading.length > 0 && heading !== name ? name + " › " + heading : name;
+        const link = { note: NavigationController.absoluteNotePath, slug: slug, label: label, text: "" };
+        link.text = root.linkFrom(link, NavigationController.notebookPath + "/x.md");
+        clipboard.content = link.text;
+        root.copiedLink = link;
+        root.reviewPage?.notify(KI18n.i18nc("@info", "Link copied. Paste it into a note."));
+    }
+    function linkFrom(link: var, note: string): string {
+        return PageLinkHelper.blockLink(note, link.note, link.label, link.slug);
+    }
+    /// What the copied link is in the open note; empty when the text is anything else.
+    function pastedLink(text: string): string {
+        return root.copiedLink !== null && text === root.copiedLink.text ? root.linkFrom(root.copiedLink, NavigationController.noteFullPath.toString()) : "";
+    }
+    /// The block to show once the note that is being opened is there (its slug).
+    property string goTo: ""
+
     /// Opens the note a page link (docs/pages.md) in the open note points to.
     /// Returns false when there is no such note.
     function openPageLink(href: string): bool {
@@ -126,6 +173,30 @@ Item {
         if (path.length === 0 || !PageLinkHelper.exists(href, NavigationController.noteFullPath.toString())) {
             return false;
         }
+        if (path === NavigationController.absoluteNotePath) {
+            root.openBlockLink(href);
+            return true;
+        }
+        root.goTo = root.slugIn(href);
+        return root.openNoteAt(path);
+    }
+    /// What a link says after its "#".
+    function slugIn(href: string): string {
+        const at = href.indexOf("#");
+        try {
+            return at < 0 ? "" : decodeURIComponent(href.slice(at + 1));
+        } catch (e) {
+            return "";
+        }
+    }
+    /// Shows the block of the open note a link leads to.
+    function openBlockLink(href: string): void {
+        root.goTo = root.slugIn(href);
+        root.reviewPage?.goToLinkedBlock();
+    }
+
+    /// Opens the note at an absolute path, in its notebook. Returns false when it is in none.
+    function openNoteAt(path: string): bool {
         let notebook = NavigationController.notebookPath;
         if (notebook.endsWith("/")) notebook = notebook.slice(0, -1);
         if (!path.startsWith(notebook + "/")) {

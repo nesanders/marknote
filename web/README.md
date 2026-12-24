@@ -41,13 +41,23 @@ nothing is saved).
   a note moves next to it, onto empty space moves to the top level. With touch, hold
   a note, then drag (hold and release opens its menu).
 - **Move blocks while editing:** a grip beside the paragraph, heading or list item you are
-  in; drag it (on a phone too, no long press) to move the block, or tap it for Move up /
-  Move down. List items take their sub-items along.
+  in; drag it (on a phone too, no long press) to move the block, or tap it for its menu:
+  *Turn into* another kind of block, *Duplicate* (<kbd>Ctrl</kbd>+<kbd>D</kbd>), *Copy link*, *Change case*,
+  *Move up* / *Move down* (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd>), *Delete* (<kbd>Ctrl</kbd>+<kbd>K</kbd>; with text
+  selected that makes a link). List items take their sub-items along, and with several blocks
+  selected all of them go.
+- **Quick open** (<kbd>Ctrl</kbd>+<kbd>P</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>, or the notebook's menu): a note by part
+  of its name, in all notebooks opened on this device before; the last ones first.
+- **Change case** with <kbd>Ctrl</kbd>+<kbd>U</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>U</kbd>, or *Aa* in the
+  Format bar. **Word count** at the right above the note, also of what is selected.
+- **Image widths and captions:** drag the handle at an image's side; *Add caption…* is in its
+  block menu ([docs/images.md](../docs/images.md)).
 - **Manual order** (Settings › Sort notes › Manual): drag a note above or below another;
   the order is the same as on the desktop.
 - **Links to notes:** the address bar always shows the open note's link,
   `…/marknote/?note=<id>&nb=<notebook>`, ready to copy (or *Copy Link* in the note
-  menu). The id is the random one in the note's front matter, so a link keeps
+  menu). *Copy link* in a block's menu adds `&at=` and the block's first words, and opens the
+  note there; pasted into a note it is a page link. The id is the random one in the note's front matter, so a link keeps
   working when the note is renamed or moved, and says nothing about its title. A note
   without one gets it the first time it is opened. Opening a link needs the same
   Google account; a note in an encrypted notebook opens after you unlock it.

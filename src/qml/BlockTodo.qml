@@ -632,6 +632,37 @@ BlockTemplate {
                                                 root.commit(root.base());
                                             }
                                         }
+                                        // The keys for blocks, for this item (BlockView).
+                                        function deleteRow(): void {
+                                            if (openRepeater.count === 1) {
+                                                CommandManager.deleteBlocks([root.block], true); // the last one: the block too
+                                                return;
+                                            }
+                                            const index = openRow.index;
+                                            root.commitItems(TodoHelper.removeItem(root.base(), openRow.line), Math.min(index, openRepeater.count - 2), 0);
+                                        }
+                                        function duplicateRow(): void {
+                                            const at = cursorPosition;
+                                            const out = TodoHelper.duplicateItem(root.base(), openRow.line);
+                                            if (out.index >= 0) {
+                                                root.commitItems(out.markdown, out.index, at);
+                                            }
+                                        }
+                                        function moveRow(delta: int): void {
+                                            const to = openRow.index + delta;
+                                            const at = cursorPosition;
+                                            if (to >= 0 && to < openRepeater.count) {
+                                                root.commitItems(TodoHelper.moveItem(root.base(), openRow.line, to), to, at);
+                                            }
+                                        }
+                                        function changeCase(how: int): void {
+                                            const r = CommandManager.changedCase(text, selectionStart, selectionEnd, how, true);
+                                            if (r.text !== text) {
+                                                root.commit(TodoHelper.setText(root.base(), openRow.line, r.text));
+                                                text = r.text;
+                                                select(r.from, r.to);
+                                            }
+                                        }
                                         Keys.onPressed: (event) => {
                                             const plain = !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
                                             const line = openRow.line;

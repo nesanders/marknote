@@ -644,37 +644,40 @@ void MDTreeModel::moveItems(TreeItem *sourceParent, int sourceRow, int count, Tr
     insertItems(destinationParent, destinationChild, takenItems);
 }
 
-void MDTreeModel::updateListNumbers(TreeItem *list, bool reset)
+int MDTreeModel::firstNumber(TreeItem *list)
 {
-    if (!list || list->childCount() == 0) {
+    if (!list || list->type() != MDOptions::ElementType::List || list->childCount() == 0) {
+        return -1;
+    }
+    const auto item = list->child(0)->itemAs<MD::ListItem>();
+    return item && item->listType() == MD::ListItem::ListType::Ordered ? item->startNumber() : -1;
+}
+
+void MDTreeModel::numberList(TreeItem *list, int first)
+{
+    if (first < 0 || firstNumber(list) < 0) {
         return;
     }
-
-    TreeItem *firstChild = list->child(0);
-    auto listItem = firstChild->itemAs<MD::ListItem>();
-
-    if (!listItem || listItem->listType() != MD::ListItem::ListType::Ordered) {
-        return;
-    }
-
-    int offset = (reset ? 1 : listItem->startNumber());
     bool changed = false;
-
     for (int i = 0; i < list->childCount(); ++i) {
-        TreeItem *child = list->child(i);
-        auto item = child->itemAs<MD::ListItem>();
-        if (item) {
-            if (item->startNumber() != offset) {
-                item->setStartNumber(offset);
-                changed = true;
-            }
-            offset++;
+        const auto item = list->child(i)->itemAs<MD::ListItem>();
+        if (!item) {
+            continue;
         }
+        if (item->startNumber() != first) {
+            item->setStartNumber(first);
+            changed = true;
+        }
+        first++;
     }
-
     if (changed) {
         childModified(list, 0, list->childCount() - 1);
     }
+}
+
+void MDTreeModel::updateListNumbers(TreeItem *list, bool reset)
+{
+    numberList(list, reset ? 1 : firstNumber(list));
 }
 
 void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)

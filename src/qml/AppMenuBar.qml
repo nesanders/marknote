@@ -53,6 +53,7 @@ Controls.MenuBar {
         AppActionItem { actionName: "add_note"; iconName: "document-new"; shortcutText: "Ctrl+N" }
         Controls.MenuItem { action: root.actions.newFolder }
         AppActionItem { actionName: "add_notebook"; iconName: "address-book-new"; shortcutText: "Ctrl+Shift+N" }
+        Controls.MenuItem { action: root.actions.quickOpen }
         Controls.MenuSeparator {}
         Controls.Menu {
             title: KI18n.i18nc("@title:menu", "Import")
@@ -90,6 +91,7 @@ Controls.MenuBar {
             const t = EditorActions.clipboardTarget;
             const model = CommandManager.model;
             root.clipboardBlock = t && model && model.focusedBlock() === t.block ? t : null;
+            EditorActions.menuOpens();
         }
 
         Controls.MenuItem { action: EditorActions.undoAction }
@@ -141,8 +143,18 @@ Controls.MenuBar {
             Controls.MenuItem { action: root.actions.codeBlock }
             Controls.MenuSeparator {}
             Controls.MenuItem { action: root.actions.joinLines }
+            Controls.Menu {
+                title: KI18n.i18nc("@title:menu", "Case")
+                icon.name: "format-text-uppercase"
+                Controls.MenuItem { action: root.actions.uppercase }
+                Controls.MenuItem { action: root.actions.lowercase }
+                Controls.MenuItem { action: root.actions.capitalize }
+            }
+            Controls.MenuSeparator {}
             Controls.MenuItem { action: root.actions.moveBlockUp }
             Controls.MenuItem { action: root.actions.moveBlockDown }
+            Controls.MenuItem { action: root.actions.duplicateBlock }
+            Controls.MenuItem { action: root.actions.deleteBlock }
         }
         Controls.MenuItem { action: root.actions.insertLink }
         Controls.MenuSeparator {}

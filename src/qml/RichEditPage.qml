@@ -1370,6 +1370,48 @@ EditPage {
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
+
+            ToolButton {
+                id: caseButton
+                icon.name: "format-text-uppercase"
+                text: KI18n.i18nc("@action:button", "Change Case")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                enabled: root.canFormat && (activeTextArea !== null || caseMenu.visible || (richdochandler.treeModel?.hasSelection ?? false))
+                down: pressed || caseMenu.visible
+                onPressed: EditorActions.menuOpens() // (the menu takes the focus from the text)
+                onClicked: caseMenu.open()
+
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Change case (Ctrl+U, Ctrl+Shift+U, Ctrl+Alt+U)")
+                ToolTip.visible: hovered && !caseMenu.visible
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                Menu {
+                    id: caseMenu
+                    y: -height
+                    function change(how: int): void {
+                        EditorActions.inText(() => root.changeCase(how), root.Window.activeFocusItem);
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Uppercase")
+                        icon.name: "format-text-uppercase"
+                        keys: "Ctrl+U"
+                        onTriggered: caseMenu.change(0)
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Lowercase")
+                        icon.name: "format-text-lowercase"
+                        keys: "Ctrl+Shift+U"
+                        onTriggered: caseMenu.change(1)
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Capitalize")
+                        icon.name: "format-text-capitalize"
+                        keys: "Ctrl+Alt+U"
+                        onTriggered: caseMenu.change(2)
+                    }
+                }
+            }
         }
     }
 
@@ -1478,7 +1520,7 @@ EditPage {
                 enabled: !!activeTextArea
                 onClicked: root.insertLink()
 
-                ToolTip.text: KI18n.i18nc("@info:tooltip", "Insert link (Ctrl+K)")
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Insert link (Ctrl+K with text selected)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1659,17 +1701,130 @@ EditPage {
         root.mainContentItem.joinLines();
     }
 
+    function notify(text: string): void {
+        applicationWindow().showPassiveNotification(text);
+    }
+    // As in Kate and Notion, besides Ctrl+Alt+Up and Down. (Ctrl+K is two things: no menu item has it.)
+    readonly property bool canFormat: root.noteFullPath.toString().length > 0 && !NavigationController.sourceMode && !EditorActions.viewing
+    Shortcut {
+        sequence: "Ctrl+Shift+Up"
+        enabled: root.canFormat
+        onActivated: root.moveBlockBy(-1)
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Down"
+        enabled: root.canFormat
+        onActivated: root.moveBlockBy(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: root.canFormat
+        onActivated: root.linkOrDelete()
+    }
+    /// The caption of the picture a block is (docs/images.md).
+    function editCaption(block): void {
+        if (root.onlyEditing()) return;
+        captionDialog.block = block;
+        captionField.text = CommandManager.pictureOf(block.data.md).caption ?? "";
+        captionDialog.open();
+        captionField.forceActiveFocus();
+    }
+    Kirigami.PromptDialog {
+        id: captionDialog
+        parent: root.overlay
+        property var block: null
+        title: KI18n.i18nc("@title:window of an image", "Caption")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            const picture = CommandManager.pictureOf(captionDialog.block?.data.md ?? "");
+            if (picture.width !== undefined) {
+                CommandManager.setPicture(captionDialog.block, picture.width, captionField.text);
+            }
+        }
+        TextField {
+            id: captionField
+            placeholderText: KI18n.i18nc("@info:placeholder", "Shown under the image")
+            onAccepted: captionDialog.accept()
+        }
+    }
+
+    // How many words the note has, and how many are selected, for the strip above it.
+    wordCount: wordCounter.words
+    WordCounter {
+        id: wordCounter
+    }
+    Timer {
+        id: wordTimer
+        interval: 700 // after the last key
+        onTriggered: if (richdochandler.treeModel) wordCounter.count(richdochandler.treeModel.toMarkdown())
+    }
+    Timer {
+        id: selectedWordTimer
+        interval: 150
+        onTriggered: {
+            const model = richdochandler.treeModel;
+            const field = root.Window.activeFocusItem;
+            root.selectedWordCount = !model ? 0 : model.hasSelection ? CommandManager.wordsIn(CommandManager.blocksToMarkdown(model.selectedBlocks()))
+                : field && field.selectedText?.length > 0 ? CommandManager.wordsIn(field.text, field.selectionStart, field.selectionEnd) : 0;
+        }
+    }
+    Connections {
+        target: richdochandler.treeModel
+        function onModelReset(): void { wordTimer.restart(); selectedWordTimer.restart(); }
+        function onSelectedBlocksChanged(): void { selectedWordTimer.restart(); }
+    }
+    Connections {
+        target: CommandManager
+        function onContentChanged(): void { wordTimer.restart(); }
+    }
+    Connections {
+        target: root.Window.activeFocusItem
+        ignoreUnknownSignals: true
+        function onSelectedTextChanged(): void { selectedWordTimer.restart(); }
+    }
+
+    /// Says that something cannot be a suggestion, while suggesting.
+    function onlyEditing(): bool {
+        if (EditorActions.suggesting) {
+            root.suggestingHint(KI18n.i18nc("@info", "This cannot be suggested. Switch to Editing mode to do it."));
+        }
+        return EditorActions.suggesting;
+    }
+    function duplicateBlocks(): void {
+        if (!root.onlyEditing()) root.mainContentItem.duplicateBlocks();
+    }
+    function deleteBlocks(): void {
+        if (!root.onlyEditing()) root.mainContentItem.deleteBlocks();
+    }
+    /// Ctrl+K: a link of what is selected in a text; else the block goes, or all that is selected, as in Kate.
+    function linkOrDelete(): void {
+        if (activeTextArea && activeTextArea["selectedText"].length > 0) {
+            root.insertLink();
+        } else if (!root.Window.activeFocusItem?.selectedText) { // (a to-do item has no links of its own)
+            root.deleteBlocks();
+        }
+    }
+    function changeCase(how: int): void {
+        if (!root.onlyEditing()) root.mainContentItem.changeCase(how);
+    }
+    /// A link to a block was followed: shows it, once its note is there.
+    function goToLinkedBlock(): void {
+        const slug = EditorActions.goTo;
+        EditorActions.goTo = "";
+        if (slug.length > 0 && root.mainContentItem) {
+            root.mainContentItem.goToBlock(CommandManager.blockOfSlug(slug));
+        }
+    }
+    Connections {
+        target: richdochandler.treeModel
+        function onModelReset(): void {
+            if (EditorActions.goTo.length > 0) Qt.callLater(root.goToLinkedBlock);
+        }
+    }
+
     /// Moves the block one place up (delta -1) or down (1) among its siblings.
     function moveBlockBy(delta: int): void {
-        const model = richdochandler.treeModel;
-        const block = model ? model.focusedBlock() : null;
-        if (!block) {
-            return;
-        }
-        const pos = model.focusedBlockCursorPos();
-        if (CommandManager.moveBlockBy(block, delta)) {
-            model.requestFocus(block, pos);
-        }
+        if (!root.onlyEditing()) root.mainContentItem.moveBlocks(delta);
     }
 
     function setHeadingLevel(level: int) {

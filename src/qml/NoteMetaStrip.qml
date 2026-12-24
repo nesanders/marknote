@@ -17,6 +17,9 @@ Item {
     id: root
 
     required property url noteUrl
+    /// How many words there are in the note (-1: not known), and in what is selected.
+    property int words: -1
+    property int selectedWords: 0
 
     readonly property var meta: {
         NoteMetadata.revision; // re-read when any metadata changes
@@ -111,6 +114,13 @@ Item {
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
                 onClicked: root.window.openTagEditor(root.noteUrl, NavigationController.noteName)
             }
+        }
+
+        Controls.Label {
+            visible: root.words >= 0
+            text: root.selectedWords > 0 ? KI18n.i18ncp("@info %2 of the words are selected", "%2 of %1 word", "%2 of %1 words", root.words, root.selectedWords) : KI18n.i18ncp("@info", "%1 word", "%1 words", root.words)
+            color: Kirigami.Theme.disabledTextColor
+            font.pointSize: Kirigami.Theme.smallFont.pointSize
         }
     }
 }

@@ -563,7 +563,7 @@ test('random work with pictures on both sides settles, and loses nobody\'s', asy
         const wrapped = chars.flatMap((ch) => ch.para?.positioned ?? []).map((id) => end.api.images.get(objects[id].uri).src);
         const srcOf = (c) => end.api.images.get(objects[c.object].uri).src;
         const inDoc = chars.filter((c) => c.object).map(srcOf);
-        const sources = (md) => [...md.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map((m) => m[1]);
+        const sources = (md) => [...md.matchAll(/!\[[^\]]*\]\(([^) ]+)[^\n]*?\)/g)].map((m) => m[1]);
         const inNote = sources(end.note);
         assert.deepEqual(inNote.filter((src) => inDoc.includes(src)).sort(), [...inDoc].sort(), `pictures: ${where}\n${end.note}\n${end.doc}`);
         // (Text typed next to a suggestion can stand on its other side in the note.)

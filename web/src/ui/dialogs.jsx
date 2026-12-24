@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon, ItemIcon } from './icons.jsx';
 import { normalizeTag } from '../frontmatter.js';
 import { EMOJI } from './emoji.js';
@@ -15,7 +15,8 @@ import { openDestinationPicker, closeDestinationPicker, destinationPickerOpen } 
 
 export function Dialog({ title, onClose, children, footer, wide, className = '' }) {
     const ref = useRef(null);
-    useEffect(() => {
+    // (At once: what is typed right after the key that opened it is for the dialog.)
+    useLayoutEffect(() => {
         const key = (e) => e.key === 'Escape' && onClose();
         document.addEventListener('keydown', key);
         // A field first, then the main button; never the close button by accident.
@@ -374,9 +375,10 @@ export function QuickOpen({ library, recent, onPick, onClose }) {
     const [q, setQ] = useState('');
     const [at, setAt] = useState(0);
     const list = useRef(null);
-    const [elsewhere, setElsewhere] = useState([]); // the notes of other notebooks
+    const [elsewhere, setElsewhere] = useState(null); // the notes of other notebooks; null: not there yet
+    const enter = useRef(false); // pressed before that
     useEffect(() => {
-        library.notesElsewhere().then((all) => setElsewhere(all.map((n) => ({ ...n, key: n.id, elsewhere: true })))).catch(() => {});
+        library.notesElsewhere().then((all) => setElsewhere(all.map((n) => ({ ...n, key: n.id, elsewhere: true })))).catch(() => setElsewhere([]));
     }, []);
     const here = useMemo(() => {
         const hidden = library.hiddenInboxId();
@@ -385,20 +387,24 @@ export function QuickOpen({ library, recent, onPick, onClose }) {
             return { item, key: item.id, title: item.title, folder: path.split('/').slice(0, -1).join('/') };
         });
     }, []);
-    const found = useMemo(() => find([...here, ...elsewhere], q, recent).slice(0, 50), [q, elsewhere]);
+    const found = useMemo(() => (elsewhere ? find([...here, ...elsewhere], q, recent).slice(0, 50) : []), [q, elsewhere]);
     useEffect(() => list.current?.children[at]?.scrollIntoView({ block: 'nearest' }), [at, q]);
     const pick = (n) => {
         onClose();
         onPick(n);
     };
+    useEffect(() => {
+        if (enter.current && found[at]) pick(found[at]);
+    }, [elsewhere]);
     const onKeyDown = (e) => {
         const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
         if (step) {
             e.preventDefault();
-            setAt(Math.max(0, Math.min(found.length - 1, at + step)));
-        } else if (e.key === 'Enter' && found[at]) {
+            setAt((i) => Math.max(0, Math.min((elsewhere ? found.length : 50) - 1, i + step)));
+        } else if (e.key === 'Enter') {
             e.preventDefault();
-            pick(found[at]);
+            if (found[at]) pick(found[at]);
+            else enter.current = !elsewhere;
         }
     };
     return (
@@ -414,7 +420,7 @@ export function QuickOpen({ library, recent, onPick, onClose }) {
                         <ItemIcon item={n.item ?? { icon: '' }} /> <span class="sheet-label">{n.title}{n.folder && <small class="sheet-hint">{n.folder}</small>}</span>
                     </button>
                 ))}
-                {!found.length && <p class="hint">No notes match.</p>}
+                {elsewhere && !found.length && <p class="hint">No notes match.</p>}
             </div>
         </Dialog>
     );

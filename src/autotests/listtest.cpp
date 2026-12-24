@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "../joinlines.h"
+#include "../noteimage.h"
+#include "../quickopen.h"
+#include "../turninto.h"
 #include "../words.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
@@ -318,6 +321,80 @@ private Q_SLOTS:
                 changed.text.insert(changed.from, u'«');
                 QVERIFY2(changed.text == one[key].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + changed.text));
             }
+        }
+    }
+
+    // A block as another kind, and links to blocks: the web app's tests have the same cases.
+    void turnInto()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/turninto.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            const QString text = one[u"text"_s].toString();
+            const QString name = one[u"name"_s].toString();
+            QVERIFY2(TurnInto::kindOf(text) == one[u"kind"_s].toString() && TurnInto::kindOf(text).isNull() == one[u"kind"_s].isNull(), qPrintable(name));
+            const QJsonObject into = one[u"into"_s].toObject();
+            for (auto it = into.begin(); it != into.end(); ++it) {
+                const QString made = TurnInto::into(text, it.key());
+                QVERIFY2(made == it.value().toString() && made.isNull() == it.value().isNull(), qPrintable(name + u" into "_s + it.key() + u":\n"_s + made));
+            }
+        }
+        QCOMPARE(TurnInto::slug(u"## Shopping for the *week*, and more"_s), u"shopping-for-the-week-and-more"_s);
+        QCOMPARE(TurnInto::slug(u"- [ ] [One](x.md) two\n  three"_s), u"one-two"_s);
+        QCOMPARE(TurnInto::slug(u"> [!NOTE]\n> Größe & naïve"_s), u"größe-naïve"_s);
+        QCOMPARE(TurnInto::slug(u"one two three four five six seven eight nine ten"_s), u"one-two-three-four-five-six-seven-eight"_s);
+        QVERIFY(TurnInto::slug(u"---"_s).isEmpty());
+    }
+
+    void quickOpen()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/quickopen.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        QList<QuickOpen::Note> notes;
+        for (const QJsonValue &one : cases[u"notes"_s].toArray()) {
+            notes.append({one[0].toString(), one[1].toString(), one[0].toString(), !one[2].isUndefined()});
+        }
+        QVERIFY(!notes.isEmpty());
+        for (const QJsonValue &one : cases[u"find"_s].toArray()) {
+            const QString query = one[u"query"_s].toString();
+            QStringList titles;
+            QStringList folders;
+            for (const QuickOpen::Note &note : QuickOpen::find(notes, query, one[u"recent"_s].toVariant().toStringList())) {
+                titles << note.title;
+                folders << note.folder;
+            }
+            QVERIFY2(titles == one[u"found"_s].toVariant().toStringList(), qPrintable(query + u": "_s + titles.join(u", "_s)));
+            QVERIFY2(one[u"folders"_s].isUndefined() || folders == one[u"folders"_s].toVariant().toStringList(), qPrintable(query + u": "_s + folders.join(u", "_s)));
+        }
+    }
+
+    // The width and the caption of images: the web app's tests have the same cases.
+    void images()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/images.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        QVERIFY(!cases[u"parse"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"parse"_s].toArray()) {
+            const auto image = NoteImage::parse(one[u"text"_s].toString());
+            QVERIFY(image);
+            QCOMPARE(image->alt, one[u"alt"_s].toString());
+            QCOMPARE(image->width, one[u"width"_s].toInt());
+            QCOMPARE(image->dest, one[u"dest"_s].toString());
+            QCOMPARE(image->caption, one[u"caption"_s].toString());
+        }
+        for (const QJsonValue &one : cases[u"not"_s].toArray()) {
+            QVERIFY2(!NoteImage::parse(one.toString()), qPrintable(one.toString()));
+        }
+        for (const QJsonValue &one : cases[u"write"_s].toArray()) {
+            auto image = NoteImage::parse(one[u"text"_s].toString());
+            QVERIFY(image);
+            image->width = one[u"width"_s].isUndefined() ? image->width : qRound(one[u"width"_s].toDouble());
+            image->caption = one[u"caption"_s].toString(image->caption);
+            QCOMPARE(image->markdown(), one[u"made"_s].toString());
         }
     }
 

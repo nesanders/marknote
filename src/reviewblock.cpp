@@ -1442,7 +1442,7 @@ Visible visibleText(const QString &md)
             dropRange(m.to, m.end);
         }
     }
-    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)]*\\)"_s);
+    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)\"]*(?:\"(?:[^\"\\\\\\n]|\\\\.)*\"[^)]*)?\\)"_s);
     static const QRegularExpression link(u"(\\[)[^\\]]*(\\]\\([^)]*\\))"_s);
     static const QRegularExpression syntax(u"\\[\\[|\\]\\]|</?[A-Za-z][^>]*>|^#{1,6}[ \\t]+|\\*+|~~|`+|\\\\(?=[!-/:-@\\[-`{-~])|(?<![\\p{L}\\p{N}])_+|_+(?![\\p{L}\\p{N}])"_s,
                                           QRegularExpression::MultilineOption | QRegularExpression::UseUnicodePropertiesOption);

@@ -81,9 +81,14 @@ QString href(const QString &fromNote, const QString &toNote)
 
 QString markdown(const QString &fromNote, const QString &toNote)
 {
-    QString title = QFileInfo(localPath(toNote)).completeBaseName();
-    title.remove(u'[').remove(u']');
-    return u"["_s + title + u"]("_s + href(fromNote, toNote) + u")"_s;
+    return markdown(fromNote, toNote, QFileInfo(localPath(toNote)).completeBaseName(), QString());
+}
+
+QString markdown(const QString &fromNote, const QString &toNote, const QString &label, const QString &slug)
+{
+    const QString text = QString(label).remove(u'[').remove(u']');
+    const QString block = slug.isEmpty() ? QString() : u'#' + QString::fromLatin1(QUrl::toPercentEncoding(slug));
+    return u"["_s + text + u"]("_s + href(fromNote, toNote) + block + u")"_s;
 }
 
 QString renderHtml(const QString &html, const QString &notePath, const QString &linkColor, const QString &mutedColor)
@@ -179,6 +184,11 @@ QString PageLinkHelper::renderHtml(const QString &html, const QString &note, con
 QString PageLinkHelper::inlineHtml(const QString &markdown, const QString &note) const
 {
     return PageLinks::inlineHtml(markdown, note);
+}
+
+QString PageLinkHelper::blockLink(const QString &fromNote, const QString &toNote, const QString &label, const QString &slug) const
+{
+    return PageLinks::markdown(fromNote, toNote, label, slug);
 }
 
 QString PageLinkHelper::markdownLink(const QString &fromNote, const QString &toNote) const
