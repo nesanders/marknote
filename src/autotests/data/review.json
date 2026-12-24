@@ -557,6 +557,94 @@
         "id": "s1"
       },
       "expected": "a b\nc\n"
+    },
+    {
+      "name": "a comment from a coloured text into what is after it takes in all of it",
+      "input": "one <span style=\"color:red\">two three</span> four.\n",
+      "op": {
+        "type": "comment",
+        "id": "c1",
+        "author": "Ann",
+        "time": "t",
+        "text": "Why?",
+        "from": 32,
+        "to": 47
+      },
+      "expected": "one {==<span style=\"color:red\">two three</span> fo==}{#c1}ur.\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"t\"}],\"quote\":\"two three fo\",\"status\":\"open\"}}} -->\n"
+    },
+    {
+      "name": "a comment in a coloured text stays in it",
+      "input": "one <span style=\"color:red\">two three</span> four.\n",
+      "op": {
+        "type": "comment",
+        "id": "c1",
+        "author": "Ann",
+        "time": "t",
+        "text": "Why?",
+        "from": 28,
+        "to": 31
+      },
+      "expected": "one <span style=\"color:red\">{==two==}{#c1} three</span> four.\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"t\"}],\"quote\":\"two\",\"status\":\"open\"}}} -->\n"
+    },
+    {
+      "name": "a comment on all of a coloured text",
+      "input": "one <span style=\"color:red\">two</span> four.\n",
+      "op": {
+        "type": "comment",
+        "id": "c1",
+        "author": "Ann",
+        "time": "t",
+        "text": "Why?",
+        "from": 2,
+        "to": 38
+      },
+      "expected": "on{==e <span style=\"color:red\">two</span>==}{#c1} four.\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"Ann\",\"text\":\"Why?\",\"time\":\"t\"}],\"quote\":\"e two\",\"status\":\"open\"}}} -->\n"
+    },
+    {
+      "name": "a suggestion from a coloured text into what is after it leaves its tags",
+      "input": "one <span style=\"color:red\">two three</span> four.\n",
+      "op": {
+        "type": "suggest",
+        "id": "s1",
+        "author": "Ann",
+        "time": "t",
+        "insert": "new",
+        "from": 32,
+        "to": 47
+      },
+      "expected": "one <span style=\"color:red\">two {--three--}{#s1}</span>{-- fo--}{#s1}{++new++}{#s1}ur.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n"
+    },
+    {
+      "name": "a suggestion on what is around a coloured text",
+      "input": "one <span style=\"color:red\">two</span> four.\n",
+      "op": {
+        "type": "suggest",
+        "id": "s1",
+        "author": "Ann",
+        "time": "t",
+        "insert": "",
+        "from": 1,
+        "to": 40
+      },
+      "expected": "o{--ne <span style=\"color:red\">two</span> f--}{#s1}our.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n"
+    },
+    {
+      "name": "accepting the deletion of all of a coloured text takes its tags",
+      "input": "one <span style=\"color:red\">{--two--}{#s1}</span> four.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "op": {
+        "type": "accept",
+        "id": "s1"
+      },
+      "expected": "one  four.\n"
+    },
+    {
+      "name": "rejecting it leaves them",
+      "input": "one <span style=\"color:red\">{--two--}{#s1}</span> four.\n\n<!-- marknote-review {\"suggestions\":{\"s1\":{\"author\":\"Ann\",\"time\":\"t\"}}} -->\n",
+      "op": {
+        "type": "reject",
+        "id": "s1"
+      },
+      "expected": "one <span style=\"color:red\">two</span> four.\n"
     }
   ],
   "marks": [
@@ -1242,6 +1330,18 @@
       "expected": {
         "text": "A {==x {++w++}{#s1} y==}{#c1}\n",
         "cursor": 10
+      }
+    },
+    {
+      "name": "a hard line break in a coloured text: its blanks end the line",
+      "input": "One <span style=\"color:red\">two</span>\n",
+      "from": 30,
+      "to": 30,
+      "insert": "  \n",
+      "dir": "backward",
+      "expected": {
+        "text": "One <span style=\"color:red\">tw</span>  \n<span style=\"color:red\">o</span>\n",
+        "cursor": 64
       }
     }
   ]

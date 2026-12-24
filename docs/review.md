@@ -176,6 +176,10 @@ suggesting) follow these rules (`directEdit` in the shared code, cases under
 
 The Markdown source views show the syntax as it is.
 
+The tags of colored text ([colors.md](colors.md)) are hidden and kept whole in the
+same way. Two things differ: text typed over all of a colored text has its color,
+and blanks before a line break end the line, after the tag that is closed there.
+
 ## Display
 
 Open comment anchors are highlighted, and resolved ones are not. Insertions

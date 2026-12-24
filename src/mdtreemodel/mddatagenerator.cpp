@@ -3,6 +3,7 @@
 
 #include "mddatagenerator.h"
 #include "math/mathhelper.h"
+#include "noteimage.h"
 #include "mdoptions/mdoptions.h"
 #include <QDir>
 #include <QFileInfo>
@@ -66,36 +67,44 @@ QString resolveImageSources(const QString &html, const QString &baseDir)
     return result;
 }
 
-// Qt rich text stretches wide images to the full width of the text. Cap their size and keep the aspect ratio.
+// The width an image is written with (docs/images.md) is not of its description. And Qt rich text stretches
+// wide images to the full width of the text: cap their size and keep the aspect ratio.
 QString capImageWidth(const QString &html)
 {
     static const QRegularExpression imgRe(u"<img\\b[^>]*>"_s);
     static const QRegularExpression srcRe(u"\\bsrc=\"([^\"]*)\""_s);
+    static const QRegularExpression altRe(u"\\balt=\"([^\"]*)\""_s);
 
     QString result;
     qsizetype last = 0;
     auto it = imgRe.globalMatch(html);
     while (it.hasNext()) {
         const auto match = it.next();
-        const auto srcMatch = srcRe.match(match.captured());
+        QString tag = match.captured();
+        const auto srcMatch = srcRe.match(tag);
         if (!srcMatch.hasMatch()) {
             continue;
         }
+        const auto altMatch = altRe.match(tag);
+        QString alt = altMatch.captured(1);
+        const int width = NoteImage::takeWidth(alt);
+        if (width > 0) {
+            tag.replace(altMatch.capturedStart(1), altMatch.capturedLength(1), alt);
+        }
 
         const QUrl url(srcMatch.captured(1));
-        if (!url.isLocalFile()) {
+        const QSize size = url.isLocalFile() ? QImageReader(url.toLocalFile()).size() : QSize();
+        const int shown = width > 0 ? width : size.width() > maxImageWidth ? maxImageWidth : 0;
+        if (shown == 0) {
             continue;
         }
 
-        const QSize size = QImageReader(url.toLocalFile()).size();
-        if (size.width() <= maxImageWidth) {
-            continue;
-        }
-
-        const int height = qRound(size.height() * double(maxImageWidth) / size.width());
         result += QStringView(html).mid(last, match.capturedStart() - last);
-        result += u"<img width=\"%1\" height=\"%2\""_s.arg(maxImageWidth).arg(height);
-        result += QStringView(html).mid(match.capturedStart() + 4, match.capturedLength() - 4);
+        result += u"<img width=\"%1\""_s.arg(shown);
+        if (size.width() > 0) {
+            result += u" height=\"%1\""_s.arg(qRound(size.height() * double(shown) / size.width()));
+        }
+        result += QStringView(tag).mid(4);
         last = match.capturedEnd();
     }
     result += QStringView(html).mid(last);
@@ -146,6 +155,22 @@ protected:
         m_inHeading = true; // (edited as one line)
         HtmlVisitor::onHeading(heading);
         m_inHeading = false;
+    }
+
+    // A link to a block of another note ("Note.md#its-first-words", docs/pages.md) is one to a heading for the
+    // parser, in its own notation ("#its-first-words//folder/Note.md"), of which the HTML had only the words.
+    void onLink(MD::Link *link) override
+    {
+        static const QRegularExpression blockRe(u"^#([^/]+)/(/.*\\.md)$"_s, QRegularExpression::CaseInsensitiveOption);
+        const QString url = link->url();
+        const auto match = blockRe.match(url);
+        const auto &items = doc()->items();
+        const bool own = !items.isEmpty() && items.first()->type() == MD::ItemType::Anchor && static_cast<MD::Anchor *>(items.first().get())->label() == match.captured(2);
+        if (match.hasMatch() && !own) {
+            link->setUrl(match.captured(2) + u'#' + match.captured(1));
+        }
+        HtmlVisitor::onLink(link);
+        link->setUrl(url);
     }
 
     void onMath(MD::Math *math) override

@@ -44,7 +44,10 @@ struct Mark {
 QList<Line> lines(const QString &text);
 /// All markers, in order; anchors are followed by their children.
 QList<Mark> parseMarks(const QString &text);
-/// The text with markers taken out (insertions, deletions and anchors keep their text).
+/// What is hidden in a text being edited: its markers, and the tags of its colours
+/// (of type "color", docs/colors.md), which edits keep whole as well.
+QList<Mark> editMarks(const QString &text);
+/// The text with markers and colours taken out (insertions, deletions and anchors keep their text).
 QString plain(const QString &s);
 
 struct Data {
@@ -117,6 +120,7 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
 struct LineBreak {
     QString text; ///< the text, with any marker around the break split in two
     int at = 0; ///< where the line break goes
+    int opened = 0; ///< how much is reopened right after it
 };
 /// Where a line break typed at @p pos goes so that no marker spans it
 /// (markers are one line): a marker it falls inside is closed before it and
@@ -174,6 +178,8 @@ public:
     /// Block HTML with its markers styled.
     /// deleteColor: deletions' colour (default: suggestColor), like the web app's red.
     Q_INVOKABLE QString renderHtml(const QString &html, const QStringList &resolvedIds, const QString &suggestColor, const QString &anchorColor, const QString &deleteColor = QString()) const;
+    /// Whether a text being edited has anything in it that is hidden: markers, or colours (docs/colors.md).
+    Q_INVOKABLE bool hasHidden(const QString &text) const;
     /// Whether @p html has markers worth rendering.
     Q_INVOKABLE bool hasMarkers(const QString &text) const;
     Q_INVOKABLE QString newId(const QString &prefix) const;

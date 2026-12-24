@@ -1273,7 +1273,16 @@ EditPage {
         const selStart = activeTextArea.selectionStart;
         const selEnd = activeTextArea.selectionEnd;
 
-        if (selStart !== selEnd) {
+        const parts = selStart !== selEnd ? ColorHelper.parts(txt, selStart, selEnd) : [];
+        if (parts.length > 0 && (parts.length > 1 || parts[0].from !== selStart || parts[0].to !== selEnd)) {
+            // From one color into another (docs/colors.md): each part has marks of its own.
+            let out = txt;
+            for (const p of parts.slice().reverse()) {
+                out = out.slice(0, p.from) + marker + out.slice(p.from, p.to) + marker + out.slice(p.to);
+            }
+            activeTextArea.text = out;
+            activeTextArea.select(parts[0].from + marker.length, parts[parts.length - 1].to + marker.length * (2 * parts.length - 1));
+        } else if (selStart !== selEnd) {
             activeTextArea.text = txt.slice(0, selStart) + marker + txt.slice(selStart, selEnd) + marker + txt.slice(selEnd);
             activeTextArea.select(selStart + marker.length, selEnd + marker.length);
         } else {
@@ -1369,6 +1378,126 @@ EditPage {
                 ToolTip.text: KI18n.i18nc("@info:tooltip", "Strikethrough (Ctrl+Shift+X)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+
+            ToolButton {
+                id: caseButton
+                icon.name: "format-text-uppercase"
+                text: KI18n.i18nc("@action:button", "Change Case")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                enabled: root.canFormat && (activeTextArea !== null || caseMenu.visible || (richdochandler.treeModel?.hasSelection ?? false))
+                down: pressed || caseMenu.visible
+                onPressed: EditorActions.menuOpens() // (the menu takes the focus from the text)
+                onClicked: caseMenu.open()
+
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Change case (Ctrl+U, Ctrl+Shift+U, Ctrl+Alt+U)")
+                ToolTip.visible: hovered && !caseMenu.visible
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                Menu {
+                    id: caseMenu
+                    y: -height
+                    function change(how: int): void {
+                        EditorActions.inText(() => root.changeCase(how), root.Window.activeFocusItem);
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Uppercase")
+                        icon.name: "format-text-uppercase"
+                        keys: "Ctrl+U"
+                        onTriggered: caseMenu.change(0)
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Lowercase")
+                        icon.name: "format-text-lowercase"
+                        keys: "Ctrl+Shift+U"
+                        onTriggered: caseMenu.change(1)
+                    }
+                    BlockMenuItem {
+                        text: KI18n.i18nc("@action:inmenu", "Capitalize")
+                        icon.name: "format-text-capitalize"
+                        keys: "Ctrl+Alt+U"
+                        onTriggered: caseMenu.change(2)
+                    }
+                }
+            }
+
+            ToolButton {
+                id: colorButton
+                objectName: "colorButton"
+                icon.name: "format-text-color"
+                text: KI18n.i18nc("@action:button", "Color")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                enabled: root.canFormat && (activeTextArea !== null || colorPopup.visible || (richdochandler.treeModel?.hasSelection ?? false))
+                down: pressed || colorPopup.visible
+                onClicked: colorPopup.visible ? colorPopup.close() : colorPopup.open()
+
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Text color and highlight (Ctrl+Shift+H: the last one again)")
+                ToolTip.visible: hovered && !colorPopup.visible
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                // (The text keeps the focus, and what is selected in it.)
+                Popup {
+                    id: colorPopup
+                    y: -height
+                    focus: false
+                    closePolicy: Popup.CloseOnPressOutsideParent | Popup.CloseOnEscape
+                    property var look: ({})
+                    onAboutToShow: look = root.mainContentItem?.lookNow() ?? {}
+
+                    contentItem: ColumnLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        Repeater {
+                            model: ["color", "back"]
+                            delegate: ColumnLayout {
+                                id: part
+                                required property string modelData
+                                readonly property bool highlight: modelData === "back"
+                                spacing: Kirigami.Units.smallSpacing
+                                Label {
+                                    text: part.highlight ? KI18n.i18nc("@title:group", "Highlight") : KI18n.i18nc("@title:group", "Text color")
+                                    font: Kirigami.Theme.smallFont
+                                    opacity: 0.8
+                                }
+                                Grid {
+                                    columns: 5
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Repeater {
+                                        model: [""].concat(ColorHelper.names())
+                                        delegate: AbstractButton {
+                                            id: swatch
+                                            required property string modelData
+                                            readonly property bool current: colorPopup.look[part.modelData] === modelData
+                                            objectName: "swatch-" + part.modelData + "-" + modelData
+                                            text: ColorHelper.label(modelData)
+                                            focusPolicy: Qt.NoFocus
+                                            hoverEnabled: true
+                                            implicitWidth: Kirigami.Units.iconSizes.medium
+                                            implicitHeight: Kirigami.Units.iconSizes.medium
+                                            Accessible.role: Accessible.RadioButton
+                                            Accessible.checked: current
+                                            contentItem: ColorSwatch {
+                                                name: swatch.modelData
+                                                highlight: part.highlight
+                                                border.width: swatch.current || swatch.hovered ? 2 : 1
+                                                border.color: swatch.current || swatch.hovered ? EditorActions.accent
+                                                    : Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
+                                            }
+                                            onClicked: {
+                                                colorPopup.close();
+                                                root.colorText(part.highlight ? { back: modelData } : { color: modelData });
+                                            }
+                                            ToolTip.text: text
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: Kirigami.Units.toolTipDelay
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1478,7 +1607,7 @@ EditPage {
                 enabled: !!activeTextArea
                 onClicked: root.insertLink()
 
-                ToolTip.text: KI18n.i18nc("@info:tooltip", "Insert link (Ctrl+K)")
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Insert link (Ctrl+K with text selected)")
                 ToolTip.visible: hovered
                 ToolTip.delay: Kirigami.Units.toolTipDelay
             }
@@ -1651,17 +1780,142 @@ EditPage {
         }
     }
 
-    /// Moves the block one place up (delta -1) or down (1) among its siblings.
-    function moveBlockBy(delta: int): void {
-        const model = richdochandler.treeModel;
-        const block = model ? model.focusedBlock() : null;
-        if (!block) {
+    function joinLines(): void {
+        if (EditorActions.suggesting) {
+            root.suggestingHint(KI18n.i18nc("@info", "Joining lines cannot be suggested. Switch to Editing mode to do it."));
             return;
         }
-        const pos = model.focusedBlockCursorPos();
-        if (CommandManager.moveBlockBy(block, delta)) {
-            model.requestFocus(block, pos);
+        root.mainContentItem.joinLines();
+    }
+
+    function notify(text: string): void {
+        applicationWindow().showPassiveNotification(text);
+    }
+    // As in Kate and Notion, besides Ctrl+Alt+Up and Down. (Ctrl+K is two things: no menu item has it.)
+    readonly property bool canFormat: root.noteFullPath.toString().length > 0 && !NavigationController.sourceMode && !EditorActions.viewing
+    Shortcut {
+        sequence: "Ctrl+Shift+Up"
+        enabled: root.canFormat
+        onActivated: root.moveBlockBy(-1)
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Down"
+        enabled: root.canFormat
+        onActivated: root.moveBlockBy(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: root.canFormat
+        onActivated: root.linkOrDelete()
+    }
+    /// The caption of the picture a block is (docs/images.md).
+    function editCaption(block): void {
+        if (root.onlyEditing()) return;
+        captionDialog.block = block;
+        captionField.text = CommandManager.pictureOf(block.data.md).caption ?? "";
+        captionDialog.open();
+        captionField.forceActiveFocus();
+    }
+    Kirigami.PromptDialog {
+        id: captionDialog
+        parent: root.overlay
+        property var block: null
+        title: KI18n.i18nc("@title:window of an image", "Caption")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            const picture = CommandManager.pictureOf(captionDialog.block?.data.md ?? "");
+            if (picture.width !== undefined) {
+                CommandManager.setPicture(captionDialog.block, picture.width, captionField.text);
+            }
         }
+        TextField {
+            id: captionField
+            placeholderText: KI18n.i18nc("@info:placeholder", "Shown under the image")
+            onAccepted: captionDialog.accept()
+        }
+    }
+
+    // How many words the note has, and how many are selected, for the strip above it.
+    wordCount: wordCounter.words
+    WordCounter {
+        id: wordCounter
+    }
+    Timer {
+        id: wordTimer
+        interval: 700 // after the last key
+        onTriggered: if (richdochandler.treeModel) wordCounter.count(richdochandler.treeModel.toMarkdown())
+    }
+    Timer {
+        id: selectedWordTimer
+        interval: 150
+        onTriggered: {
+            const model = richdochandler.treeModel;
+            const field = root.Window.activeFocusItem;
+            root.selectedWordCount = !model ? 0 : model.hasSelection ? CommandManager.wordsIn(CommandManager.blocksToMarkdown(model.selectedBlocks()))
+                : field && field.selectedText?.length > 0 ? CommandManager.wordsIn(field.text, field.selectionStart, field.selectionEnd) : 0;
+        }
+    }
+    Connections {
+        target: richdochandler.treeModel
+        function onModelReset(): void { wordTimer.restart(); selectedWordTimer.restart(); }
+        function onSelectedBlocksChanged(): void { selectedWordTimer.restart(); }
+    }
+    Connections {
+        target: CommandManager
+        function onContentChanged(): void { wordTimer.restart(); }
+    }
+    Connections {
+        target: root.Window.activeFocusItem
+        ignoreUnknownSignals: true
+        function onSelectedTextChanged(): void { selectedWordTimer.restart(); }
+    }
+
+    /// Says that something cannot be a suggestion, while suggesting.
+    function onlyEditing(): bool {
+        if (EditorActions.suggesting) {
+            root.suggestingHint(KI18n.i18nc("@info", "This cannot be suggested. Switch to Editing mode to do it."));
+        }
+        return EditorActions.suggesting;
+    }
+    function duplicateBlocks(): void {
+        if (!root.onlyEditing()) root.mainContentItem.duplicateBlocks();
+    }
+    function deleteBlocks(): void {
+        if (!root.onlyEditing()) root.mainContentItem.deleteBlocks();
+    }
+    /// Ctrl+K: a link of what is selected in a text; else the block goes, or all that is selected, as in Kate.
+    function linkOrDelete(): void {
+        if (activeTextArea && activeTextArea["selectedText"].length > 0) {
+            root.insertLink();
+        } else if (!root.Window.activeFocusItem?.selectedText) { // (a to-do item has no links of its own)
+            root.deleteBlocks();
+        }
+    }
+    function changeCase(how: int): void {
+        if (!root.onlyEditing()) root.mainContentItem.changeCase(how);
+    }
+    /// Colors the selected text, or the word at the caret (BlockView.colorText).
+    function colorText(look: var): void {
+        if (!root.onlyEditing()) root.mainContentItem.colorText(look);
+    }
+    /// A link to a block was followed: shows it, once its note is there.
+    function goToLinkedBlock(): void {
+        const slug = EditorActions.goTo;
+        EditorActions.goTo = "";
+        if (slug.length > 0 && root.mainContentItem) {
+            root.mainContentItem.goToBlock(CommandManager.blockOfSlug(slug));
+        }
+    }
+    Connections {
+        target: richdochandler.treeModel
+        function onModelReset(): void {
+            if (EditorActions.goTo.length > 0) Qt.callLater(root.goToLinkedBlock);
+        }
+    }
+
+    /// Moves the block one place up (delta -1) or down (1) among its siblings.
+    function moveBlockBy(delta: int): void {
+        if (!root.onlyEditing()) root.mainContentItem.moveBlocks(delta);
     }
 
     function setHeadingLevel(level: int) {

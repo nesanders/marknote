@@ -16,6 +16,7 @@ export const defaults = {
     searchContents: false,
     lastNotebook: '',
     lastNote: '',
+    recentNotes: [], // the notes opened last, the latest first (Quick open)
     expanded: {},
     editorMode: 'live', // live | source
     sidebarWidth: 240, // wide layout: the notebooks sidebar and the note list (px), and whether they show

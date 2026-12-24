@@ -10,15 +10,21 @@ import * as Todo from '../todo.js';
 import { openDuePicker, closeDuePicker } from './duepicker.js';
 import { startTodoDrag } from './tododrag.js';
 import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
+import { CASES } from './blockhandles.js';
+import { COLORS, colorsOf } from '../colors.js';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
 import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel, leaveImage } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
-import { UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
+import { PromptDialog, UnlockForm, NoteLinkPicker, ShareDocDialog, Menu, ActionDialog } from './dialogs.jsx';
 import { mountActionCards } from './actioncards.js';
 import { findCards } from '../actions.js';
 import { setPageContext, decorateChips } from './pagechips.js';
+import { imageAt } from './livepreview.js';
+import { imageMarkdown } from '../images.js';
+import { WordCount } from './WordCount.jsx';
+import { findSlug } from '../turninto.js';
 import { goToPlaceInArticle, goToPlaceInEditor, placeInArticle, placeInEditor } from './place.js';
 import { colorCode } from './codecolors.js';
 import { LockedError } from '../library.js';
@@ -62,7 +68,7 @@ export function formatCreated(date) {
  * Edits autosave; "status" reports Saving…/Saved/Waiting to upload/conflict.
  */
 export function NoteView({ library, item, editing, setEditing, focusOnOpen = false, onBack, onMenu, onIcon, onTags, onOpenPath, showBack, toast, onOpenItem, revision, live = true, setLive, panels = null, fontScale = 100, setFontScale,
-    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {} }) {
+    reviewName = '', setReviewName = () => {}, showReview = true, setShowReview = () => {}, gdocRequest = null, onGdocRequestDone = () => {}, goTo = null, onWentTo = () => {}, onCopyLink = null, pageLink = null }) {
     const [text, setText] = useState(() => library.text(item.id));
     const [error, setError] = useState('');
     const [status, setStatus] = useState('');
@@ -542,6 +548,17 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         else setTimeout(() => viewRef.current && goToPlaceInEditor(viewRef.current, at), 0); // (once it is there)
     }, [editing]);
     useEffect(() => setDocText(null), [editing, item.id]);
+    // A link to a block (its first words): the note opens there.
+    useEffect(() => {
+        if (!goTo || text === undefined) return;
+        onWentTo();
+        const line = findSlug(split.body, goTo);
+        if (line < 0) return;
+        setTimeout(() => {
+            if (viewRef.current) goToPlaceInEditor(viewRef.current, { line, offset: 24 });
+            else if (articleRef.current) goToPlaceInArticle(articleRef.current, { line, offset: 24 });
+        }, 60); // (once it is drawn)
+    }, [goTo, text === undefined]);
     const reviewText = editing && docText !== null ? docText : split.body;
     const [composer, setComposer] = useState(null); // {kind: comment|suggest, from, to, quote}
     const [activeRef, setActiveRef] = useState(null);
@@ -846,12 +863,17 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') {
             e.preventDefault();
             startCompose('comment');
+        } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j' && viewRef.current?.hasFocus) {
+            e.preventDefault(); // (the browser's downloads)
+            run('joinLines')();
         }
     };
 
     // ---- The formatting toolbar's groups (as on the desktop) ----
     const [tab, setTab] = useState('format');
     const [notePicker, setNotePicker] = useState(false);
+    const [caseMenu, setCaseMenu] = useState(false); // the toolbar's Aa menu
+    const [colorMenu, setColorMenu] = useState(null); // the toolbar's colors: {color, back} of what is selected
     const [, setCaret] = useState(0); // re-render the toolbar's ¶/H state as the caret moves
     // A tab whose buttons do not fit scrolls sideways: fade the edge that has more.
     const groupRef = useRef(null);
@@ -866,10 +888,35 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         window.addEventListener('resize', on);
         return () => window.removeEventListener('resize', on);
     }, [tab, editing]);
+    // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
+    const blocked = () => {
+        if (suggesting) toast('This cannot be suggested. Switch to Editing mode (top right) to change it.', 'info');
+        return suggesting;
+    };
+    // What the blocks' menus and the keys need of the app.
+    const openLink = (href) => {
+        if (/^(https?|mailto):/i.test(href)) window.open(href, '_blank', 'noopener');
+        else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) onOpenPath(href, item);
+    };
+    // An image's caption and width (docs/images.md), from the menu of its block or a click on the caption.
+    const [captionOf, setCaptionOf] = useState(null); // {from, to, image}
+    const changeImage = (at, to) => {
+        viewRef.current?.dispatch({ changes: { from: at.from, to: at.to, insert: imageMarkdown({ ...at.image, ...to }) } });
+    };
+    const editCaption = (pos) => !blocked() && setCaptionOf(imageAt(viewRef.current.state, pos));
+    const imageItems = (view, src) => {
+        const text = view.state.sliceDoc(src.from, src.to);
+        const start = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?=!\[)/.exec(text);
+        const at = start && imageAt(view.state, src.from + start[0].length);
+        if (!at || at.to < src.to) return [];
+        return [
+            [at.image.caption ? 'Edit caption…' : 'Add caption…', 'caption', () => editCaption(at.from)],
+            at.image.width && ['Original size', 'image', () => !blocked() && changeImage(at, { width: 0 })],
+        ].filter(Boolean);
+    };
+    const blockEnv = { blocked, suggesting, openLink, editCaption, more: imageItems, changeCase: actions.changeCase, color: actions.color, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
     const run = (name, ...args) => () => {
-        if (!viewRef.current) return;
-        // Formatting cannot be a suggestion (docs/review.md): say so rather than change the text untracked.
-        if (suggesting) return toast('Formatting cannot be suggested. Switch to Editing mode (top right) to change it.', 'info');
+        if (!viewRef.current || blocked()) return;
         actions[name](viewRef.current, ...args);
     };
     const level = editing && viewRef.current ? headingLevel(viewRef.current.state) : -1;
@@ -879,6 +926,11 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             { icon: 'italic', title: 'Italic (Ctrl+I)', run: run('italic') },
             { icon: 'strike', title: 'Strikethrough (Ctrl+Shift+X)', run: run('strike') },
             { icon: 'code', title: 'Code', run: run('code') },
+            { label: 'Aa', title: 'Change case (Ctrl+U, Ctrl+Shift+U, Ctrl+Alt+U)', run: () => setCaseMenu(!caseMenu), on: () => caseMenu },
+            { icon: 'color', title: 'Text color and highlight (Ctrl+Shift+H: the last one again)', on: () => Boolean(colorMenu), run: () => {
+                const { state } = viewRef.current;
+                setColorMenu(colorMenu ? null : colorsOf(state.doc.toString(), state.selection.main.from, state.selection.main.to));
+            } },
             '|',
             { label: '¶', title: 'Paragraph (Ctrl+Alt+0)', run: run('setHeading', 0), on: () => level === 0 },
             ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `H${n}`, title: n <= 4 ? `Heading ${n} (Ctrl+Alt+${n})` : `Heading ${n}`, run: run('setHeading', n), on: () => level === n })),
@@ -894,7 +946,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             { icon: 'checklist', title: 'Checklist (Ctrl+Shift+9)', run: run('task') },
         ],
         insert: [
-            { icon: 'link', title: 'Insert link (Ctrl+K)', run: run('link') },
+            { icon: 'link', title: 'Insert link (Ctrl+K with text selected)', run: run('link') },
             { icon: 'noteLink', title: 'Insert note link', run: () => setNotePicker(true) },
             { icon: 'image', title: 'Insert image', run: () => fileInput.current?.click() },
             { icon: 'attach', title: 'Attach a file', run: () => chooseFile() },
@@ -970,6 +1022,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     {meta.tags.map((t) => <span class="chip small">{t}</span>)}
                     <button class="meta-button" onClick={onTags} title="Edit tags"><Icon name="tag" size={16} /><span>{meta.tags.length ? 'Edit' : 'Add Tag'}</span></button>
                 </span>
+                {text !== undefined && <WordCount body={reviewText} viewRef={viewRef} articleRef={articleRef} />}
             </div>}
             {error && <p class="error pad">{error}</p>}
             {locked && (
@@ -989,7 +1042,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onAction={() => setActionDialog(true)} actionEnv={actionEnv} onImageFiles={addImages}
-                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} />
+                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} blockEnv={blockEnv} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
                             addImages([...e.target.files]);
@@ -1015,12 +1068,54 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                             </div>
                         </div>
                     )}
+                    {caseMenu && (
+                        <div class="block-menu-overlay" onMouseDown={(e) => e.preventDefault()} onClick={() => setCaseMenu(false)}>
+                            <div class="block-menu case-menu" role="menu" aria-label="Change case" onClick={(e) => e.stopPropagation()}>
+                                <div class="block-menu-section">Selected text, or the word at the cursor</div>
+                                {CASES.map(([label, how, keys]) => (
+                                    <button role="menuitem" onClick={() => {
+                                        setCaseMenu(false);
+                                        run('changeCase', how)();
+                                    }}><span>{label}</span><code>{keys}</code></button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    {colorMenu && (
+                        <div class="block-menu-overlay" onMouseDown={(e) => e.preventDefault()} onClick={() => setColorMenu(null)}>
+                            <div class="block-menu color-menu" role="menu" aria-label="Color" onClick={(e) => e.stopPropagation()}>
+                                {[['color', 'Text color', 'text'], ['back', 'Highlight', 'back']].map(([key, title, part]) => (
+                                    <>
+                                        <div class="block-menu-section">{title}</div>
+                                        <div class="color-swatches" role="group" aria-label={title}>
+                                            {['', ...COLORS.map((c) => c[0])].map((name) => (
+                                                <button role="menuitemradio" aria-checked={colorMenu[key] === name} class={`swatch${colorMenu[key] === name ? ' on' : ''}`} style={name ? { [key === 'back' ? 'background' : 'color']: `var(--${part}-${name})` } : undefined}
+                                                    title={name ? name[0].toUpperCase() + name.slice(1) : 'None'} aria-label={`${title}: ${name || 'none'}`}
+                                                    onClick={() => {
+                                                        setColorMenu(null);
+                                                        run('color', { [key]: name })();
+                                                    }}>{name ? 'A' : <Icon name="close" size={16} />}</button>
+                                            ))}
+                                        </div>
+                                    </>
+                                ))}
+                                <p>For the selected text, or the word at the cursor</p>
+                            </div>
+                        </div>
+                    )}
                     {/* The card goes in as a block of its own, with the cursor below it so the card is drawn at once. */}
                     {actionDialog && (
                         <ActionDialog library={library} ctx={actionEnv.ctx}
                             onCard={(line) => viewRef.current && insertBlockBelow(viewRef.current, `${line}\n`)}
                             onClose={() => {
                                 setActionDialog(false);
+                                viewRef.current?.focus();
+                            }} />
+                    )}
+                    {captionOf && (
+                        <PromptDialog title="Caption" label="Shown under the image" initial={captionOf.image.caption} optional okText="Set"
+                            onOk={(caption) => changeImage(captionOf, { caption })} onClose={() => {
+                                setCaptionOf(null);
                                 viewRef.current?.focus();
                             }} />
                     )}

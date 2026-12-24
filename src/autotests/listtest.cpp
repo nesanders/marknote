@@ -1,9 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../joinlines.h"
+#include "../noteimage.h"
+#include "../quickopen.h"
+#include "../turninto.h"
+#include "../words.h"
+#include "../colors.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtTest/QtTest>
 #include <md4qt/parser.h>
 
@@ -259,6 +269,181 @@ private Q_SLOTS:
         QCOMPARE(d.md(), note);
         d.manager.redo();
         QCOMPARE(d.md(), u"- two\n- three\n\nBelow\n\nAbove\n\n- one\n\nEnd\n"_s);
+    }
+
+    // Ctrl+J: the web app's tests have the same cases.
+    void joinedLines()
+    {
+        QFile f(QStringLiteral(JOINLINES_FIXTURES));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            QString text = one[u"text"_s].toString();
+            const int from = int(text.indexOf(u'«'));
+            text.remove(u'«');
+            const int to = int(text.indexOf(u'»'));
+            text.remove(u'»');
+            JoinedLines joined = joinLines(text, std::max(from, 0), std::max(to, 0));
+            if (from >= 0) {
+                joined.text.insert(joined.to, u'»');
+                joined.text.insert(joined.from, u'«');
+            }
+            QVERIFY2(joined.text == one[u"joined"_s].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + joined.text));
+        }
+    }
+
+    // Counting words, and changing the case of text: the web app's tests have the same cases.
+    void words()
+    {
+        QFile f(QStringLiteral(WORDS_FIXTURES));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        const QJsonArray counts = cases[u"count"_s].toArray();
+        QVERIFY(!counts.isEmpty());
+        for (const QJsonValue &one : counts) {
+            const QString text = one[u"text"_s].toString();
+            const QString mask = Words::textMask(text);
+            QCOMPARE(mask.size(), text.size());
+            const int words = Words::count(mask);
+            QVERIFY2(words == one[u"words"_s].toInt(), qPrintable(one[u"name"_s].toString() + u": "_s + QString::number(words) + u' ' + QString(mask).replace(QChar(0), u'.')));
+        }
+        const QJsonArray changes = cases[u"case"_s].toArray();
+        QVERIFY(!changes.isEmpty());
+        for (const QJsonValue &one : changes) {
+            QString text = one[u"text"_s].toString();
+            const int from = int(text.indexOf(u'«'));
+            text.remove(u'«');
+            const int to = int(text.indexOf(u'»'));
+            text.remove(u'»');
+            for (const auto &[key, how] : {std::pair(u"upper"_s, Words::Case::Upper), std::pair(u"lower"_s, Words::Case::Lower), std::pair(u"capital"_s, Words::Case::Capital)}) {
+                Words::Changed changed = Words::changeCase(text, from, to, how, Words::textMask(text));
+                changed.text.insert(changed.to, u'»');
+                changed.text.insert(changed.from, u'«');
+                QVERIFY2(changed.text == one[key].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + changed.text));
+            }
+        }
+    }
+
+    // Coloured text (docs/colors.md): the web app's tests have the same cases.
+    void colors()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/colors.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        const auto look = [](const QJsonValue &v) {
+            const auto one = [&](const QString &key) {
+                return v[key].isString() ? std::optional(v[key].toString()) : std::nullopt;
+            };
+            return Colors::Look{one(u"color"_s), one(u"back"_s)};
+        };
+        QVERIFY(!cases[u"marks"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"marks"_s].toArray()) {
+            const QString text = one[u"text"_s].toString();
+            QJsonArray found;
+            for (const Colors::Span &m : Colors::spans(text)) {
+                found.append(QJsonArray{text.mid(m.from, m.to - m.from), m.color, m.back});
+            }
+            QVERIFY2(found == one[u"expected"_s].toArray(), qPrintable(one[u"name"_s].toString() + u": "_s + QString::fromUtf8(QJsonDocument(found).toJson())));
+        }
+        QVERIFY(!cases[u"paint"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"paint"_s].toArray()) {
+            const QString text = one[u"text"_s].toString();
+            const QJsonValue want = one[u"expected"_s];
+            const Colors::Painted made = Colors::paint(text, one[u"from"_s].toInt(), one[u"to"_s].toInt(), look(one[u"how"_s]));
+            QVERIFY2(made.text == want[u"text"_s].toString() && made.from == want[u"from"_s].toInt() && made.to == want[u"to"_s].toInt(),
+                     qPrintable(one[u"name"_s].toString() + u": "_s + made.text + u" %1 %2"_s.arg(made.from).arg(made.to)));
+            QCOMPARE(Colors::withoutColors(made.text), Colors::withoutColors(text));
+        }
+        QVERIFY(!cases[u"colors"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"colors"_s].toArray()) {
+            const Colors::Look now = Colors::colorsOf(one[u"text"_s].toString(), one[u"from"_s].toInt(), one[u"to"_s].toInt());
+            const Colors::Look want = look(one[u"expected"_s]);
+            QVERIFY2(now.color == want.color && now.back == want.back, qPrintable(one[u"name"_s].toString()));
+        }
+        for (const QString &name : Colors::names()) {
+            for (const bool highlight : {false, true}) {
+                QCOMPARE(Colors::nameOf(Colors::cssOf(name, highlight)), name);
+                QVERIFY(Colors::shade(name, highlight, false) != Colors::shade(name, highlight, true));
+            }
+        }
+        QCOMPARE(Colors::renderHtml(u"<p>a <span style=\"color:red\">b</span> <span style=\"color:black\">c</span></p>"_s, false),
+                 u"<p>a <span style=\"color:#c9372c\">b</span> <span style=\"color:black\">c</span></p>"_s);
+        QCOMPARE(Colors::parts(u"a <span style=\"color:red\">b c</span> d"_s, 0, 28), (QList<std::pair<int, int>>{{0, 1}, {26, 27}}));
+    }
+
+    // A block as another kind, and links to blocks: the web app's tests have the same cases.
+    void turnInto()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/turninto.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            const QString text = one[u"text"_s].toString();
+            const QString name = one[u"name"_s].toString();
+            QVERIFY2(TurnInto::kindOf(text) == one[u"kind"_s].toString() && TurnInto::kindOf(text).isNull() == one[u"kind"_s].isNull(), qPrintable(name));
+            const QJsonObject into = one[u"into"_s].toObject();
+            for (auto it = into.begin(); it != into.end(); ++it) {
+                const QString made = TurnInto::into(text, it.key());
+                QVERIFY2(made == it.value().toString() && made.isNull() == it.value().isNull(), qPrintable(name + u" into "_s + it.key() + u":\n"_s + made));
+            }
+        }
+        QCOMPARE(TurnInto::slug(u"## Shopping for the *week*, and more"_s), u"shopping-for-the-week-and-more"_s);
+        QCOMPARE(TurnInto::slug(u"- [ ] [One](x.md) two\n  three"_s), u"one-two"_s);
+        QCOMPARE(TurnInto::slug(u"> [!NOTE]\n> Größe & naïve"_s), u"größe-naïve"_s);
+        QCOMPARE(TurnInto::slug(u"one two three four five six seven eight nine ten"_s), u"one-two-three-four-five-six-seven-eight"_s);
+        QVERIFY(TurnInto::slug(u"---"_s).isEmpty());
+    }
+
+    void quickOpen()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/quickopen.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        QList<QuickOpen::Note> notes;
+        for (const QJsonValue &one : cases[u"notes"_s].toArray()) {
+            notes.append({one[0].toString(), one[1].toString(), one[0].toString(), !one[2].isUndefined()});
+        }
+        QVERIFY(!notes.isEmpty());
+        for (const QJsonValue &one : cases[u"find"_s].toArray()) {
+            const QString query = one[u"query"_s].toString();
+            QStringList titles;
+            QStringList folders;
+            for (const QuickOpen::Note &note : QuickOpen::find(notes, query, one[u"recent"_s].toVariant().toStringList())) {
+                titles << note.title;
+                folders << note.folder;
+            }
+            QVERIFY2(titles == one[u"found"_s].toVariant().toStringList(), qPrintable(query + u": "_s + titles.join(u", "_s)));
+            QVERIFY2(one[u"folders"_s].isUndefined() || folders == one[u"folders"_s].toVariant().toStringList(), qPrintable(query + u": "_s + folders.join(u", "_s)));
+        }
+    }
+
+    // The width and the caption of images: the web app's tests have the same cases.
+    void images()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/images.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        QVERIFY(!cases[u"parse"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"parse"_s].toArray()) {
+            const auto image = NoteImage::parse(one[u"text"_s].toString());
+            QVERIFY(image);
+            QCOMPARE(image->alt, one[u"alt"_s].toString());
+            QCOMPARE(image->width, one[u"width"_s].toInt());
+            QCOMPARE(image->dest, one[u"dest"_s].toString());
+            QCOMPARE(image->caption, one[u"caption"_s].toString());
+        }
+        for (const QJsonValue &one : cases[u"not"_s].toArray()) {
+            QVERIFY2(!NoteImage::parse(one.toString()), qPrintable(one.toString()));
+        }
+        for (const QJsonValue &one : cases[u"write"_s].toArray()) {
+            auto image = NoteImage::parse(one[u"text"_s].toString());
+            QVERIFY(image);
+            image->width = one[u"width"_s].isUndefined() ? image->width : qRound(one[u"width"_s].toDouble());
+            image->caption = one[u"caption"_s].toString(image->caption);
+            QCOMPARE(image->markdown(), one[u"made"_s].toString());
+        }
     }
 
     // The hidden review data (comments, the Google Doc link) is not deleted with the text.

@@ -56,6 +56,27 @@ cells: a rounded chip with the target note's icon (its
 link whose target does not exist is shown struck through in a muted chip,
 with the tooltip "Note not found". The Markdown is unchanged: a plain link.
 
+### Links to a block
+
+*Copy Link* in the menu of a block copies a link to it. Pasted into a note it is
+a page link that ends with the block's first words (at most eight, in small
+letters, with hyphens between them), and for a heading its text is in the link's
+text too:
+
+```
+[Launch plan › Budget for May](Launch%20plan.md#budget-for-may)
+```
+
+Following it opens the note and shows the block that begins with these words;
+when there is none (anymore), the note is just opened. In the web app the copied
+text is the note's web address with `&at=budget-for-may`, for use anywhere; on the
+desktop it is the link as seen from the top folder of the notebook. Both apps
+make and find these words the same way (`src/turninto.cpp`, `web/src/turninto.js`).
+
+In the web editor a click puts the caret into a link; Ctrl+click follows it. On the
+desktop a click on a page chip follows it; a link to a block of the same note is no
+chip there, and is followed with Ctrl+click.
+
 ### `/page`
 
 The slash command **Page** (also found as "link", "note", "subpage") opens a

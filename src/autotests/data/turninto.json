@@ -1,0 +1,26 @@
+[
+    { "name": "a paragraph", "text": "One **two**\nthree", "kind": "Text", "into": {
+        "Heading 1": "# One **two** three", "Heading 4": "#### One **two** three", "Bulleted list": "- One **two**\n  three", "Numbered list": "1. One **two**\n   three",
+        "Checklist": "- [ ] One **two**\n  three", "Quote": "> One **two**\n> three", "Callout": "> [!NOTE]\n> One **two**\n> three", "Toggle": "> [!toggle]- One **two** three", "Code block": "```\nOne **two**\nthree\n```", "Text": null } },
+    { "name": "a heading", "text": "## Head", "kind": "Heading 2", "into": { "Text": "Head", "Heading 1": "# Head", "Heading 2": null, "Bulleted list": "- Head", "Toggle": "> [!toggle]- Head", "Quote": "> Head", "Code block": "```\nHead\n```" } },
+    { "name": "an underlined heading", "text": "Head\n====", "kind": "Heading 1", "into": { "Text": "Head", "Heading 3": "### Head" } },
+    { "name": "an item", "text": "- one\n  and on", "kind": "Bulleted list", "into": { "Text": "one\nand on", "Heading 2": "## one and on", "Numbered list": "1. one\n   and on", "Checklist": "- [ ] one\n  and on", "Quote": "> one\n> and on" } },
+    { "name": "a checklist item", "text": "- [x] done", "kind": "Checklist", "into": { "Bulleted list": "- done", "Text": "done", "Checklist": null } },
+    { "name": "an item with items in it", "text": "1. one\n   - two\n     - three\n   - four", "kind": "Numbered list", "into": {
+        "Text": "one\n\n- two\n  - three\n- four", "Bulleted list": "- one\n  - two\n    - three\n  - four", "Heading 3": "### one\n\n- two\n  - three\n- four",
+        "Toggle": "> [!toggle]- one\n> - two\n>   - three\n> - four", "Quote": "> one\n>\n> - two\n>   - three\n> - four" } },
+    { "name": "an item with a paragraph in it", "text": "- one\n\n  two\n\n  three", "kind": "Bulleted list", "into": { "Text": "one\n\ntwo\n\nthree", "Checklist": "- [ ] one\n\n  two\n\n  three", "Toggle": "> [!toggle]- one\n> two\n>\n> three" } },
+    { "name": "a quote", "text": "> one\n> two\n>\n> three", "kind": "Quote", "into": { "Text": "one\ntwo\n\nthree", "Bulleted list": "- one\n  two\n\n  three", "Callout": "> [!NOTE]\n> one\n> two\n>\n> three", "Toggle": "> [!toggle]- one two\n> three" } },
+    { "name": "a callout with a title", "text": "> [!TIP] Head\n> one\n> two", "kind": "Callout", "into": { "Text": "Head\n\none\ntwo", "Toggle": "> [!toggle]- Head\n> one\n> two", "Quote": "> Head\n>\n> one\n> two" } },
+    { "name": "a callout without one", "text": "> [!NOTE]\n> one", "kind": "Callout", "into": { "Text": "one", "Heading 1": "# one" } },
+    { "name": "a toggle with a heading", "text": "> [!toggle]- ## Head\n> one\n>\n> - two", "kind": "Toggle", "into": { "Text": "Head\n\none\n\n- two", "Heading 2": "## Head\n\none\n\n- two", "Bulleted list": "- Head\n\n  one\n\n  - two" } },
+    { "name": "colored text", "text": "One <span style=\"color:red\">two</span>", "kind": "Text", "into": { "Quote": "> One <span style=\"color:red\">two</span>", "Code block": "```\nOne two\n```" } },
+    { "name": "code", "text": "```js\nlet a = 1;\n\nb();\n```", "kind": "Code block", "into": { "Text": "let a = 1;\n\nb();", "Quote": "> let a = 1;\n>\n> b();" } },
+    { "name": "text with a fence in it", "text": "> ```\n> a\n> ```", "kind": "Quote", "into": { "Code block": "````\n```\na\n```\n````" } },
+    { "name": "nothing in it", "text": "- ", "kind": "Bulleted list", "into": { "Text": "", "Checklist": "- [ ] ", "Heading 1": "# " } },
+    { "name": "a table", "text": "| a | b |\n| --- | --- |\n| 1 | 2 |", "kind": null, "into": { "Text": null, "Quote": null } },
+    { "name": "a table without outer bars", "text": "a | b\n--- | ---\n1 | 2", "kind": null, "into": { "Text": null } },
+    { "name": "a line", "text": "---", "kind": null, "into": { "Text": null } },
+    { "name": "an image", "text": "![a](b.png)", "kind": null, "into": { "Heading 1": null } },
+    { "name": "a diagram", "text": "```mermaid\ngraph TD\n```", "kind": null, "into": { "Text": null } }
+]

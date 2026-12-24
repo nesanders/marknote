@@ -1,0 +1,38 @@
+{
+    "count": [
+        { "name": "plain text", "text": "One two, three.\n\nFour — five", "words": 5 },
+        { "name": "nothing", "text": "\n\n---\n\n***\n", "words": 0 },
+        { "name": "words with marks in them", "text": "It's well-known, e.g. 3,000.5 and and/or don’t", "words": 8 },
+        { "name": "emphasis", "text": "un**believ**able *two* __three__ snake_case ~~four~~", "words": 5 },
+        { "name": "headings and lists", "text": "# Head\n\n1. one\n2. two\n\n- [ ] three\n  - [x] four\n\n> - five\n>\n> ## six", "words": 7 },
+        { "name": "a list item with a number", "text": "- 12 eggs\n- 7\n\n3 more", "words": 5 },
+        { "name": "callouts and toggles", "text": "> [!NOTE]\n> one two\n\n> [!toggle]- ## three\n> four", "words": 4 },
+        { "name": "links", "text": "See [the page](../other%20note.md) and [this](https://example.com/a_b \"no words\") <https://example.com> https://example.com/x?y=z [one][ref]", "words": 6 },
+        { "name": "images and files", "text": "![photo of me|300](a/b.png)\n\n![x](<a b.png> \"A nice caption\")\n\n[📎 plan.pdf](files/plan.pdf)", "words": 3 },
+        { "name": "code", "text": "Run `npm test` now\n\n```js\nlet one = two;\n```\n\nEnd", "words": 8 },
+        { "name": "a fence in a list and one never closed", "text": "- a\n\n  ```\n  b *c*\n  ```\n\n~~~\nd\n```\ne", "words": 5 },
+        { "name": "diagrams and formulas", "text": "One\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n$$\na + b\n$$\n\nwith $x^2$ for $5 or $6", "words": 6 },
+        { "name": "tables", "text": "| Name | Age |\n| :--- | ---: |\n| **Ann** | 7 |", "words": 4 },
+        { "name": "hidden data", "text": "<!-- marknote-todo -->\n- [ ] one\n\ntwo\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[]}}}\n-->", "words": 2 },
+        { "name": "comments and suggestions", "text": "{==one==}{#c1} {++two++}{#s1} {--three--}{#s2} {~~four~>five six~~}{#s3} un{--der--}done", "words": 5 },
+        { "name": "HTML and signs", "text": "one<br>two <b>three</b> &amp; four \\* \\# five &nbsp;", "words": 5 },
+        { "name": "colors", "text": "un<span style=\"color:red\">believ</span>able <span style=\"background-color:yellow\">two **three**</span>", "words": 3 },
+        { "name": "other alphabets", "text": "Größe naïve Привет мир 你好世界 カタ", "words": 10 },
+        { "name": "emoji", "text": "🎉 party 👩‍👩‍👧 time", "words": 2 }
+    ],
+    "case": [
+        { "name": "a selection", "text": "one «two three» four", "upper": "one «TWO THREE» four", "lower": "one «two three» four", "capital": "one «Two Three» four" },
+        { "name": "the word at the caret", "text": "one t«»wo three", "upper": "one T«»WO three", "lower": "one t«»wo three", "capital": "one T«»wo three" },
+        { "name": "at the end of a word", "text": "One tWO«».", "upper": "One TWO«».", "lower": "One two«».", "capital": "One TWO«»." },
+        { "name": "no word there", "text": "one  «»  two", "upper": "one  «»  two", "lower": "one  «»  two", "capital": "one  «»  two" },
+        { "name": "a word with a mark in it", "text": "un**be«»liev**able", "upper": "UN**BE«»LIEV**ABLE", "lower": "un**be«»liev**able", "capital": "Un**be«»liev**able" },
+        { "name": "marks stay", "text": "«**Bold** [a Link](Some/File.md \"Title\") and `Code` don't»", "upper": "«**BOLD** [A LINK](Some/File.md \"Title\") AND `CODE` DON'T»", "lower": "«**bold** [a link](Some/File.md \"Title\") and `code` don't»", "capital": "«**Bold** [A Link](Some/File.md \"Title\") And `Code` Don't»" },
+        { "name": "from the middle of a word", "text": "wo«rd two»", "upper": "wo«RD TWO»", "lower": "wo«rd two»", "capital": "wo«rd Two»" },
+        { "name": "captions, not addresses", "text": "«![Alt|300](Pic.png \"my Caption\") https://Example.com/A»", "upper": "«![Alt|300](Pic.png \"MY CAPTION\") https://Example.com/A»", "lower": "«![Alt|300](Pic.png \"my caption\") https://Example.com/A»", "capital": "«![Alt|300](Pic.png \"My Caption\") https://Example.com/A»" },
+        { "name": "formulas, tags and hidden data", "text": "«a $\\alpha$ <b>b</b> &amp; {==c==}{#c1} <!-- d -->»", "upper": "«A $\\alpha$ <b>B</b> &amp; {==C==}{#c1} <!-- d -->»", "lower": "«a $\\alpha$ <b>b</b> &amp; {==c==}{#c1} <!-- d -->»", "capital": "«A $\\alpha$ <b>B</b> &amp; {==C==}{#c1} <!-- d -->»" },
+        { "name": "colors", "text": "«a <span style=\"color:red\">b c</span>»", "upper": "«A <span style=\"color:red\">B C</span>»", "lower": "«a <span style=\"color:red\">b c</span>»", "capital": "«A <span style=\"color:red\">B C</span>»" },
+        { "name": "letters that become two", "text": "stra«»ße x", "upper": "STRA«»SSE x", "lower": "stra«»ße x", "capital": "Stra«»ße x" },
+        { "name": "accents and other alphabets", "text": "«élan ПРИВЕТ»", "upper": "«ÉLAN ПРИВЕТ»", "lower": "«élan привет»", "capital": "«Élan ПРИВЕТ»" },
+        { "name": "lists", "text": "«- one\n- [x] two\n\n1. three»", "upper": "«- ONE\n- [x] TWO\n\n1. THREE»", "lower": "«- one\n- [x] two\n\n1. three»", "capital": "«- One\n- [x] Two\n\n1. Three»" }
+    ]
+}

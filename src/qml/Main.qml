@@ -375,6 +375,36 @@ StatetfulApp.StatefulWindow {
         }
     }
 
+    /// A note by some letters of its name (Ctrl+P).
+    property var quickOpenDialog: null
+    function openQuickOpen(): void {
+        if (root.quickOpenDialog?.visible) {
+            return;
+        }
+        const component = Qt.createComponent("org.kde.marknote", "QuickOpenDialog");
+        if (component.status !== Component.Ready) {
+            console.error(component.errorString());
+            return;
+        }
+        const dialog = component.createObject(root, {});
+        dialog.notePicked.connect((path) => {
+            EditorActions.openNoteAt(path);
+        });
+        root.quickOpenDialog = dialog;
+        dialog.open();
+        dialog.takeKeys();
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+O" // (Kate's)
+        onActivated: root.openQuickOpen()
+    }
+    Connections {
+        target: NavigationController
+        function onNotePathChanged(): void {
+            if (NavigationController.notePath.length > 0) QuickOpenHelper.opened(NavigationController.absoluteNotePath);
+        }
+    }
+
     function openIconPicker(url: url, isFolder: bool, name: string): void {
         const component = Qt.createComponent("org.kde.marknote", "IconPickerDialog");
         if (component.status !== Component.Ready) {

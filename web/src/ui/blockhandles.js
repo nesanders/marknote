@@ -4,13 +4,18 @@
 // Block handles for the Markdown editor: a grip beside the block being edited
 // (and, with a mouse, the one under the pointer). Drag it to move the block
 // (a paragraph, heading, list item with its sub-items, quote, code block,
-// table); tap it for Move up / Move down. Made for touch: the grip is a real
-// target, dragging needs no long press, and the page does not scroll under it.
+// table); tap it for what can be done with it (blockcommands.js). Made for touch:
+// the grip is a real target, dragging needs no long press, and the page does not
+// scroll under it.
 
 import { syntaxTree } from '@codemirror/language';
-import { StateEffect, StateField } from '@codemirror/state';
+import { Facet, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
+import { KINDS, blockSlug, kindOf } from '../turninto.js';
+import { blockRun, deleteBlocks, duplicateBlocks, moveBlockBy, ownText, turnBlock } from './blockcommands.js';
 import { calloutAt } from './calloutedit.js';
+import { COLORS } from '../colors.js';
+import { iconSvg } from './iconpaths.js';
 
 const LIST_ITEM = 'ListItem';
 const LISTS = new Set(['BulletList', 'OrderedList']);
@@ -67,6 +72,22 @@ function reindent(text, delta) {
     }).join('\n');
 }
 
+/** The range that takes whole lines out with their line break, and a blank line that would be doubled. */
+export function cutRange(doc, first, last) {
+    const blank = (n) => n >= 1 && n <= doc.lines && !doc.line(n).text.trim();
+    let { from } = doc.line(first);
+    let to;
+    if (last < doc.lines) {
+        to = doc.line(last).to + 1;
+        if ((blank(first - 1) || first === 1) && blank(last + 1)) to = last + 1 < doc.lines ? doc.line(last + 1).to + 1 : doc.length;
+    } else {
+        to = doc.length;
+        if (first > 1) from = doc.line(first - 1).to; // the break before it
+        if (blank(first - 1) && first - 1 > 1) from = doc.line(first - 2).to;
+    }
+    return { from, to };
+}
+
 /**
  * The changes that move block `src` so it starts where `target` starts
  * (before: true) or right after `target` (before: false): one transaction,
@@ -84,17 +105,7 @@ export function moveChanges(state, src, target, before) {
     const tight = src.listItem && target.listItem; // list items sit on consecutive lines
     if (src.listItem) text = reindent(text, (tight ? target.indent : 0) - src.indent);
 
-    // Take the block out with its line break; drop a blank line that would be doubled.
-    let delFrom = doc.line(first).from;
-    let delTo;
-    if (last < doc.lines) {
-        delTo = doc.line(last).to + 1;
-        if ((blank(first - 1) || first === 1) && blank(last + 1)) delTo = last + 1 < doc.lines ? doc.line(last + 1).to + 1 : doc.length;
-    } else {
-        delTo = doc.length;
-        if (first > 1) delFrom = doc.line(first - 1).to; // the break before it
-        if (blank(first - 1) && first - 1 > 1) delFrom = doc.line(first - 2).to;
-    }
+    const { from: delFrom, to: delTo } = cutRange(doc, first, last);
 
     let insertAt;
     let insert;
@@ -122,19 +133,6 @@ export function moveChanges(state, src, target, before) {
     return { changes, cursor };
 }
 
-/** Moves the block with the cursor up (dir -1) or down (+1) among its siblings (Ctrl+Alt+Up/Down). */
-export function moveBlockBy(view, dir) {
-    const blocks = blocksOf(view.state);
-    const src = blockAt(blocks, view.state.selection.main.head);
-    if (!src) return false;
-    const siblings = blocks.filter((b) => b.depth === src.depth && b.listItem === src.listItem);
-    const i = siblings.findIndex((b) => b.from === src.from);
-    const other = siblings[i + dir];
-    const move = other ? moveChanges(view.state, src, other, dir < 0) : null;
-    if (move) view.dispatch({ changes: move.changes, selection: { anchor: move.cursor }, userEvent: 'move', scrollIntoView: true });
-    return true;
-}
-
 // ---- view ----------------------------------------------------------------
 
 const setDragged = StateEffect.define();
@@ -158,11 +156,28 @@ const draggedField = StateField.define({
     provide: (f) => EditorView.decorations.from(f),
 });
 
+const handleEnv = Facet.define({ combine: (v) => v[0] ?? (() => ({})) });
+const KIND_ICONS = { Text: 'text', 'Bulleted list': 'list', 'Numbered list': 'numbered', Checklist: 'checklist', Quote: 'quote', Callout: 'info', Toggle: 'chevron', 'Code block': 'code' };
+
+const named = (name) => name[0].toUpperCase() + name.slice(1);
+/** The colors in a block's menu, as its items; `run`: what does one ({color, back}). */
+const colorItems = (run) => [
+    ['Default', 'color', run({ color: '', back: '' })],
+    '-',
+    ...COLORS.map(([name]) => [named(name), 'color', run({ color: name }), '', `md-text-${name}`]),
+    '-',
+    ...COLORS.map(([name]) => [`${named(name)} highlight`, 'color', run({ back: name }), '', `md-back-${name}`]),
+];
+
+/** In this order in the block menu and the toolbar: [name, for actions.changeCase, keys]. */
+export const CASES = [['UPPERCASE', 'upper', 'Ctrl+U'], ['lowercase', 'lower', 'Ctrl+Shift+U'], ['Capitalize Words', 'capital', 'Ctrl+Alt+U']];
+
 const coarse = () => matchMedia('(pointer: coarse)').matches;
 
 const plugin = ViewPlugin.fromClass(class {
     constructor(view) {
         this.view = view;
+        this.env = () => view.state.facet(handleEnv)();
         this.blocks = blocksOf(view.state);
         this.hover = null;
         this.drag = null;
@@ -337,34 +352,67 @@ const plugin = ViewPlugin.fromClass(class {
         this.view.focus();
     }
 
-    moveBy(src, dir) {
+    /** What the menu of a block has: [label, icon, what it does (null: not now), keys]; a "-" is a line. */
+    items(src) {
+        const { view } = this;
+        const { state } = view;
+        // All that is selected, from the handle of one of them.
+        const run = state.selection.main.empty ? null : blockRun(state);
+        const several = run?.several && src.from >= run.from && src.to <= run.to;
+        const at = several ? run : src;
+        const env = this.env();
+        const own = (f) => () => {
+            if (!env.blocked?.()) f();
+            view.focus();
+        };
         const siblings = this.blocks.filter((b) => b.depth === src.depth && b.listItem === src.listItem);
-        const i = siblings.indexOf(siblings.find((b) => b.from === src.from));
-        const other = siblings[i + dir];
-        const move = other ? moveChanges(this.view.state, src, other, dir < 0) : null;
-        if (move) {
-            this.view.dispatch({ changes: move.changes, selection: { anchor: move.cursor }, userEvent: 'move', scrollIntoView: true });
-        }
-        this.view.focus();
+        const move = (dir) => ((dir < 0 ? siblings.some((b) => b.to < at.from) : siblings.some((b) => b.from > at.to)) ? own(() => moveBlockBy(view, dir, several ? null : src)) : null);
+        const now = several ? null : kindOf(ownText(state, src).text);
+        const slug = several ? '' : blockSlug(state.sliceDoc(src.from, src.to));
+        return [
+            now && ['Turn into', 'suggest', () => this.openMenu(src, KINDS.map((kind) => [kind, KIND_ICONS[kind] ?? 'heading', kind === now ? null : own(() => turnBlock(view, kind, { ...src, several: false })), kind === now ? '✓' : ''])), '›'],
+            ['Duplicate', 'copy', own(() => duplicateBlocks(view, at)), 'Ctrl+D'],
+            slug && env.copyLink && ['Copy link', 'link', () => env.copyLink(slug)],
+            env.changeCase && ['Change case', 'font', () => this.openMenu(src, CASES.map(([label, how, keys]) => [label, 'font', own(() => {
+                // Of what is selected in the block, else of all of it.
+                const { from, to, empty } = state.selection.main;
+                env.changeCase(view, how, [!empty && from >= at.from && to <= at.to ? { from, to } : { from: at.from, to: at.to }]);
+            }), keys])), '›'],
+            env.color && ['Color', 'color', () => this.openMenu(src, colorItems((how) => own(() => {
+                const { from, to, empty } = state.selection.main;
+                env.color(view, how, !empty && from >= at.from && to <= at.to ? state.selection.main : { from: at.from, to: at.to });
+            }))), '›'],
+            ...(several ? [] : env.more?.(view, src) ?? []),
+            '-',
+            ['Move up', 'up', move(-1), 'Ctrl+Shift+↑'],
+            ['Move down', 'down', move(1), 'Ctrl+Shift+↓'],
+            '-',
+            ['Delete', 'trash', own(() => deleteBlocks(view, at)), 'Ctrl+K'],
+        ].filter(Boolean);
     }
 
-    openMenu(src) {
+    openMenu(src, items = this.items(src)) {
         this.closeMenu();
         const menu = document.createElement('div');
         menu.className = 'cm-block-menu';
         menu.setAttribute('role', 'menu');
-        const siblings = this.blocks.filter((b) => b.depth === src.depth && b.listItem === src.listItem);
-        const i = siblings.findIndex((b) => b.from === src.from);
-        for (const [label, dir, icon] of [['Move up', -1, 'M6 15l6-6 6 6'], ['Move down', 1, 'M6 9l6 6 6-6']]) {
+        for (const item of items) {
+            if (item === '-') {
+                menu.appendChild(document.createElement('hr'));
+                continue;
+            }
+            const [label, icon, run, keys = '', look = ''] = item;
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.setAttribute('role', 'menuitem');
-            btn.disabled = !siblings[i + dir];
-            btn.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="${icon}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${label}</span>`;
+            btn.disabled = !run;
+            btn.innerHTML = `${look ? `<b class="color-dot ${look}">A</b>` : iconSvg(icon, 18)}<span></span><kbd></kbd>`;
+            btn.children[1].textContent = label;
+            btn.children[2].textContent = keys;
             btn.addEventListener('mousedown', (ev) => ev.preventDefault());
             btn.addEventListener('click', () => {
                 this.closeMenu();
-                this.moveBy(src, dir);
+                run();
             });
             menu.append(btn);
         }
@@ -372,10 +420,19 @@ const plugin = ViewPlugin.fromClass(class {
         menu.style.left = `${parseFloat(this.grip.style.left) + 34}px`;
         this.view.scrollDOM.append(menu);
         this.menu = menu;
+        // All of it in sight.
+        const over = menu.getBoundingClientRect().bottom + 8 - this.view.scrollDOM.getBoundingClientRect().bottom;
+        if (over > 0) menu.style.top = `${Math.max(this.view.scrollDOM.scrollTop - 12, parseFloat(menu.style.top) - over)}px`;
         this.outside = (ev) => {
-            if (!menu.contains(ev.target) && ev.target !== this.grip && !this.grip.contains(ev.target)) this.closeMenu();
+            if (ev.type === 'keydown') {
+                if (ev.key !== 'Escape') return;
+                ev.preventDefault();
+                ev.stopPropagation();
+            } else if (menu.contains(ev.target) || ev.target === this.grip || this.grip.contains(ev.target)) return;
+            this.closeMenu();
         };
-        setTimeout(() => document.addEventListener('pointerdown', this.outside, true), 0);
+        document.addEventListener('keydown', this.outside, true);
+        setTimeout(() => this.menu === menu && document.addEventListener('pointerdown', this.outside, true), 0);
     }
 
     closeMenu() {
@@ -383,6 +440,7 @@ const plugin = ViewPlugin.fromClass(class {
         this.menu.remove();
         this.menu = null;
         document.removeEventListener('pointerdown', this.outside, true);
+        document.removeEventListener('keydown', this.outside, true);
     }
 
     destroy() {
@@ -394,6 +452,10 @@ const plugin = ViewPlugin.fromClass(class {
     }
 });
 
-export function blockHandles() {
-    return [draggedField, plugin];
+/**
+ * `env` gives what the menu needs of the app: {blocked(): whether blocks cannot be
+ * changed now (and says so), copyLink(slug), changeCase(view, how, ranges), color(view, how, range), more(view, src): further items}.
+ */
+export function blockHandles(env = () => ({})) {
+    return [draggedField, handleEnv.of(env), plugin];
 }

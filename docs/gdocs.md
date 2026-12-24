@@ -29,7 +29,7 @@ The link is stored in the note's review data (docs/review.md) under `google`:
   "revision": "…",
   "synced": "2026-11-30T17:02:00Z",
   "outbox": [{"type": "accept", "google": ["suggest.x1"]}],
-  "images": {"\ue000": {"src": "Trip_1.png", "alt": "The beach", "md5": ["…"], "objects": ["kix.…"], "ratio": 1.5}},
+  "images": {"\ue000": {"src": "Trip_1.png", "alt": "The beach|300", "title": "\"Our beach\"", "md5": ["…"], "objects": ["kix.…"], "ratio": 1.5}},
   "otherImages": ["kix.…"]
 }
 ```
@@ -65,6 +65,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | fenced code, table rows | monospace paragraphs, one per line, as written (pictures in table rows are pictures) |
 | `**bold**`, `*italic*`, `~strike~` or `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
 | `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |
+| colored text (docs/colors.md) | the text; its color stays in the note |
 | soft line break inside a paragraph | line break (U+000B) |
 | comment lines (`<!-- … -->`: to-do and database markers, the review data), fence lines, `---` rules | not shown |
 
@@ -220,7 +221,8 @@ starts with what the Doc has at that place counts as sent.
 - Tables and drawings added in the Doc are not brought into the note, nor are the
   pictures the note cannot hold (see Pictures). They stay in the Doc.
 - A picture cropped in the Doc comes into the note whole.
-- An image's alt text does not reach the Doc: the API cannot set it.
+- An image's alt text does not reach the Doc: the API cannot set it. Nor do its
+  width and its caption (docs/images.md); the note keeps them.
 - Formatting changed in the Doc does not come back. The next edit to that
   paragraph in Marknote sets it again.
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../colors.h"
 #include "../commands/commandmanager.h"
 #include "../gdocs/gdocsfake.h"
 #include "../gdocs/gdocslink.h"
@@ -14,6 +15,8 @@
 
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
+#include <QImage>
+#include <QTemporaryDir>
 #include <QApplication>
 #include <QClipboard>
 #include <QQmlApplicationEngine>
@@ -199,7 +202,7 @@ class EditorTest : public QObject
             while (text.endsWith(u'\n')) {
                 text.chop(1);
             }
-            static const QRegularExpression spaces(u"(?<=>) +$"_s, QRegularExpression::MultilineOption);
+            static const QRegularExpression spaces(u"(?<=^>|[ >]>) +$"_s, QRegularExpression::MultilineOption);
             return text.remove(spaces);
         };
         QQuickItem *at = field();
@@ -248,6 +251,35 @@ class EditorTest : public QObject
         }
         if (step.startsWith(u"wait "_s)) {
             settle(step.mid(5).toInt());
+            return;
+        }
+        if (step == u"join"_s) { // (Ctrl+J: the shortcut is the menu's)
+            QMetaObject::invokeMethod(view(), "joinLines");
+            settle();
+            return;
+        }
+        // (Ctrl+D, Ctrl+K, Ctrl+Shift+Up and Down, Ctrl+U …: they are the page's.)
+        if (step.startsWith(u"block "_s)) {
+            const QString what = step.mid(6);
+            if (what.startsWith(u"case "_s)) {
+                QMetaObject::invokeMethod(view(), "changeCase", Q_ARG(int, what.mid(5).toInt()));
+            } else if (what.startsWith(u"color"_s)) { // "color color:red", "color back:" (none), "color" (the last one)
+                const QStringList look = what.mid(6).split(u':');
+                QMetaObject::invokeMethod(view(), "colorText", Q_ARG(QVariant, QVariant(look.size() == 2 ? QVariantMap{{look.at(0), look.at(1)}} : QVariantMap())));
+            } else if (what == u"up"_s || what == u"down"_s) {
+                QMetaObject::invokeMethod(view(), "moveBlocks", Q_ARG(int, what == u"up"_s ? -1 : 1));
+            } else {
+                QMetaObject::invokeMethod(view(), what == u"copy"_s ? "duplicateBlocks" : "deleteBlocks");
+            }
+            settle();
+            return;
+        }
+        if (step.startsWith(u"turn "_s)) { // the menu's Turn Into, for the block with the caret or the selected one
+            TreeItem *block = model()->hasSelection() ? model()->selectedBlocks().first() : field() ? blockOf(field()) : nullptr;
+            if (block) {
+                m_manager.turnInto(block, step.mid(5));
+            }
+            settle();
             return;
         }
         if (step == u"away"_s) { // to another window (a screenshot, another program) …
@@ -421,6 +453,18 @@ class EditorTest : public QObject
         return out;
     }
 
+    /// Opens every toggle, to see what is in them.
+    void unfold(TreeItem *block)
+    {
+        if (block->isCallout() && block->folded()) {
+            model()->setFolded(block, false);
+        }
+        const auto children = block->children();
+        for (TreeItem *child : children) {
+            unfold(child);
+        }
+    }
+
     /// The BlockView.
     QQuickItem *view() const
     {
@@ -443,6 +487,7 @@ class EditorTest : public QObject
         QTest::newRow("objects") << u"Start here\n\n```\ncode one\ncode two\n```\n\nBetween\n\n| aa | bb |\n| :--- | :--- |\n| cc | dd |\n\nUnder it\n\n---\n\nEnd here\n"_s;
         QTest::newRow("formats") << u"Start **bold** and *slanted* words\n\nA [link](https://example.com/a) in it\n\n- `code` first\n- last `code`\n\n- [x] **done** ~~gone~~\n\nA line that is long enough to wrap, more than once at this width of the window, with a few **bold words** in the middle of it and some `code there` too, and then it goes on for a while until it is on the third line of the paragraph.\n\n### Third *one*\n\nEnd here\n"_s;
         QTest::newRow("review") << u"Start here\n\nThe {--old--}{#s1}{++new++}{#s1} plan\n\n- one {==noted==}{#c1} two\n- three\n\n{==All of it==}{#c2}\n\nEnd here\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]},\"c2\":{\"posts\":[{\"author\":\"A\",\"text\":\"y\"}]}},\"suggestions\":{\"s1\":{\"author\":\"A\"}}} -->\n"_s;
+        QTest::newRow("colors") << u"Start <span style=\"color:red\">here</span>\n\n<span style=\"color:red\">Alpha **bold** in</span> <span style=\"background-color:yellow\">it</span>\n\n- one <span style=\"background-color:yellow\">two</span>\n- <span style=\"color:red\">three</span>\n  - four\n\n## <span style=\"color:red\">Head</span> two\n\n| aa | <span style=\"color:red\">bb</span> |\n| :--- | :--- |\n| cc | dd |\n\n> more <span style=\"color:red\">words</span>\n\nEnd <span style=\"color:red\">he</span>re\n"_s;
         QTest::newRow("cards") << u"Start here\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nBetween\n\n[📎 a.pdf](a.pdf)\n\nUnder it\n\n1. first\n2. second\n\n   more of it\n3. third\n\nEnd here\n"_s;
     }
 
@@ -468,7 +513,7 @@ class EditorTest : public QObject
     {
         static const QRegularExpression markup(u"\\[!\\w+\\]|\\[[ x]\\]|\\d+\\.(?= |$)|:---|[^\\w]"_s, QRegularExpression::MultilineOption);
         // (Sorted: what an item holds stays with its first half when it is split.)
-        QString out = QString(text).remove(markup);
+        QString out = Colors::withoutColors(text).remove(markup);
         std::ranges::sort(out);
         return out;
     }
@@ -500,14 +545,15 @@ class EditorTest : public QObject
             const bool blocks = model()->hasSelection();
             const QString chosen = m_manager.blocksToMarkdown(model()->selectedBlocks());
             const bool couldUndo = m_manager.canUndo();
+            const int blocksBefore = model()->rootItem()->childCount(); // (an empty one more or less is not seen in the text)
             const bool couldRedo = m_manager.canRedo();
             const bool caret = field() && !blocks;
             // What is copied is what the note says there.
             const auto chosenBlocks = model()->selectedBlocks();
             const bool oneLevel = std::ranges::all_of(chosenBlocks, [&](TreeItem *block) {
-                return block->parent() == chosenBlocks.first()->parent();
+                return block->parent() == chosenBlocks.first()->parent() && (chosenBlocks.size() == 1 || block->parent()->type() != MDOptions::ElementType::Blockquote);
             });
-            const auto text = [](const QString &md) { // (of blocks of several levels: without their indentation)
+            const auto text = [](const QString &md) { // (of blocks of several levels or in a quote: without their indentation and marks)
                 return QString(md)
                     .remove(QRegularExpression(u"\\[!\\w+\\]"_s))
                     .remove(QRegularExpression(u"[\\W_]+"_s, QRegularExpression::UseUnicodePropertiesOption));
@@ -543,11 +589,11 @@ class EditorTest : public QObject
             if (step == u"ctrl+Z"_s || step == u"ctrl+shift+Z"_s) {
                 if (!seen.contains(canonical(now))) {
                     wrong = u"(a note that never was)"_s;
-                } else if ((step == u"ctrl+Z"_s ? couldUndo : couldRedo) && now == was && (!field() || field()->property("text").toString() == typed)) {
+                } else if ((step == u"ctrl+Z"_s ? couldUndo : couldRedo) && now == was && blocksBefore == model()->rootItem()->childCount() && (!field() || field()->property("text").toString() == typed)) {
                     wrong = u"(nothing undone)"_s;
                 }
-            } else if (note.contains(u"{#"_s) && (step.startsWith(u"type "_s) || step.contains(u"Return"_s) || step.contains(u"Delete"_s) || step.contains(u"Backspace"_s))) {
-                // (Edits go around the marks of comments and suggestions: reviewtest has what they do.)
+            } else if ((note.contains(u"{#"_s) || was.contains(u"<span"_s) || now.contains(u"<span"_s)) && (step.startsWith(u"type "_s) || step.contains(u"Return"_s) || step.contains(u"Delete"_s) || step.contains(u"Backspace"_s))) {
+                // (Edits go around the marks of comments, suggestions and colours: reviewtest has what they do.)
             } else if (step.startsWith(u"type "_s) && mapped && !blocks) {
                 const QString letter = step.mid(5) + Caret;
                 expect(selection.hasMatch() ? QString(before).replace(span, letter) : QString(before).replace(Caret, letter));
@@ -578,6 +624,21 @@ class EditorTest : public QObject
                 if (!blocks && mapped && !note.contains(u"{#"_s)) {
                     same(letters(now), letters(QString(before).remove(span)), u"(other letters than cut)"_s);
                 }
+            } else if (step == u"join"_s) {
+                same(letters(now), letters(was), u"(the letters changed)"_s);
+            } else if (step.startsWith(u"block color"_s)) {
+                same(letters(now), letters(was), u"(the letters changed)"_s);
+            } else if (step.startsWith(u"block case"_s)) {
+                same(letters(now.toLower()), letters(was.toLower()), u"(the letters changed)"_s);
+            } else if (step == u"block up"_s || step == u"block down"_s) {
+                same(letters(now), letters(was), u"(the letters changed)"_s);
+            } else if (step.startsWith(u"turn "_s)) {
+                static const QRegularExpression marker(uR"(\[!\w+\][+-]?)"_s);
+                same(letters(QString(now).remove(marker)), letters(QString(was).remove(marker)), u"(the letters changed)"_s);
+            } else if (step == u"block copy"_s || step == u"block del"_s) {
+                if (step == u"block copy"_s ? letters(now).size() < letters(was).size() : letters(now).size() > letters(was).size()) {
+                    wrong = u"(more or less than that)"_s;
+                }
             } else if (step == u"ctrl+Backspace"_s) {
             } else if (step.contains(u"Return"_s) && !mapped && !chars.isEmpty()) {
                 // (Over a selection that cannot be told in the note.)
@@ -588,7 +649,8 @@ class EditorTest : public QObject
             } else {
                 same(canonical(now), canonical(was), u"(the note changed)"_s);
             }
-            if (caret && !field() && !model()->hasSelection()) {
+            // (Tab in an item of a to-do block goes on to its date.)
+            if (caret && !field() && !model()->hasSelection() && !(step.endsWith(u"Tab"_s) && before.contains(u"\n(caret in: "_s))) {
                 wrong = u"(the caret is gone)"_s;
             }
             if (m_window->findChild<TypeAhead *>()->held() > 0) {
@@ -612,6 +674,8 @@ class EditorTest : public QObject
         view()->forceActiveFocus();
         settle(20);
         const QString final = model()->toMarkdown();
+        unfold(model()->rootItem());
+        settle(20);
         const QStringList screen = shown();
         QStringList back{oneLine(canonical(final))};
         while (m_manager.canUndo() && back.size() < 200) {
@@ -639,6 +703,8 @@ class EditorTest : public QObject
             out.sort();
             return out.join(u' ');
         };
+        unfold(model()->rootItem());
+        settle(20);
         const QString opened = words(shown());
         s_complaints.clear();
         if (words(screen) != opened) {
@@ -869,6 +935,109 @@ ApplicationWindow {
         row("paste items: undone", u"- one\n- two\n\nx\n\n- three‸"_s, u"handle one, shift+handle two, ctrl+C, click three, End, Return, ctrl+V, ctrl+Z"_s, u"- one\n- two\n\nx\n\n- three\n- ‸"_s);
         row("paste over blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+C, handle Two, shift+handle Three, ctrl+V"_s, u"One\n\nOne‸"_s);
         row("cut and paste blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+X, click Three, End, Return, ctrl+V"_s, u"Two\n\nThree\n\nOne‸"_s);
+        // Ctrl+J: joining lines.
+        row("join: a paragraph", u"One\ntw‸o\nthree\n\nFour\nfive"_s, u"join"_s, u"One tw‸o three\n\nFour\nfive"_s);
+        row("join: and type on", u"One\ntwo\nthree‸\n\nFour"_s, u"join, type x"_s, u"One two threex‸\n\nFour"_s);
+        row("join: selected lines", u"One\n«two\nthr»ee\nfour"_s, u"join"_s, u"One\n«two thr»ee\nfour"_s);
+        row("join: undone", u"One\ntw‸o\nthree"_s, u"join, ctrl+Z"_s, u"One\ntw‸o\nthree"_s);
+        row("join: undone, just typed before", u"One\ntw‸o\nthree"_s, u"type x, join, ctrl+Z"_s, u"One\ntwx‸o\nthree"_s);
+        row("join: undone and done again", u"One\ntw‸o\nthree"_s, u"join, ctrl+Z, ctrl+shift+Z, type x"_s, u"One twx‸o three"_s);
+        row("join: an item", u"- one\n  tw‸o\n- three\n  four"_s, u"join"_s, u"- one tw‸o\n- three\n  four"_s);
+        row("join: in a quote and a callout", u"> one\n> tw‸o\n\n> [!NOTE]\n> three\n> four"_s, u"join, click three, join, type x"_s, u"> one two\n\n> [!NOTE]\n> thx‸ree four"_s);
+        row("join: with a comment", u"One {==two==}{#c1}\nth‸ree\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s, u"join"_s, u"One {==two==}{#c1} th‸ree\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s);
+        row("join: code stays", u"```\na\nb‸\n```"_s, u"join"_s, u"```\na\nb‸\n```"_s);
+        row("join: one line", u"On‸e\n\nTwo"_s, u"join, type x"_s, u"Onx‸e\n\nTwo"_s);
+        const QString several = u"One\ntwo\n\nThree\nfour\n\n- five\n  six\n  - seven\n    eight\n\nE‸nd"_s;
+        row("join: selected blocks", several, u"drag One > five, join, click End"_s, u"One two\n\nThree four\n\n- five six\n  - seven eight\n\nE‸nd"_s);
+        row("join: selected blocks, undone", several, u"drag One > Three, join, ctrl+Z, click End"_s, several);
+        // An object selected from the text next to it goes with either key.
+        row("Backspace selects a line, Delete takes it", u"One\n\n---\n\n‸Two"_s, u"Backspace, Delete"_s, u"One\n\n‸Two"_s);
+        row("Delete selects a line, Backspace takes it", u"One‸\n\n---\n\nTwo"_s, u"Delete, Backspace"_s, u"One‸\n\nTwo"_s);
+        row("Backspace selects code, and takes it", u"```\na\n```\n\n‸Two"_s, u"Backspace, Delete, type x"_s, u"x‸Two"_s);
+        // The keys for blocks.
+        row("copy: a paragraph", u"One\n\nT‸wo\n\nThree"_s, u"block copy"_s, u"One\n\nTwo\n\nT‸wo\n\nThree"_s);
+        row("copy: just typed", u"One‸\n\nTwo"_s, u"type x, block copy, type y"_s, u"Onex\n\nOnexy‸\n\nTwo"_s);
+        row("copy: undone", u"One\n\nT‸wo\n\nThree"_s, u"block copy, ctrl+Z, click Two, Home"_s, u"One\n\n‸Two\n\nThree"_s);
+        row("copy: just typed, undone", u"One‸\n\nTwo"_s, u"type x, block copy, ctrl+Z, click Two, Home"_s, u"Onex\n\n‸Two"_s);
+        row("copy: just typed in an item, undone", u"- one‸\n- two"_s, u"type x, block copy, ctrl+Z, click two, Home"_s, u"- onex\n- ‸two"_s);
+        row("copy: just made a heading", u"One‸\n\nTwo"_s, u"Home, type #, type  , block copy"_s, u"# One\n\n# ‸One\n\nTwo"_s);
+        row("down: just typed, undone", u"One‸\n\nTwo"_s, u"type x, block down, ctrl+Z, click Two, Home"_s, u"Onex\n\n‸Two"_s);
+        row("turn: just typed, undone", u"One‸\n\nTwo"_s, u"type x, turn Quote, ctrl+Z, click Two, Home"_s, u"Onex\n\n‸Two"_s);
+        row("copy: a heading", u"## He‸ad\n\nTwo"_s, u"block copy"_s, u"## Head\n\n## He‸ad\n\nTwo"_s);
+        row("copy: an item with items in it", u"- one\n- t‸wo\n  - in it\n- three"_s, u"block copy"_s, u"- one\n- two\n  - in it\n- t‸wo\n  - in it\n- three"_s);
+        row("copy: an item in an item", u"- one\n  - in i‸t\n- three"_s, u"block copy"_s, u"- one\n  - in it\n  - in i‸t\n- three"_s);
+        row("copy: a ticked item", u"- [ ] one\n- [x] tw‸o"_s, u"block copy"_s, u"- [ ] one\n- [x] two\n- [x] tw‸o"_s);
+        row("copy: in a callout", u"> [!NOTE]\n> on‸e\n\nEnd"_s, u"block copy"_s, u"> [!NOTE]\n> one\n>\n> on‸e\n\nEnd"_s);
+        row("copy: code", u"```\na\nb‸\n```\n\nEnd"_s, u"block copy, type x, click End, Home"_s, u"```\na\nb\n```\n\n```\na\nbx\n```\n\n‸End"_s);
+        row("copy: selected blocks", u"One\n\nTwo\n\nThree\n\nE‸nd"_s, u"handle One, shift+handle Two, block copy, block del"_s, u"One\n\nTwo\n\n‸Three\n\nEnd"_s);
+        row("copy: a comment is not there twice", u"A {==wo‸rd==}{#c1} here\n\nEnd\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s, u"block copy, click End, Home"_s,
+            u"A {==word==}{#c1} here\n\nA word here\n\n‸End\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s);
+        row("del: a paragraph", u"One\n\nT‸wo\n\nThree"_s, u"block del"_s, u"One\n\n‸Three"_s);
+        row("del: on and on", u"One\n\nT‸wo\n\n## Three\n\nFour"_s, u"block del, block del, type x"_s, u"One\n\nx‸Four"_s);
+        row("del: the last", u"One\n\nT‸wo"_s, u"block del"_s, u"One‸"_s);
+        row("del: just typed, undone", u"One\n\nTwo‸\n\nThree"_s, u"type x, block del, ctrl+Z, click Twox, End"_s, u"One\n\nTwox‸\n\nThree"_s);
+        row("del: an item with items in it", u"- one\n- t‸wo\n  - in it\n- three"_s, u"block del"_s, u"- one\n- ‸three"_s);
+        row("del: in a callout", u"> [!NOTE]\n> o‸ne\n>\n> two\n\nEnd"_s, u"block del"_s, u"> [!NOTE]\n> ‸two\n\nEnd"_s);
+        row("del: a toggle, from its title", u"> [!toggle]+ Ti‸tle\n> one\n\nEnd"_s, u"block del"_s, u"‸End"_s);
+        row("del: selected blocks", u"One\n\nTwo\n\nThree\n\nE‸nd"_s, u"drag One > Two, block del"_s, u"‸Three\n\nEnd"_s);
+        row("down: a paragraph", u"O‸ne\n\nTwo\n\nThree"_s, u"block down, block down, block down"_s, u"Two\n\nThree\n\nO‸ne"_s);
+        row("down: selected blocks", u"One\n\nTwo\n\nThree\n\nE‸nd"_s, u"handle One, shift+handle Two, block down, block down, click Three, Home"_s, u"‸Three\n\nEnd\n\nOne\n\nTwo"_s);
+        row("up: selected items", u"- one\n- two\n- three\n- four\n\nE‸nd"_s, u"handle two, shift+handle three, block up, block up, click End, Home"_s, u"- two\n- three\n- one\n- four\n\n‸End"_s);
+        row("up: undone", u"One\n\nTwo\n\nThree\n\nE‸nd"_s, u"handle Two, shift+handle Three, block up, ctrl+Z, click End, Home"_s, u"One\n\nTwo\n\nThree\n\n‸End"_s);
+        row("down: numbers", u"3. on‸e\n4. two\n5. three"_s, u"block down"_s, u"3. two\n4. on‸e\n5. three"_s);
+        row("up: numbers, undone", u"1. one\n2. tw‸o"_s, u"block up, ctrl+Z, click two, Home"_s, u"1. one\n2. ‸two"_s);
+        row("case: a word", u"one t‸wo"_s, u"block case 0, type x"_s, u"one Tx‸WO"_s);
+        row("case: selected text", u"One «two Three»"_s, u"block case 0"_s, u"One «TWO THREE»"_s);
+        row("case: not of addresses", u"«a [link](Some/Page.md) `b`»"_s, u"block case 0"_s, u"«A [LINK](Some/Page.md) `B`»"_s);
+        row("case: undone", u"one «two»"_s, u"block case 2, ctrl+Z"_s, u"one two‸"_s);
+        row("case: selected blocks", u"one *two*\n\n- [ ] three\n  - four\n\nE‸nd"_s, u"drag one > four, block case 0, click End, Home"_s, u"ONE *TWO*\n\n- [ ] THREE\n  - FOUR\n\n‸End"_s);
+        row("undo from a to-do item", u"One\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s, u"click One, block copy, click milk, ctrl+Z, click One, Home"_s, u"‸One\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s);
+        row("undo of what is typed in a to-do item", u"<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nEnd"_s, u"click call, type xy, wait 700, type z, ctrl+Z, ctrl+Z, click End, Home"_s, u"<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\n‸End"_s);
+        row("ctrl+D on an empty line", u"One‸"_s, u"Return, block copy, type x"_s, u"One\n\nx‸"_s);
+        row("shift+enter in a cell", u"| aa | bb |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, shift+Return, type x"_s, u"| aa | bxb |\n| :--- | :--- |\n| cc | dd |\n(caret in: bxb)"_s);
+        row("color: selected text", u"One «two» three"_s, u"block color color:red"_s, u"One <span style=\"color:red\">«two»</span> three"_s);
+        row("color: the word at the caret, then typing in it", u"One tw‸o three"_s, u"block color color:red, type x"_s, u"One <span style=\"color:red\">twx‸o</span> three"_s);
+        row("color: the last one again takes it off", u"One «two» three"_s, u"block color back:yellow, block color, type 2"_s, u"One 2‸ three"_s);
+        row("color: undone", u"One «two» three"_s, u"block color color:red, ctrl+Z"_s, u"One two‸ three"_s);
+        row("color: typed over, it stays", u"One <span style=\"color:red\">«two»</span> three"_s, u"type 2"_s, u"One <span style=\"color:red\">2‸</span> three"_s);
+        row("color: arrows over its tags", u"One <span style=\"color:red\">tw‸o</span> three"_s, u"Right, Right, Right, type x, Left, Left, Left, Left, type y"_s, u"One <span style=\"color:red\">twy‸o</span> txhree"_s);
+        row("color: Backspace after it", u"One <span style=\"color:red\">two</span>‸ three"_s, u"Backspace"_s, u"One <span style=\"color:red\">tw‸</span> three"_s);
+        row("color: Delete before it", u"One ‸<span style=\"color:red\">two</span> three"_s, u"Delete, Delete, Delete, Delete"_s, u"One ‸three"_s);
+        row("color: a selection over its end", u"One <span style=\"color:red\">two</span> t‸hree"_s, u"shift+Left, shift+Left, shift+Left, Delete"_s, u"One <span style=\"color:red\">tw‸</span>hree"_s);
+        row("color: Return in it", u"One <span style=\"color:red\">tw‸o</span>"_s, u"Return, type x"_s, u"One <span style=\"color:red\">tw</span>\n\nx‸<span style=\"color:red\">o</span>"_s);
+        row("color: a line break in it", u"One <span style=\"color:red\">tw‸o</span>"_s, u"shift+Return, type x"_s, u"One <span style=\"color:red\">tw</span>  \n<span style=\"color:red\">x‸o</span>"_s);
+        row("color: Backspace at the start joins", u"One <span style=\"color:red\">two</span>\n\n‸<span style=\"color:red\">three</span>"_s, u"Backspace, type x"_s, u"One <span style=\"color:red\">two</span>x‸<span style=\"color:red\">three</span>"_s);
+        row("color: a heading", u"## One «two»"_s, u"block color color:blue"_s, u"## One <span style=\"color:royalblue\">«two»</span>"_s);
+        row("color: bold text in it", u"One **two** ‸three"_s, u"shift+Home, block color color:red"_s, u"<span style=\"color:red\">«One **two** »</span>three"_s);
+        row("color: selected blocks", u"one *two*\n\n- [ ] three\n  - four\n\nE‸nd"_s, u"drag one > four, block color back:yellow, click End, Home"_s, u"<span style=\"background-color:yellow\">one *two*</span>\n\n- [ ] <span style=\"background-color:yellow\">three</span>\n  - <span style=\"background-color:yellow\">four</span>\n\n‸End"_s);
+        row("color: selected blocks, none again", u"<span style=\"background-color:yellow\">one</span>\n\n- <span style=\"color:red\">two</span>\n\nE‸nd"_s, u"drag one > two, block color back:, block color color:, click End, Home"_s, u"one\n\n- two\n\n‸End"_s);
+        row("color: a cell of a table", u"| aa | bb |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, block color color:red, type x"_s, u"| aa | <span style=\"color:red\">bxb</span> |\n| :--- | :--- |\n| cc | dd |\n(caret in: <span style=\"color:red\">bxb</span>)"_s);
+        row("color: in a cell, over its tags", u"| aa | <span style=\"color:red\">bb</span> |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, Right, Backspace, Backspace, type x"_s, u"| aa | x |\n| :--- | :--- |\n| cc | dd |\n(caret in: x)"_s);
+        row("color: not of code", u"```\na_b‸\n```"_s, u"shift+Home, block color color:red"_s, u"```\n‹a_b›\n```"_s);
+        row("color: written by hand", u"One <span style='color: Red'>tw‸o</span>"_s, u"type x"_s, u"One <span style='color: Red'>twx‸o</span>"_s);
+        row("case: code", u"```\na_b *c*‸\n```"_s, u"shift+Home, block case 0"_s, u"```\n«A_B *C*»\n```"_s);
+        // Turn into, from the menu.
+        row("turn: a paragraph into a heading", u"One\n\nT‸wo"_s, u"turn Heading 2, type x"_s, u"One\n\n## Twox‸"_s);
+        row("turn: a paragraph into an item", u"One\n\nT‸wo"_s, u"turn Bulleted list, type x"_s, u"One\n\n- Twox‸"_s);
+        row("turn: a paragraph into a toggle", u"One\n\nT‸wo"_s, u"turn Toggle, type x"_s, u"One\n\n> [!toggle]- Twox‸"_s);
+        row("turn: a paragraph into a callout", u"One\n\nT‸wo"_s, u"turn Callout, type x"_s, u"One\n\n> [!NOTE]\n> Twox‸"_s);
+        row("turn: an item into text", u"- one\n- t‸wo\n- three"_s, u"turn Text, type x"_s, u"- one\n\ntwox‸\n\n- three"_s);
+        row("turn: the first item into a heading", u"- on‸e\n- two"_s, u"turn Heading 1, type x"_s, u"# onex‸\n\n- two"_s);
+        row("turn: the only item into a quote", u"A\n\n- on‸e\n\nB"_s, u"turn Quote, type x"_s, u"A\n\n> onex‸\n\nB"_s);
+        row("turn: an item with items into a toggle", u"- on‸e\n  - in it\n- two"_s, u"turn Toggle"_s, u"> [!toggle]- one‸\n> - in it\n\n- two"_s);
+        row("turn: an item into text, undone", u"- one\n- t‸wo\n- three"_s, u"turn Text, ctrl+Z, click two, Home"_s, u"- one\n- ‸two\n- three"_s);
+        row("turn: an item into a checklist item", u"- one\n- t‸wo"_s, u"turn Checklist, type x"_s, u"- one\n- [ ] twox‸"_s);
+        row("turn: items into numbered ones", u"- on‸e\n- two"_s, u"turn Numbered list"_s, u"1. one‸\n2. two"_s);
+        row("turn: a toggle into text", u"> [!toggle]+ Ti‸tle\n> one\n>\n> - two\n\nEnd"_s, u"turn Text"_s, u"Title‸\n\none\n\n- two\n\nEnd"_s);
+        row("turn: code into text", u"```\na\nb‸\n```"_s, u"turn Text"_s, u"a\nb‸"_s);
+        row("turn: text into code", u"One\nt‸wo"_s, u"turn Code block, type x"_s, u"```\nOne\ntwox‸\n```"_s);
+        row("turn: just typed", u"One‸"_s, u"type x, turn Heading 1, ctrl+Z, click Onex, End"_s, u"Onex‸"_s);
+        row("turn: a table stays", u"| a |\n| :--- |\n| b |\n\nE‸nd"_s, u"click b, turn Text, click End, Home"_s, u"| a |\n| :--- |\n| b |\n\n‸End"_s);
+        // To-do lists: an item each.
+        row("to-do: copy and del", u"<!-- marknote-todo -->\n- [ ] buy milk 📅 2026-12-30 ^ab12\n- [ ] call home\n\nE‸nd"_s, u"click buy, block copy, click call, block del, click End, Home"_s,
+            u"<!-- marknote-todo -->\n- [ ] buy milk 📅 2026-12-30 ^ab12\n- [ ] buy milk 📅 2026-12-30\n\n‸End"_s);
+        row("to-do: del the last one", u"One\n\n<!-- marknote-todo -->\n- [ ] buy milk\n\nE‸nd"_s, u"click buy, block del"_s, u"One\n\n‸End"_s);
+        row("to-do: down and case", u"<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nE‸nd"_s, u"click buy, block down, block case 0, click End, Home"_s, u"<!-- marknote-todo -->\n- [ ] call home\n- [ ] BUY milk\n\n‸End"_s);
         // The lines of a paragraph.
         row("click after a line end", u"First line here\nsecond one\n\nE‸nd"_s, u"click second, type x"_s, u"First line here\nsecx‸ond one\n\nEnd"_s);
         row("click after a line break", u"First line here  \nsecond one\n\nE‸nd"_s, u"click second, type x"_s, u"First line here  \nsecx‸ond one\n\nEnd"_s);
@@ -916,6 +1085,88 @@ ApplicationWindow {
         row("blocks: right, then type", u"One\n\nT‸wo\n\nThree"_s, u"shift+Down, Right, type x"_s, u"One\n\nTwo\n\nThreex‸"_s);
         row("blocks: enter, then type", u"One\n\nT‸wo\n\nThree"_s, u"shift+Down, Return, type x"_s, u"One\n\nTwo\n\nThreex‸"_s);
         row("blocks: from code", u"One\n\n```\nab‸\n```\n\nTwo\n\nThree"_s, u"shift+Down, Backspace"_s, u"One‸\n\nThree"_s);
+    }
+
+    // An image's width, by its handle, and its caption (docs/images.md).
+    void pictures()
+    {
+        QTemporaryDir dir;
+        QImage image(400, 200, QImage::Format_RGB32);
+        image.fill(Qt::darkGreen);
+        const QString file = dir.filePath(u"pic.png"_s);
+        QVERIFY(image.save(file));
+        const auto item = [&](const QString &name) {
+            QQuickItem *found = nullptr;
+            const std::function<void(QQuickItem *)> look = [&](QQuickItem *at) {
+                if (at->isVisible() && at->objectName() == name) {
+                    found = at;
+                }
+                for (QQuickItem *child : at->childItems()) {
+                    look(child);
+                }
+            };
+            look(m_window->contentItem());
+            return found;
+        };
+        const auto line = [&]() {
+            return state().split(u'\n').filter(u"!["_s).join(u'|').remove(file);
+        };
+        const auto size = [&]() {
+            return item(u"pictureHandle"_s)->parentItem()->size();
+        };
+        const auto caption = [&]() {
+            QQuickItem *at = item(u"pictureCaption"_s);
+            return at ? at->parentItem()->property("text").toString() : QString();
+        };
+        const auto pull = [&](int by) {
+            QQuickItem *handle = item(u"pictureHandle"_s);
+            const QPointF at = handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2));
+            drag(at, at + QPointF(by, 0));
+        };
+        open(u"Abo‸ve\n\n![a](%1 \"One\")\n\nBelow"_s.arg(file));
+        QTRY_VERIFY(item(u"pictureHandle"_s) && size() == QSizeF(400, 200));
+        QCOMPARE(caption(), u"One"_s);
+        pull(-150);
+        QCOMPARE(line(), u"![a|250]( \"One\")"_s);
+        QTRY_COMPARE(size(), QSizeF(250, 125));
+        pull(-1000);
+        QCOMPARE(line(), u"![a|32]( \"One\")"_s);
+        press(u"ctrl+Z"_s);
+        press(u"ctrl+Z"_s);
+        QCOMPARE(line(), u"![a]( \"One\")"_s);
+        QTRY_COMPARE(size(), QSizeF(400, 200));
+        // Wide, and back by a double click.
+        pull(5000);
+        QVERIFY2(line().contains(QRegularExpression(u"\\|[4-9]\\d\\d\\]"_s)), qPrintable(line()));
+        QTRY_VERIFY(size().width() > 400 && size().width() <= view()->width());
+        QQuickItem *handle = item(u"pictureHandle"_s);
+        QTest::mouseDClick(m_window, Qt::LeftButton, {}, handle->mapToScene(QPointF(handle->width() / 2, handle->height() / 2)).toPoint());
+        QTRY_COMPARE(line(), u"![a]( \"One\")"_s);
+        // A click on it shows its Markdown; from elsewhere it is a picture again, with the caption that was written.
+        QTRY_COMPARE(size(), QSizeF(400, 200));
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, item(u"pictureHandle"_s)->parentItem()->mapToScene(QPointF(50, 50)).toPoint());
+        settle();
+        QVERIFY(field());
+        QCOMPARE(line(), u"![a]( \"One\")‸"_s);
+        press(u"Left"_s);
+        press(u"Left"_s);
+        press(u"type x"_s);
+        press(u"click Below"_s);
+        QTRY_COMPARE(caption(), u"Onex"_s);
+        // Its menu's commands.
+        TreeItem *block = model()->rootItem()->child(1);
+        while (block && !block->data().value(u"md"_s).toString().startsWith(u"!["_s)) {
+            block = block->parent()->child(block->row() + 1);
+        }
+        QVERIFY(block);
+        m_manager.setPicture(block, 300, u"A \"new\" (one)"_s);
+        QCOMPARE(line(), u"![a|300]( \"A \\\"new\\\" (one)\")"_s);
+        QTRY_COMPARE(caption(), u"A \"new\" (one)"_s);
+        // One that is not there says so.
+        open(u"![Gone|300](nothing.png)\n\nBe‸low"_s);
+        QTRY_VERIFY(item(u"pictureMissing"_s) && item(u"pictureMissing"_s)->property("text").toString().contains(u"Gone"_s));
+        QVERIFY2(s_complaints.filter(QRegularExpression(u"^(?!.*(Cannot open|Error decoding))"_s)).isEmpty(), qPrintable(s_complaints.join(u'\n')));
+        s_complaints.clear();
     }
 
     /// To look at one case: EDIT_NOTE="- one\\n\\n‹Two›" EDIT_STEPS="Backspace, click one" editortest tryOut
@@ -1202,7 +1453,8 @@ ApplicationWindow {
         const QStringList any{u"type x"_s, u"type y"_s, u"type z"_s, u"type x"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Delete"_s, u"Delete"_s, u"Return"_s, u"Return"_s,
                               u"shift+Return"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"Home"_s, u"End"_s, u"End"_s, u"shift+Home"_s, u"shift+Home"_s, u"shift+End"_s, u"shift+Left"_s, u"shift+Right"_s,
                               u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"ctrl+C"_s, u"ctrl+V"_s, u"ctrl+V"_s, u"ctrl+X"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
-                              u"drag"_s, u"drag"_s, u"drag"_s, u"wait 520"_s, u"away, back"_s};
+                              u"drag"_s, u"drag"_s, u"drag"_s, u"join"_s, u"wait 520"_s, u"away, back"_s,
+                              u"block copy"_s, u"block del"_s, u"block up"_s, u"block down"_s, u"block case"_s, u"block color"_s, u"turn"_s, u"turn"_s};
         const QStringList words{u"Alpha"_s, u"one two"_s, u"three"_s, u"four"_s, u"Gamma"_s, u"second"_s, u"task"_s, u"Head"_s, u"Last"_s, u"Title"_s, u"Start"_s, u"quote"_s, u"more"_s,
                                 u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"bold"_s, u"link"_s, u"first"_s, u"last"_s, u"done"_s, u"width"_s, u"while"_s, u"Third"_s, u"plan"_s, u"noted"_s, u"All of"_s, u"more of"_s, u"third"_s, u"Under"_s, u"cc"_s};
         for (int seed = first; seed < first + rounds; ++seed) {
@@ -1219,12 +1471,12 @@ ApplicationWindow {
             QStringList steps{u"click "_s + somewhere()};
             for (int i = 0; i < 14; ++i) {
                 const QString step = any.at(r.bounded(int(any.size())));
-                steps << (step == u"click"_s ? u"click "_s + somewhere() : step == u"drag"_s ? u"drag %1 > %2"_s.arg(somewhere(), somewhere()) : step);
+                steps << (step == u"block color"_s ? QStringList{u"block color color:red"_s, u"block color back:yellow"_s, u"block color color:"_s, u"block color"_s}.at(r.bounded(4)) : step == u"block case"_s ? u"block case %1"_s.arg(r.bounded(3)) : step == u"turn"_s ? u"turn "_s + m_manager.blockKinds().at(r.bounded(int(m_manager.blockKinds().size()))) : step == u"click"_s ? u"click "_s + somewhere() : step == u"drag"_s ? u"drag %1 > %2"_s.arg(somewhere(), somewhere()) : step);
             }
             QString wrong = play(note, steps);
             if (wrong.isEmpty()) {
                 // The same keys, as fast as they come (not those that need the mouse, time or a shortcut).
-                QStringList quick = steps.first(1) + steps.mid(1).filter(QRegularExpression(u"^(?!click|drag|wait|away|ctrl)"_s));
+                QStringList quick = steps.first(1) + steps.mid(1).filter(QRegularExpression(u"^(?!click|drag|wait|away|ctrl|block|turn)"_s));
                 const auto differ = [&](const QStringList &keys) {
                     return pressed(note, keys, true) != pressed(note, keys, false);
                 };

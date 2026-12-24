@@ -54,7 +54,7 @@ const alike = (a, b) => a > 0 && b > 0 && Math.abs(a / b - 1) < 0.03;
 
 export class Pictures {
     /**
-     * @param link the note's link; its `images` are {character: {src, alt, md5: [as sent, …], objects: [ids in the Doc], ratio, gone}},
+     * @param link the note's link; its `images` are {character: {src, alt, title, md5: [as sent, …], objects: [ids in the Doc], ratio, gone}},
      *        its `otherImages` the ids of pictures only the Doc has
      * @param source where the files come from: {info(src) → {md5} or null, upload(srcs) → Map src → {uri, width, height}, refused(src),
      *        receive(doc id, the Doc, object ids, object ids of the note's pictures) → Map id → {src, md5}, or {same: id} for another copy of one,
@@ -123,11 +123,11 @@ export class Pictures {
         this.chars.clear();
         const found = new Map();
         const { images } = project(body);
-        for (const { src, alt } of images) if (!found.has(src)) found.set(src, alt);
+        for (const { src, alt, title } of images) if (!found.has(src)) found.set(src, { alt, title });
         this.rows = new Set(images.map((x) => x.src));
         for (const { src, row } of images) if (!row) this.rows.delete(src);
         const newest = (test) => [...this.entries].filter(([, e]) => test(e)).at(-1)?.[0];
-        for (const [src, alt] of found) {
+        for (const [src, { alt, title }] of found) {
             if (this.failed.has(src)) continue;
             const info = (await this.source?.info(src)) ?? null;
             const md5 = info?.md5 ?? '';
@@ -143,6 +143,8 @@ export class Pictures {
             e.src = src;
             if (alt) e.alt = alt;
             else delete e.alt;
+            if (title) e.title = title;
+            else delete e.title;
             if (md5 && !e.md5?.includes(md5) && !this.around.has(ch)) e.md5 = [...sent, md5];
             this.chars.set(src, this.around.has(ch) ? '' : ch);
         }
@@ -175,7 +177,7 @@ export class Pictures {
     /** The Markdown of the picture a character stands for, or undefined. */
     markdown(ch) {
         const e = this.entries.get(ch);
-        return e && `![${e.alt ?? ''}](${/\s/.test(e.src) ? `<${e.src}>` : e.src})`;
+        return e && `![${e.alt ?? ''}](${/\s/.test(e.src) ? `<${e.src}>` : e.src}${e.title ? ` ${e.title}` : ''})`;
     }
 
     /**

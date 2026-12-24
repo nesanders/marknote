@@ -30,7 +30,7 @@ test('mermaid fences become diagram blocks; other code stays code', () => {
 });
 
 test('images are placeholders with the original link', () => {
-    assert.match(render('![A sketch](Note_1.png "t")'), /<img data-src="Note_1.png" alt="A sketch" title="t" loading="lazy">/);
+    assert.match(render('![A sketch](Note_1.png "t")'), /<img data-src="Note_1.png" alt="A sketch" loading="lazy"><span class="image-caption">t<\/span>/);
 });
 
 test('checklists know their line; toggling edits only that line', () => {

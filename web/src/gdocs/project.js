@@ -5,9 +5,10 @@
 // per Markdown block, with where each character came from in the note, so
 // edits made in the Doc can be made in the Markdown and the other way round.
 
-import { lines as noteLines, parseMarks } from '../review.js';
+import { editMarks, lines as noteLines } from '../review.js';
 import { parseMarker } from '../callouts.js';
 import { tildesAt } from '../tildes.js';
+import { splitAlt } from '../images.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 const COMMENT_LINE = /^\s*<!--.*-->\s*$/;
@@ -40,7 +41,7 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  */
 export function project(body, pictures = null) {
     const out = { text: '', md0: [], md1: [], sugg: [], paras: [], spans: [], anchors: [], wrappers: [], images: [], pictures };
-    const marks = new Map(parseMarks(body).filter((m) => !m.parent).map((m) => [m.start, m]));
+    const marks = new Map(editMarks(body).map((m) => [m.start, m]));
     const blocks = blocksOf(body);
     const emit = (ch, a, b, sugg = null) => {
         out.text += ch;
@@ -221,7 +222,7 @@ function blocksIn(ls, outer, blocks) {
     }
 }
 
-/** Projects Markdown inline content body[i, end) (raw: only review markers are syntax, and pictures that are sent). */
+/** Projects Markdown inline content body[i, end) (raw: only review markers and colors are syntax, and pictures that are sent). */
 function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
     const spanFrom = (start, st) => {
         const keys = Object.keys(st);
@@ -231,7 +232,9 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
         const m = marks.get(i);
         if (m && m.end <= end) {
             const start = out.text.length;
-            if (m.type === 'comment') {
+            if (m.type === 'color') { // (the Doc does not have its colors)
+                inline(s, m.from, m.to, style, out, marks, emit, raw, sugg);
+            } else if (m.type === 'comment') {
                 inline(s, m.from, m.to, style, out, marks, emit, raw, sugg);
                 if (m.id) out.anchors.push({ id: m.id, start, end: out.text.length });
             } else {
@@ -247,7 +250,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
             const code = c === '`' ? /^(`+)(?!`).*?[^`]\1(?!`)/.exec(s.slice(i, end))?.[0].length : 0;
             const to = i + (code || 1);
             if (img) {
-                out.images.push({ src: img.url, alt: s.slice(i + 2, img.close), row: true });
+                out.images.push({ src: img.url, alt: s.slice(i + 2, img.close), title: img.title, row: true });
                 const ch = out.pictures?.get(img.url);
                 if (ch !== undefined) {
                     if (ch) emit(ch, i, img.end, sugg);
@@ -294,7 +297,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
                 const { close, url } = link;
                 const start = out.text.length;
                 if (c === '!') {
-                    out.images.push({ src: url, alt: s.slice(open + 1, close), row: false });
+                    out.images.push({ src: url, alt: s.slice(open + 1, close), title: link.title, row: false });
                     const ch = out.pictures?.get(url);
                     if (ch !== undefined) {
                         if (ch) emit(ch, i, link.end, sugg);
@@ -302,9 +305,11 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
                         continue;
                     }
                 }
-                inline(s, open + 1, close, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
+                // ("description|300": its width is not of the description, docs/images.md.)
+                const textEnd = c === '!' ? open + 1 + splitAlt(s.slice(open + 1, close)).alt.length : close;
+                inline(s, open + 1, textEnd, c === '!' ? style : { ...style, link: url }, out, marks, emit, raw, sugg);
                 if (c !== '!') spanFrom(start, { link: url });
-                out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [close, link.end]] });
+                out.wrappers.push({ start, end: out.text.length, md: [[i, open + 1], [textEnd, link.end]] });
                 i = link.end;
                 continue;
             }
@@ -335,7 +340,7 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
     }
 }
 
-/** The link or image whose "[" is at open: {close (its "]"), url, end}, or null. */
+/** The link or image whose "[" is at open: {close (its "]"), url, title (as written), end}, or null. */
 function linkAt(s, open, end) {
     const close = matching(s, open, end);
     if (close < 0 || s[close + 1] !== '(') return null;
@@ -352,7 +357,11 @@ function linkAt(s, open, end) {
             break;
         }
     }
-    return { close, end: paren + 1, url: angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0] };
+    // A title may have brackets of its own.
+    const url = angle ? angle[1] : s.slice(close + 2, paren).trim().split(/\s+/)[0];
+    const after = angle ? from : s.indexOf(url, close + 2) + url.length;
+    const title = /^[ \t]+("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')[ \t]*\)/.exec(s.slice(after, end));
+    return { close, end: title ? after + title[0].length : paren + 1, url, title: title?.[1] ?? '' };
 }
 
 /** The "]" closing the "[" at open (nesting counted), or -1. */

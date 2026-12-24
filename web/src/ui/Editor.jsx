@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import { useEffect, useRef } from 'preact/hooks';
-import { EditorView, keymap, placeholder } from '@codemirror/view';
+import { Direction, EditorView, keymap, placeholder } from '@codemirror/view';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { indentWithTab, undo, redo, indentMore, indentLess } from '@codemirror/commands';
+import { cursorCharLeft, cursorCharRight, selectCharLeft, selectCharRight, indentWithTab, undo, redo, indentMore, indentLess, isolateHistory } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -15,7 +15,10 @@ import { livePreview } from './livepreview.js';
 import { slashSource } from './slash.js';
 import { emojiSource, emojiShortcodes } from './emojicomplete.js';
 import { loadEmoji } from '../emoji.js';
-import { blockHandles, moveBlockBy } from './blockhandles.js';
+import { blockHandles } from './blockhandles.js';
+import { blockRun, deleteBlocks, duplicateBlocks, moveBlockBy } from './blockcommands.js';
+import { caseChanges, textMask } from '../words.js';
+import { colorsOf, paint, parts } from '../colors.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { clickToFocus } from './clickfocus.js';
@@ -29,8 +32,9 @@ import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
 import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
-import { reviewMarks, suggestingMode } from './reviewedit.js';
+import { pastHidden, reviewMarks, suggestingMode } from './reviewedit.js';
 import { strikethroughSyntax } from '../tildes.js';
+import { linesToJoin } from './joinlines.js';
 
 const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '600', fontSize: '1.875em' },
@@ -50,6 +54,15 @@ const markdownStyle = HighlightStyle.define([
 /** Wrap the selection (or insert a placeholder) with before/after. */
 function wrap(view, before, after = before, fallback = 'text') {
     const { from, to } = view.state.selection.main;
+    const several = from === to ? [] : parts(view.state.doc.toString(), from, to);
+    if (several.length && (several.length > 1 || several[0][0] !== from || several[0][1] !== to)) {
+        // From one color into another: each part has marks of its own.
+        const changes = several.flatMap(([a, b]) => [{ from: a, insert: before }, { from: b, insert: after }]);
+        const set = view.state.changes(changes);
+        view.dispatch({ changes: set, selection: { anchor: set.mapPos(several[0][0], 1), head: set.mapPos(several.at(-1)[1], -1) } });
+        view.focus();
+        return;
+    }
     const selected = view.state.sliceDoc(from, to) || fallback;
     view.dispatch({
         changes: { from, to, insert: before + selected + after },
@@ -148,6 +161,20 @@ function inVerbatim(state, pos) {
 }
 
 /**
+ * Left and Right step over a character people see, not over the hidden syntax beside it
+ * (./reviewedit.js) alone; Shift selects so. Returns false where there is none.
+ */
+function stepOverHidden(view, dir, extend = false) {
+    const { main, ranges } = view.state.selection;
+    if (ranges.length > 1 || !(extend || main.empty) || view.textDirectionAt(main.head) !== Direction.LTR) return false;
+    const head = pastHidden(view.state, main.head, dir);
+    if (head === main.head) return false;
+    view.dispatch({ selection: { anchor: extend ? main.anchor : head, head }, userEvent: 'select' });
+    if (extend) return (dir < 0 ? selectCharLeft : selectCharRight)(view) || true;
+    return stepAcrossBlocks(view, dir) || (dir < 0 ? cursorCharLeft : cursorCharRight)(view) || true;
+}
+
+/**
  * Left at the start of a block goes to the end of the previous block, and Right
  * at the end of a block to the start of the next one: the blank lines that
  * separate blocks in the Markdown are not places to stop (the desktop has no
@@ -225,6 +252,19 @@ export function headingLevel(state) {
     return /^(#{1,6})[ \t]/.exec(line.text.slice(textStart(state, line) - line.from))?.[1].length ?? 0;
 }
 
+const LAST_COLOR = 'marknote.color';
+
+/** The color used last ({color} or {back}), kept on this device; with `how`, that is it from now on. */
+function lastColor(how) {
+    try {
+        if (how) localStorage.setItem(LAST_COLOR, JSON.stringify(how));
+        else return JSON.parse(localStorage.getItem(LAST_COLOR)) ?? { back: 'yellow' };
+    } catch {
+        // no storage: a highlight
+    }
+    return { back: 'yellow' };
+}
+
 export const actions = {
     bold: (v) => wrap(v, '**'),
     italic: (v) => wrap(v, '*'),
@@ -238,6 +278,53 @@ export const actions = {
         v.focus();
     },
     strike: (v) => wrap(v, '~~'),
+    /** Ctrl+K: a link of what is selected in a block; the block itself (or all that is selected) goes otherwise, as in Kate. */
+    linkOrDelete: (v) => {
+        if (!v.state.selection.main.empty && !blockRun(v.state)?.several) actions.link(v);
+        else deleteBlocks(v);
+    },
+    duplicate: (v) => duplicateBlocks(v),
+    moveBlock: (v, dir) => moveBlockBy(v, dir),
+    /** Another case ("upper", "lower", "capital") for what is selected, or the word at the caret; not for addresses and other syntax. `only`: for these ranges ([{from, to}]) instead. */
+    changeCase: (v, how, only = v.state.selection.ranges) => {
+        const body = v.state.doc.toString();
+        const mask = textMask(body);
+        const changes = only.flatMap((r) => caseChanges(body, r.from, r.to, how, mask));
+        if (changes.length) {
+            // (What was selected stays so, when a letter becomes two.)
+            const set = v.state.changes(changes);
+            const { ranges, mainIndex } = v.state.selection;
+            const selection = EditorSelection.create(ranges.map((r) => (r.empty ? EditorSelection.cursor(set.mapPos(r.from, -1))
+                : EditorSelection.range(set.mapPos(r.anchor, r.anchor < r.head ? -1 : 1), set.mapPos(r.head, r.anchor < r.head ? 1 : -1)))), mainIndex);
+            v.dispatch({ changes: set, selection, userEvent: 'input.case', annotations: isolateHistory.of('full') });
+        }
+        v.focus();
+    },
+    /**
+     * Colors what is selected, or the word at the caret (docs/colors.md). `how`: {color} and/or
+     * {back}, '' for none; without it the last one used, or none where it is that already.
+     * `only`: for this range instead.
+     */
+    color: (v, how, only = v.state.selection.main) => {
+        const body = v.state.doc.toString();
+        if (!how) {
+            how = lastColor();
+            const now = colorsOf(body, only.from, only.to);
+            if (Object.keys(how).every((k) => now[k] === how[k])) how = Object.fromEntries(Object.keys(how).map((k) => [k, '']));
+        } else if (Object.values(how).some(Boolean)) lastColor(how);
+        const { changes, from, to } = paint(body, only.from, only.to, how);
+        if (changes.length) {
+            const { main } = v.state.selection;
+            const selection = only === main ? (main.anchor <= main.head ? { anchor: from, head: to } : { anchor: to, head: from }) : undefined;
+            v.dispatch({ changes, selection, annotations: isolateHistory.of('full') });
+        }
+        v.focus();
+    },
+    joinLines: (v) => {
+        const changes = linesToJoin(v.state);
+        if (changes.length) v.dispatch({ changes, scrollIntoView: true, annotations: isolateHistory.of('full') });
+        v.focus();
+    },
     numbered: (v) => prefixLines(v, '1. '),
     undo: (v) => (undo(v), v.focus()),
     redo: (v) => (redo(v), v.focus()),
@@ -281,7 +368,7 @@ const theme = EditorView.theme({
  * Markdown source editor. onChange gets the full text (debounced by the caller).
  * Exposes the EditorView through viewRef for the toolbar.
  */
-export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onAction, actionEnv, onImageFiles, onAttachFiles, folds }) {
+export function Editor({ value, onChange, viewRef, autoFocus, live = true, suggesting = false, author = '', onCaret, resolveImage, resolveAttachment, onImage, onFile, onPage, onAction, actionEnv, onImageFiles, onAttachFiles, folds, blockEnv = {} }) {
     const host = useRef(null);
     const caretRef = useRef(onCaret);
     caretRef.current = onCaret;
@@ -303,6 +390,8 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     actionRef.current = onAction;
     const envRef = useRef(actionEnv);
     envRef.current = actionEnv;
+    const blockEnvRef = useRef(blockEnv);
+    blockEnvRef.current = blockEnv;
     const attachFilesRef = useRef(onAttachFiles);
     attachFilesRef.current = onAttachFiles;
     const memoryRef = useRef(folds); // (of the note this editor was made for)
@@ -311,11 +400,16 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     const authorRef = useRef(author);
     authorRef.current = author;
     const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos)), calloutBlocks(memoryRef.current), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos), { blocked: () => blockEnvRef.current.blocked?.(), editCaption: (pos) => blockEnvRef.current.editCaption?.(pos) }), calloutBlocks(memoryRef.current), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.(), () => actionRef.current?.()) }, { autocomplete: emojiSource }];
         loadEmoji().catch(() => {}); // for ":tada:" typed in full
+        /** A key that changes the text as no suggestion could. */
+        const edit = (name, ...args) => (v) => {
+            if (!blockEnvRef.current.blocked?.()) actions[name](v, ...args);
+            return true;
+        };
         const view = new EditorView({
             parent: host.current,
             state: EditorState.create({
@@ -330,29 +424,35 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         ...calloutKeys,
                         ...joinKeys,
                         ...enterKeys,
-                        { key: 'Mod-b', run: (v) => (actions.bold(v), true) },
-                        { key: 'Mod-i', run: (v) => (actions.italic(v), true) },
+                        { key: 'Mod-b', run: edit('bold') },
+                        { key: 'Mod-i', run: edit('italic') },
                         // Ctrl+Alt+1/2/3/4: heading 1-4, as on the desktop.
-                        { key: 'Mod-Alt-1', run: (v) => (setHeading(v, 1), true) },
-                        { key: 'Mod-Alt-2', run: (v) => (setHeading(v, 2), true) },
-                        { key: 'Mod-Alt-3', run: (v) => (setHeading(v, 3), true) },
-                        { key: 'Mod-Alt-4', run: (v) => (setHeading(v, 4), true) },
-                        { key: 'Mod-Alt-0', run: (v) => (setHeading(v, 0), true) },
+                        ...[0, 1, 2, 3, 4].map((n) => ({ key: `Mod-Alt-${n}`, run: edit('setHeading', n) })),
                         // Lists, quote and code, as in Google Docs and Notion.
-                        { key: 'Mod-Shift-7', run: (v) => (actions.numbered(v), true) },
-                        { key: 'Mod-Shift-8', run: (v) => (actions.bullet(v), true) },
-                        { key: 'Mod-Shift-9', run: (v) => (actions.task(v), true) },
-                        { key: 'Mod-Shift-.', run: (v) => (actions.quote(v), true) },
-                        { key: 'Mod-Alt-c', run: (v) => (actions.codeBlock(v), true) },
-                        { key: 'Mod-Shift-x', run: (v) => (actions.strike(v), true) },
-                        { key: 'Mod-k', run: (v) => (actions.link(v), true) },
+                        { key: 'Mod-Shift-7', run: edit('numbered') },
+                        { key: 'Mod-Shift-8', run: edit('bullet') },
+                        { key: 'Mod-Shift-9', run: edit('task') },
+                        { key: 'Mod-Shift-.', run: edit('quote') },
+                        { key: 'Mod-Alt-c', run: edit('codeBlock') },
+                        { key: 'Mod-Shift-x', run: edit('strike') },
+                        { key: 'Mod-k', run: edit('linkOrDelete') },
+                        { key: 'Mod-d', run: edit('duplicate') },
+                        // As in Kate.
+                        { key: 'Mod-u', run: edit('changeCase', 'upper') },
+                        { key: 'Mod-Shift-u', run: edit('changeCase', 'lower') },
+                        { key: 'Mod-Alt-u', run: edit('changeCase', 'capital') },
+                        // As in Notion.
+                        { key: 'Mod-Shift-h', run: edit('color') },
                         { key: 'Mod-a', run: selectBelowTitle },
-                        { key: 'ArrowLeft', run: (v) => stepAcrossBlocks(v, -1) },
-                        { key: 'ArrowRight', run: (v) => stepAcrossBlocks(v, 1) },
+                        { key: 'ArrowLeft', run: (v) => stepOverHidden(v, -1) || stepAcrossBlocks(v, -1), shift: (v) => stepOverHidden(v, -1, true) },
+                        { key: 'ArrowRight', run: (v) => stepOverHidden(v, 1) || stepAcrossBlocks(v, 1), shift: (v) => stepOverHidden(v, 1, true) },
                         { key: 'ArrowUp', run: (v) => stepOverGaps(v, false) },
                         { key: 'ArrowDown', run: (v) => stepOverGaps(v, true) },
-                        { key: 'Mod-Alt-ArrowUp', run: (v) => moveBlockBy(v, -1) },
-                        { key: 'Mod-Alt-ArrowDown', run: (v) => moveBlockBy(v, 1) },
+                        // (On a Mac, Cmd+Shift+Up and Down select.)
+                        ...['Mod-Alt', 'Ctrl-Shift'].flatMap((keys) => [
+                            { key: `${keys}-ArrowUp`, run: edit('moveBlock', -1) },
+                            { key: `${keys}-ArrowDown`, run: edit('moveBlock', 1) },
+                        ]),
                     ])),
                     markdown({ base: markdownLanguage, extensions: strikethroughSyntax, codeLanguages: languages, completeHTMLTags: false }),
                     // One source object: autocomplete tells sources apart by identity.
@@ -360,13 +460,28 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     mode.current.of(preview()),
                     suggestMode.current.of(suggestExt()),
                     emojiShortcodes,
-                    blockHandles(),
+                    blockHandles(() => blockEnvRef.current),
                     clickBelowToContinue(),
                     clickToFocus(),
                     keepHeights(),
                     typeOver,
                     EditorView.domEventHandlers({
-                        paste(e) {
+                        // Ctrl+click on a link follows it (a click puts the caret in it).
+                        mousedown(e) {
+                            const href = (e.ctrlKey || e.metaKey) && e.button === 0 && e.target.closest?.('[data-href]')?.dataset.href;
+                            if (!href || !blockEnvRef.current.openLink) return false;
+                            e.preventDefault();
+                            blockEnvRef.current.openLink(href);
+                            return true;
+                        },
+                        paste(e, view) {
+                            // A link to a note of this notebook is a page link (docs/pages.md).
+                            const link = !blockEnvRef.current.suggesting && blockEnvRef.current.pageLink?.(e.clipboardData?.getData('text/plain') ?? '');
+                            if (link) {
+                                e.preventDefault();
+                                view.dispatch(view.state.replaceSelection(link), { userEvent: 'input.paste', scrollIntoView: true });
+                                return true;
+                            }
                             const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
                             if (!files.length || !filesRef.current) return false;
                             e.preventDefault();

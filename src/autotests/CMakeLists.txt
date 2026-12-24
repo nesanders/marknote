@@ -138,6 +138,8 @@ ecm_add_test(listtest.cpp
     NAME_PREFIX "marknote-"
 )
 
+target_compile_definitions(listtest PRIVATE JOINLINES_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/joinlines.json" WORDS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/words.json" RULES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+
 ecm_add_test(gdocstest.cpp
     TEST_NAME gdocstest
     LINK_LIBRARIES marknote_static Qt::Test

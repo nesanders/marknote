@@ -1,0 +1,17 @@
+[
+    { "name": "lines from a PDF", "text": "A paragraph from a PDF,\nwith its lines,\nand a last one.", "joined": "A paragraph from a PDF, with its lines, and a last one." },
+    { "name": "blanks at the ends of lines", "text": "One \n  two\t\n three", "joined": "One two three" },
+    { "name": "line breaks", "text": "One  \ntwo\\\nthree\\\\\nfour", "joined": "One two three\\\\ four" },
+    { "name": "a break at the end", "text": "One\ntwo  \n", "joined": "One two" },
+    { "name": "a hyphen at the end of a line", "text": "a well-\nknown rule - \nand A-\nB, 3-\n4", "joined": "a well-known rule - and A- B, 3- 4" },
+    { "name": "a soft hyphen", "text": "inter\u00ad\noperability", "joined": "interoperability" },
+    { "name": "one line", "text": "One line", "joined": "One line" },
+    { "name": "only what is selected", "text": "«One\ntwo»\nthree\nfour", "joined": "«One two»\nthree\nfour" },
+    { "name": "selected within lines", "text": "One\nt«wo\nthr»ee\nfour", "joined": "One\nt«wo thr»ee\nfour" },
+    { "name": "selected up to the end of a line", "text": "«One\n»two\nthree", "joined": "«One »two\nthree" },
+    { "name": "the caret", "text": "One\nt«»wo  \nthree", "joined": "One t«»wo three" },
+    { "name": "the caret at the end of a line", "text": "One«»\ntwo", "joined": "One«» two" },
+    { "name": "the caret at the start of a line", "text": "One\n«»two", "joined": "One «»two" },
+    { "name": "formatting", "text": "**One\ntwo** ~three~\n[four](https://example.com/a)", "joined": "**One two** ~three~ [four](https://example.com/a)" },
+    { "name": "a formula over several lines stays", "text": "Before\n$$\na^2\n+ b\n$$\nafter\nit", "joined": "Before\n$$\na^2\n+ b\n$$\nafter it" }
+]

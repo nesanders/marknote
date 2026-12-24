@@ -49,6 +49,28 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
 - A separate strip above the editor shows the note's icon, created date and tags.
 - **Zoom** notes with <kbd>Ctrl</kbd>+mouse wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>−</kbd>
   (reset with <kbd>Ctrl</kbd>+<kbd>0</kbd>) or *View › Zoom*; the level is remembered.
+- **Join lines** with <kbd>Ctrl</kbd>+<kbd>J</kbd> (desktop and web): text pasted from a PDF
+  has a line end for every line of the page; this makes one line of the paragraph, or of
+  what is selected.
+- **Quick open** (<kbd>Ctrl</kbd>+<kbd>P</kbd> or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>O</kbd>, desktop and web): type part of a note's
+  name and press Enter. Without typing, the notes you opened last; Enter goes back to the one
+  before. It looks in all notebooks (on the web, in those opened on this device before).
+- **Block menu** (click the handle beside a block, or right-click on the desktop): *Turn Into* another
+  kind of block, *Change Case*, *Text Color* and *Highlight*, *Duplicate* (<kbd>Ctrl</kbd>+<kbd>D</kbd>), *Copy Link*, *Move Up* / *Move Down*
+  (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Up</kbd> / <kbd>Down</kbd>) and *Delete* (<kbd>Ctrl</kbd>+<kbd>K</kbd>; with text selected that makes
+  a link). With several blocks selected they work on all of them. A copied link opens the note
+  at that block: [docs/pages.md](docs/pages.md).
+- **Change case** as in Kate: <kbd>Ctrl</kbd>+<kbd>U</kbd> for capitals, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> for small letters,
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>U</kbd> to capitalize words; also in *Edit › Format › Case* and as a button in the
+  Format toolbar. It works on the selected text or the word at the cursor, and leaves
+  addresses and other Markdown alone.
+- **Colored text and highlights** (both apps): nine colors that suit light and dark, from the
+  color button in the Format toolbar, the block menu or *Edit › Format*; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>
+  uses the last one again. In the file they are small HTML tags, hidden while you write; GitHub
+  shows the words without the color: [docs/colors.md](docs/colors.md).
+- **Word count** at the right of the strip above the note; with something selected, "12 of 312 words".
+- **Resize images** by dragging the handle at their side, and give them **captions**
+  (both apps): [docs/images.md](docs/images.md).
 - **Slash menu** (type `/`) grouped into Text / Lists / Blocks, showing each block's
   Markdown shortcut; the *Insert* menu inserts the same blocks.
 - **Callouts** (`/` › *Note Callout*, *Tip*, *Important*, *Warning*, *Caution*): a tinted box

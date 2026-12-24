@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "reviewblock.h"
+#include "colors.h"
 #include "databaseblock.h"
 #include "crypto/vaults.h"
 #include "gdocs/gdocssync.h"
@@ -297,6 +298,15 @@ Wrapped wrapAnchorImpl(const QString &body, int from, int to, const QString &id)
                 changed = true;
             }
         }
+        // (A coloured span is in the anchor, or the anchor in its text.)
+        for (const Colors::Span &m : Colors::spans(body)) {
+            if (!overlaps(from, to, m.start, m.end) || (from <= m.start && to >= m.end) || (from >= m.from && to <= m.to)) {
+                continue;
+            }
+            from = std::min(from, m.start);
+            to = std::max(to, m.end);
+            changed = true;
+        }
     }
     const QString inner = body.mid(from, to - from);
     return std::pair{body.left(from) + u"{=="_s + inner + u"==}{#"_s + id + u'}' + body.mid(to), inner};
@@ -408,8 +418,33 @@ std::optional<QString> wrapSuggestionImpl(const QString &body, int from, int to,
         return std::nullopt;
     }
     const QString tag = u"{#"_s + id + u'}';
-    return body.left(from) + (old.isEmpty() ? QString() : u"{--"_s + old + u"--}"_s + tag)
-        + (insert.isEmpty() ? QString() : u"{++"_s + insert + u"++}"_s + tag) + body.mid(to);
+    // Not the tags of a coloured span that is only partly deleted.
+    QList<std::pair<int, int>> cuts;
+    for (const Colors::Span &m : Colors::spans(body)) {
+        if (from <= m.start && to >= m.end && from < to) {
+            continue;
+        }
+        for (const auto &[a, b] : {std::pair{m.start, m.from}, std::pair{m.to, m.end}}) {
+            if (overlaps(from, to, a, b) || (from == to && a < from && from < b)) {
+                cuts.append({a, b});
+            }
+        }
+    }
+    std::sort(cuts.begin(), cuts.end());
+    QString out = body.left(from);
+    int at = from;
+    const auto remove = [&](int end) {
+        if (end > at) {
+            out += u"{--"_s + body.mid(at, end - at) + u"--}"_s + tag;
+        }
+    };
+    for (const auto &[a, b] : std::as_const(cuts)) {
+        remove(a);
+        out += body.mid(std::max(a, from), b - std::max(a, from));
+        at = std::max(b, at);
+    }
+    remove(to);
+    return out + (insert.isEmpty() ? QString() : u"{++"_s + insert + u"++}"_s + tag) + body.mid(std::max(at, to));
 }
 
 std::optional<Result> suggest(const QString &body, const QJsonObject &data, const QJsonObject &op)
@@ -493,6 +528,7 @@ std::optional<Result> resolve(const QString &body, const QJsonObject &data, bool
     for (const Edit &e : std::as_const(edits)) {
         out = out.left(e.start) + e.text + out.mid(e.end);
     }
+    out = Colors::withoutEmpty(out);
     QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
     QJsonObject d = data;
     QSet<QString> sent;
@@ -558,8 +594,32 @@ QList<Mark> parseMarks(const QString &text)
     return out;
 }
 
-QString plain(const QString &s)
+QList<Mark> editMarks(const QString &text)
 {
+    QList<Mark> out = parseMarks(text);
+    const QList<Colors::Span> colors = Colors::spans(text);
+    if (colors.isEmpty()) {
+        return out;
+    }
+    for (const Colors::Span &c : colors) {
+        Mark m;
+        m.type = u"color"_s;
+        m.start = c.start;
+        m.from = c.from;
+        m.to = c.to;
+        m.end = c.end;
+        m.text = text.mid(c.from, c.to - c.from);
+        out << m;
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Mark &a, const Mark &b) {
+        return a.start != b.start ? a.start < b.start : a.end > b.end;
+    });
+    return out;
+}
+
+QString plain(const QString &text)
+{
+    const QString s = Colors::withoutColors(text);
     QString out;
     int at = 0;
     for (const Mark &m : scanLine(s).marks) {
@@ -795,7 +855,7 @@ QJsonObject overview(const QString &text)
         QJsonObject &sg = suggestions[sseen.value(m.ref)];
         const QString key = m.type == u"delete"_s ? u"deleted"_s : u"inserted"_s;
         const QString prev = sg.value(key).toString();
-        sg.insert(key, QString(prev + (prev.isEmpty() ? QString() : u" … "_s) + m.text));
+        sg.insert(key, QString(prev + (prev.isEmpty() ? QString() : u" … "_s) + Colors::withoutColors(m.text)));
     }
 
     QJsonArray c;
@@ -1012,11 +1072,12 @@ std::optional<SuggestResult> suggestEdit(const QString &text, int from, int to, 
 LineBreak lineBreakAt(const QString &body, int pos)
 {
     QString t = body;
+    int opened = 0;
     pos = std::clamp(pos, 0, int(t.size()));
     for (int guard = 0; guard < 20; ++guard) {
         // The innermost marker around pos (a suggestion inside an anchor first).
         std::optional<Mark> in;
-        for (const Mark &m : parseMarks(t)) {
+        for (const Mark &m : editMarks(t)) {
             if (m.start < pos && pos < m.end && (!in || m.end - m.start < in->end - in->start)) {
                 in = m;
             }
@@ -1033,9 +1094,39 @@ LineBreak lineBreakAt(const QString &body, int pos)
             const QString open = t.mid(in->start, in->from - in->start);
             t = t.left(pos) + close + open + t.mid(pos);
             pos += close.size();
+            opened += open.size();
         }
     }
-    return LineBreak{t, pos};
+    return LineBreak{t, pos, opened};
+}
+
+namespace
+{
+/// Without the coloured spans, and the insertions around them, that have nothing in them now (but the caret, which stays).
+QString tidied(QString text)
+{
+    static const QRegularExpression color(u"<span[^<>]*>(\\x{E000}?)</span[ \\t]*>"_s, QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression inserted(u"\\{\\+\\+(\\x{E000}?)\\+\\+\\}(?:\\{#[A-Za-z0-9_-]{1,64}\\})?"_s);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (qsizetype from = 0;;) {
+            const auto m = color.match(text, from);
+            if (!m.hasMatch()) {
+                break;
+            }
+            from = m.capturedStart() + 1;
+            if (Colors::tagAt(text, int(m.capturedStart())).length) {
+                text.replace(m.capturedStart(), m.capturedLength(), m.captured(1));
+                from = 0;
+                changed = true;
+            }
+        }
+        const qsizetype size = text.size();
+        text.replace(inserted, u"\\1"_s);
+        changed = changed || text.size() != size;
+    }
+    return text;
+}
 }
 
 std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject data, int from, int to, const QString &insert, const SuggestOptions &opts)
@@ -1073,6 +1164,16 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     }
     const bool forward = opts.forward;
     const QList<Mark> marks = parseMarks(body);
+    const QList<Colors::Span> colors = Colors::spans(body);
+    /// The coloured span whose tags p is in.
+    const auto tagged = [&](int p) -> const Colors::Span * {
+        for (const Colors::Span &m : colors) {
+            if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
+                return &m;
+            }
+        }
+        return nullptr;
+    };
     const QJsonObject suggestions = data.value(u"suggestions"_s).toObject();
     const auto own = [&](const Mark &m) {
         return m.type != u"comment"_s && !m.id.isEmpty() && suggestions.value(m.id).toObject().value(u"author"_s).toString() == author;
@@ -1127,6 +1228,9 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
         if (ch == u'\n' || ch == u'\r') {
             return Keep;
         }
+        if (tagged(p)) {
+            return Keep;
+        }
         if (const Mark *m = suggestionAtPos(p)) {
             if (p < m->from || p >= m->to) {
                 return Keep;
@@ -1150,20 +1254,29 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     if (insert.isEmpty() && to - from == 1) {
         for (int guard = 0; guard < 200 && kind(from) == Keep && charAt(from) != u'\n' && charAt(from) != u'\r'; ++guard) {
             const Mark *m = suggestionAtPos(from);
+            Mark tag;
+            if (const Colors::Span *c = tagged(from); c && (!m || (m->type == u"insert"_s && own(*m)))) {
+                tag.start = c->start;
+                tag.from = c->from;
+                tag.to = c->to;
+                tag.end = c->end;
+                m = &tag;
+            }
             if (!m) {
                 m = commentAtPos(from);
             }
             if (!m) {
                 break;
             }
+            const bool around = m == &tag || m->type == u"comment"_s; // what is in it can be deleted
             if (forward) {
-                const int stop = m->type == u"comment"_s ? (from < m->from ? m->from : m->end) : m->end;
+                const int stop = around ? (from < m->from ? m->from : m->end) : m->end;
                 if (stop >= body.size() || charAt(stop) == u'\n') {
                     return std::nullopt;
                 }
                 from = stop;
             } else {
-                const int stop = m->type == u"comment"_s ? (from >= m->to ? m->to : m->start) : m->start;
+                const int stop = around ? (from >= m->to ? m->to : m->start) : m->start;
                 if (stop <= 0 || charAt(stop - 1) == u'\n') {
                     return std::nullopt;
                 }
@@ -1199,6 +1312,12 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     int at = from == to ? from : (anyWrap ? to : from);
     std::optional<SEdit> insertEdit;
     if (!insert.isEmpty()) {
+        for (const Colors::Span &x : colors) {
+            if ((at > x.start && at < x.from) || (at > x.to && at < x.end)) {
+                at = at < x.from ? x.from : x.end;
+                break;
+            }
+        }
         const Mark *m = nullptr;
         for (const Mark &x : marks) {
             if (x.type != u"comment"_s && at > x.start && at < x.end) {
@@ -1301,6 +1420,9 @@ std::optional<SuggestBodyResult> suggestEditIn(const QString &body, QJsonObject 
     for (const SEdit &e : std::as_const(edits)) {
         out = out.left(e.start) + e.text + out.mid(e.end);
     }
+    if (!colors.isEmpty()) {
+        out = tidied(out);
+    }
     if (out.contains(u"{#"_s + id + u"}"_s) && !suggestions.contains(id)) {
         QJsonObject sg = suggestions;
         sg.insert(id, QJsonObject{{u"author"_s, author}, {u"time"_s, opts.time.isEmpty() ? now() : opts.time}});
@@ -1319,7 +1441,7 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
     }
     from = std::clamp(from, 0, int(body.size()));
     to = std::clamp(to, 0, int(body.size()));
-    const QList<Mark> marks = parseMarks(body);
+    const QList<Mark> marks = editMarks(body);
     const auto isSyntax = [&](int p) {
         for (const Mark &m : marks) {
             if ((p >= m.start && p < m.from) || (p >= m.to && p < m.end)) {
@@ -1341,19 +1463,24 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
     if (insert.contains(u'\n')) {
         QString cleaned = insert;
         cleaned.remove(u'\r');
-        const QStringList parts = cleaned.split(u'\n');
+        QStringList parts = cleaned.split(u'\n');
+        // ("  \n" is a line break only when the blanks are the last of their line: after what is closed there.)
+        QStringList blanks;
+        for (int i = 0; i + 1 < parts.size(); ++i) {
+            QString &part = parts[i];
+            const qsizetype size = part.size();
+            while (part.endsWith(u' ')) {
+                part.chop(1);
+            }
+            blanks << QString(size - part.size(), u' ');
+        }
         DirectResult r = directEditIn(body, from, to, parts.first(), forward);
         for (int i = 1; i < parts.size(); ++i) {
             // A break inside markers' text reopens them on the next line: go on in there.
-            int reopened = 0;
-            for (const Mark &m : parseMarks(r.text)) {
-                if (m.from < r.cursor && r.cursor < m.to) {
-                    reopened += m.from - m.start;
-                }
-            }
             const LineBreak br = lineBreakAt(r.text, r.cursor);
-            const QString t = br.text.left(br.at) + u'\n' + br.text.mid(br.at);
-            r = directEditIn(t, br.at + 1 + reopened, br.at + 1 + reopened, parts.at(i), forward);
+            const QString t = br.text.left(br.at) + blanks.at(i - 1) + u'\n' + br.text.mid(br.at);
+            const int next = br.at + int(blanks.at(i - 1).size()) + 1 + br.opened;
+            r = directEditIn(t, next, next, parts.at(i), forward);
         }
         return r;
     }
@@ -1405,7 +1532,8 @@ DirectResult directEditIn(const QString &body, int from, int to, const QString &
         for (int p = m.from; p < m.to && empty; ++p) {
             empty = del.at(p);
         }
-        if (empty) {
+        // (What is typed over all of a coloured text has its colour.)
+        if (empty && !(!insert.isEmpty() && m.type == u"color"_s && from >= m.start && to <= m.end)) {
             for (int p = m.start; p < m.end; ++p) {
                 del[p] = true;
             }
@@ -1436,13 +1564,13 @@ Visible visibleText(const QString &md)
             drop[i] = true;
         }
     };
-    if (md.contains(u'{')) {
-        for (const Mark &m : parseMarks(md)) {
+    if (md.contains(u'{') || md.contains(u'<')) {
+        for (const Mark &m : editMarks(md)) {
             dropRange(m.start, m.from);
             dropRange(m.to, m.end);
         }
     }
-    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)]*\\)"_s);
+    static const QRegularExpression image(u"!\\[[^\\]]*\\]\\([^)\"]*(?:\"(?:[^\"\\\\\\n]|\\\\.)*\"[^)]*)?\\)"_s);
     static const QRegularExpression link(u"(\\[)[^\\]]*(\\]\\([^)]*\\))"_s);
     static const QRegularExpression syntax(u"\\[\\[|\\]\\]|</?[A-Za-z][^>]*>|^#{1,6}[ \\t]+|\\*+|~~|`+|\\\\(?=[!-/:-@\\[-`{-~])|(?<![\\p{L}\\p{N}])_+|_+(?![\\p{L}\\p{N}])"_s,
                                           QRegularExpression::MultilineOption | QRegularExpression::UseUnicodePropertiesOption);
@@ -1483,7 +1611,7 @@ DirectResult replaceVisible(const QString &md, int from, int to, const QString &
     from = std::clamp(from, 0, int(md.size()));
     to = std::clamp(to, 0, int(md.size()));
     QList<bool> syntax(md.size(), false);
-    for (const Mark &m : parseMarks(md)) {
+    for (const Mark &m : editMarks(md)) {
         for (int p = m.start; p < m.from; ++p) {
             syntax[p] = true;
         }
@@ -1573,7 +1701,7 @@ int skipMarkerSyntax(const QString &text, int pos, bool forward)
     pos = std::clamp(pos, 0, int(text.size()));
     for (int guard = 0; guard < 50; ++guard) {
         bool moved = false;
-        for (const Mark &m : parseMarks(text)) {
+        for (const Mark &m : editMarks(text)) {
             // Strictly inside the opener, or inside the closer and its {#id}.
             const bool inOpen = pos > m.start && pos < m.from;
             const bool inClose = pos > m.to && pos < m.end;
@@ -1642,6 +1770,11 @@ QString ReviewHelper::renderHtml(const QString &html, const QStringList &resolve
     return Review::renderHtml(html, resolvedIds, styles);
 }
 
+bool ReviewHelper::hasHidden(const QString &text) const
+{
+    return hasMarkers(text) || !Colors::spans(text).isEmpty();
+}
+
 bool ReviewHelper::hasMarkers(const QString &text) const
 {
     return text.contains(u"{++"_s) || text.contains(u"{--"_s) || text.contains(u"{=="_s);
@@ -1694,7 +1827,7 @@ QVariantMap ReviewHelper::replaceVisible(const QString &md, int from, int to, co
 
 bool ReviewHelper::inSyntax(const QString &text, int pos) const
 {
-    for (const Review::Mark &m : Review::parseMarks(text)) {
+    for (const Review::Mark &m : Review::editMarks(text)) {
         if ((pos > m.start && pos < m.from) || (pos > m.to && pos < m.end)) {
             return true;
         }
@@ -1707,7 +1840,7 @@ bool ReviewHelper::touchesSyntax(const QString &text, int from, int to) const
     if (from > to) {
         std::swap(from, to);
     }
-    for (const Review::Mark &m : Review::parseMarks(text)) {
+    for (const Review::Mark &m : Review::editMarks(text)) {
         if ((from < m.from && to > m.start) || (from < m.end && to > m.to)) {
             return true;
         }
@@ -1725,10 +1858,10 @@ namespace
 QList<bool> syntaxMask(const QString &text)
 {
     QList<bool> mask(text.size(), false);
-    if (!text.contains(u'{')) {
+    if (!text.contains(u'{') && !text.contains(u'<')) {
         return mask;
     }
-    for (const Review::Mark &m : Review::parseMarks(text)) {
+    for (const Review::Mark &m : Review::editMarks(text)) {
         for (int p = m.start; p < m.from; ++p) {
             mask[p] = true;
         }
@@ -1783,7 +1916,7 @@ QString ReviewHelper::copyText(const QString &text, int from, int to) const
     from = std::clamp(from, 0, int(text.size()));
     to = std::clamp(to, 0, int(text.size()));
     QList<bool> drop(text.size(), false);
-    for (const Review::Mark &m : Review::parseMarks(text)) {
+    for (const Review::Mark &m : Review::editMarks(text)) {
         if (m.start >= from && m.end <= to) {
             continue; // whole: kept as it is
         }

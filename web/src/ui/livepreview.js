@@ -8,6 +8,7 @@
 // rendered; click one to edit its source.
 
 import { decorateChips } from './pagechips.js';
+import { isolateHistory } from '@codemirror/commands';
 import { syntaxTree, ensureSyntaxTree } from '@codemirror/language';
 import { RangeSetBuilder, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
@@ -16,6 +17,7 @@ import { renderMath, renderMermaid } from '../extras.js';
 import { toggleInEditor } from './todoedit.js';
 import { inDatabase } from './databaseedit.jsx';
 import { CalloutHead, CalloutPlaceholder, callouts, lineLooks, textStart } from './calloutedit.js';
+import { MIN_WIDTH, imageMarkdown, parseImage } from '../images.js';
 import { parseAttachment, fillAttachmentCard, isEmptyAttachment, fillEmptyCard } from '../attachments.js';
 
 // ---- widgets ----------------------------------------------------------------
@@ -62,6 +64,15 @@ class BulletWidget extends WidgetType {
     }
 }
 
+/** The image at a position: {from, to, image (images.js)}, or null. */
+export function imageAt(state, pos) {
+    for (let n = syntaxTree(state).resolveInner(pos, 1); n; n = n.parent) {
+        const image = n.name === 'Image' && parseImage(state.sliceDoc(n.from, n.to));
+        if (image) return { from: n.from, to: n.to, image };
+    }
+    return null;
+}
+
 /** Rendered content that turns back into source when clicked. */
 class RenderedWidget extends WidgetType {
     constructor(kind, source, extra = {}) {
@@ -71,7 +82,78 @@ class RenderedWidget extends WidgetType {
         this.extra = extra;
     }
     eq(other) {
-        return other.kind === this.kind && other.source === this.source && other.extra.display === this.extra.display && other.extra.name === this.extra.name && other.extra.around === this.extra.around;
+        return other.kind === this.kind && other.source === this.source && other.extra.display === this.extra.display && other.extra.name === this.extra.name && other.extra.around === this.extra.around
+            && other.extra.alt === this.extra.alt && other.extra.width === this.extra.width && other.extra.caption === this.extra.caption;
+    }
+    /** The same image, of another width or with another caption: not drawn anew (it would be gone for a moment). */
+    updateDOM(el) {
+        if (this.kind !== 'image' || el.dataset?.src !== this.source || !el.querySelector('img')) return false;
+        this.fitImage(el);
+        return true;
+    }
+    fitImage(el) {
+        el.fit = () => this.fitImage(el); // (for the handle, which stays while the widgets change)
+        const img = el.querySelector('img');
+        img.alt = this.extra.alt ?? '';
+        if (this.extra.width) img.width = this.extra.width;
+        else img.removeAttribute('width');
+        let caption = el.querySelector('.image-caption');
+        if (this.extra.caption) {
+            caption ??= el.appendChild(Object.assign(document.createElement('span'), { className: 'image-caption', title: 'Change the caption' }));
+            caption.textContent = this.extra.caption;
+        } else caption?.remove();
+    }
+    /** A handle at the side of an image: dragging it makes the image as wide as that; a double click, its own size again. */
+    resizer(view, el, frame, img) {
+        const handle = frame.appendChild(document.createElement('span'));
+        handle.className = 'image-resize';
+        handle.title = 'Drag to resize; double-click for the original size';
+        const set = (width) => {
+            const at = imageAt(view.state, view.posAtDOM(el));
+            if (at && at.image.width !== width) {
+                view.dispatch({ changes: { from: at.from, to: at.to, insert: imageMarkdown({ ...at.image, width }) }, userEvent: 'input.resize', annotations: isolateHistory.of('full') });
+            }
+        };
+        const blocked = () => {
+            const no = this.extra.blocked?.();
+            if (no) el.fit();
+            return no;
+        };
+        handle.addEventListener('mousedown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+        handle.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            if (!blocked()) set(0);
+        });
+        handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            handle.setPointerCapture(e.pointerId);
+            const start = { x: e.clientX, width: img.getBoundingClientRect().width };
+            const most = el.getBoundingClientRect().width;
+            let width = null;
+            el.classList.add('resizing');
+            const move = (ev) => {
+                if (width === null && Math.abs(ev.clientX - start.x) < 3) return;
+                width = Math.round(Math.max(MIN_WIDTH, Math.min(most, start.width + ev.clientX - start.x)));
+                img.width = width;
+            };
+            const up = (ev) => {
+                handle.removeEventListener('pointermove', move);
+                handle.removeEventListener('pointerup', up);
+                handle.removeEventListener('pointercancel', up);
+                el.classList.remove('resizing');
+                if (width === null) return;
+                if (ev.type === 'pointercancel') el.fit();
+                else if (!blocked()) set(width);
+            };
+            handle.addEventListener('pointermove', move);
+            handle.addEventListener('pointerup', up);
+            handle.addEventListener('pointercancel', up);
+        });
     }
     toDOM(view) {
         const block = this.kind !== 'math' || this.extra.display;
@@ -120,9 +202,12 @@ class RenderedWidget extends WidgetType {
                     after();
                 }).catch(() => {});
         } else if (this.kind === 'image') {
-            const img = document.createElement('img');
-            img.alt = this.extra.alt ?? '';
-            el.appendChild(img);
+            el.dataset.src = this.source;
+            const frame = el.appendChild(document.createElement('span'));
+            frame.className = 'image-frame';
+            const img = frame.appendChild(document.createElement('img'));
+            this.resizer(view, el, frame, img);
+            this.fitImage(el);
             const resolve = this.extra.resolve;
             Promise.resolve(resolve ? resolve(this.source) : { missing: this.source }).then((r) => {
                 if (r.url) {
@@ -144,13 +229,14 @@ class RenderedWidget extends WidgetType {
             }
             e.preventDefault();
             const pos = view.posAtDOM(el);
+            if (e.target.closest?.('.image-caption')) return this.extra.editCaption?.(pos);
             view.dispatch({ selection: { anchor: Math.min(pos + (this.kind === 'hr' ? 0 : 1), view.state.doc.length) } });
             view.focus();
         });
         return el;
     }
     ignoreEvent(event) {
-        return !!event.target.closest?.('a'); // links in an attachment card work as links
+        return !!event.target.closest?.('a, .image-resize, .image-caption'); // links in an attachment card work as links
     }
 }
 
@@ -223,7 +309,7 @@ function findMath(text) {
     return out;
 }
 
-function build(state, resolveImage, resolveAttachment, chooseFile) {
+function build(state, resolveImage, resolveAttachment, chooseFile, imageEnv) {
     const decos = [];
     // (An empty mark is an error that would undo the edit being made.)
     const add = (from, to, deco) => (from < to || deco.point) && decos.push(deco.range(from, to));
@@ -319,7 +405,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                     const href = url ? state.sliceDoc(url.from, url.to).replace(/^<|>$/g, '') : '';
                     const page = href && !/^[a-z][a-z0-9+.-]*:/i.test(href) && /\.md(#.*)?$/i.test(href);
                     add(marks[0].from, marks[0].to, hidden);
-                    add(marks[0].to, marks[1].from, mark(page ? 'cm-link cm-page-link' : 'cm-link'));
+                    add(marks[0].to, marks[1].from, Decoration.mark({ class: page ? 'cm-link cm-page-link' : 'cm-link', attributes: href ? { 'data-href': href, title: `Ctrl+click opens ${page ? 'the note' : href}` } : {} }));
                     add(marks[1].from, to, hidden); // "](url)"
                 }
                 return false;
@@ -336,7 +422,11 @@ function build(state, resolveImage, resolveAttachment, chooseFile) {
                 if (url !== null && !touches(state, from, to)) {
                     const ln = state.doc.lineAt(from);
                     if (ln.from === from && ln.to === to) add(from, from, line('cm-image-line'));
-                    add(from, to, Decoration.replace({ widget: new RenderedWidget('image', url.replace(/^<|>$/g, ''), { alt, resolve: resolveImage }) }));
+                    // Its title is a caption where it is a picture of its own (docs/images.md).
+                    const image = parseImage(state.sliceDoc(from, to)) ?? { alt, width: 0, caption: '' };
+                    const text = node.node.parent;
+                    const alone = /^(Paragraph|Task)$/.test(text?.name) && text.to === to && /^(?:\[[ xX]\][ \t]+|\[![A-Za-z]+\][^\n]*\n[ \t>]*)?$/.test(state.sliceDoc(text.from, from));
+                    add(from, to, Decoration.replace({ widget: new RenderedWidget('image', url.replace(/^<|>$/g, ''), { ...image, caption: alone ? image.caption : '', resolve: resolveImage, ...imageEnv }) }));
                 }
                 return false;
             }
@@ -493,11 +583,11 @@ function* visibleLines(state) {
  * The live preview extension. @param resolveImage (src) => Promise<{url}|{missing}>
  * @param resolveAttachment (src) => Promise<Library.resolveAttachment result>
  */
-export function livePreview(resolveImage, resolveAttachment, chooseFile) {
+export function livePreview(resolveImage, resolveAttachment, chooseFile, imageEnv = {}) {
     const field = StateField.define({
-        create: (state) => build(state, resolveImage, resolveAttachment, chooseFile),
+        create: (state) => build(state, resolveImage, resolveAttachment, chooseFile, imageEnv),
         update(value, tr) {
-            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || tr.startState.field(callouts, false) !== tr.state.field(callouts, false)) return build(tr.state, resolveImage, resolveAttachment, chooseFile);
+            if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state) || tr.startState.field(callouts, false) !== tr.state.field(callouts, false)) return build(tr.state, resolveImage, resolveAttachment, chooseFile, imageEnv);
             return value;
         },
         provide: (f) => EditorView.decorations.from(f),

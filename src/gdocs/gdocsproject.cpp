@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../noteimage.h"
 #include "gdocsproject.h"
 #include "calloutblock.h"
 #include "reviewblock.h"
@@ -270,6 +271,7 @@ struct Projector {
         int close; ///< its "]"
         int end;
         QString url;
+        QString title; ///< as written
     };
 
     /// The link or image whose "[" is at open.
@@ -297,7 +299,12 @@ struct Projector {
                 break;
             }
         }
-        return Link{close, paren + 1, angle.hasMatch() ? angle.captured(1) : s.mid(close + 2, paren - close - 2).trimmed().split(spaces).value(0)};
+        // A title may have brackets of its own.
+        static const QRegularExpression titleRe(uR"rx(^[ \t]+("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')[ \t]*\))rx"_s);
+        const QString url = angle.hasMatch() ? angle.captured(1) : s.mid(close + 2, paren - close - 2).trimmed().split(spaces).value(0);
+        const int after = angle.hasMatch() ? from : int(s.indexOf(url, close + 2) + url.size());
+        const auto title = titleRe.match(s.mid(after, end - after));
+        return Link{close, title.hasMatch() ? after + int(title.capturedLength(0)) : paren + 1, url, title.captured(1)};
     }
 
     struct Emph {
@@ -405,7 +412,9 @@ struct Projector {
             if (mit != marks.cend() && mit->end <= end) {
                 const Review::Mark m = *mit;
                 const int start = out.text.size();
-                if (m.type == u"comment"_s) {
+                if (m.type == u"color"_s) { // (the Doc does not have its colours)
+                    inline_(m.from, m.to, style, raw, sugg);
+                } else if (m.type == u"comment"_s) {
                     inline_(m.from, m.to, style, raw, sugg);
                     if (!m.id.isNull()) {
                         out.anchors << Anchor{m.id, start, int(out.text.size())};
@@ -422,7 +431,7 @@ struct Projector {
                 static const QRegularExpression codeRe(u"^(`+)(?!`).*?[^`]\\1(?!`)"_s);
                 const auto img = c == u'!' && at(s, i + 1) == u'[' && at(s, i - 1) != u'\\' ? linkAt(i + 1, end) : std::nullopt;
                 if (img) {
-                    out.images << Image{img->url, s.mid(i + 2, img->close - i - 2), true};
+                    out.images << Image{img->url, s.mid(i + 2, img->close - i - 2), img->title, true};
                     if (const auto picture = pictures.constFind(img->url); picture != pictures.cend()) {
                         if (!picture->isEmpty()) {
                             emit(picture->at(0), i, img->end, sugg);
@@ -481,7 +490,7 @@ struct Projector {
                 if (const auto link = linkAt(open, end)) {
                     const int start = out.text.size();
                     if (c == u'!') {
-                        out.images << Image{link->url, s.mid(open + 1, link->close - open - 1)};
+                        out.images << Image{link->url, s.mid(open + 1, link->close - open - 1), link->title};
                         if (const auto picture = pictures.constFind(link->url); picture != pictures.cend()) {
                             if (!picture->isEmpty()) {
                                 emit(picture->at(0), i, link->end, sugg);
@@ -494,13 +503,20 @@ struct Projector {
                     if (c != u'!') {
                         st.link = link->url;
                     }
-                    inline_(open + 1, link->close, st, raw, sugg);
+                    // ("description|300": its width is not of the description, docs/images.md.)
+                    int textEnd = link->close;
+                    if (c == u'!') {
+                        QString alt = s.mid(open + 1, link->close - open - 1);
+                        NoteImage::takeWidth(alt);
+                        textEnd = open + 1 + int(alt.size());
+                    }
+                    inline_(open + 1, textEnd, st, raw, sugg);
                     if (c != u'!') {
                         Style ls;
                         ls.link = link->url;
                         spanFrom(start, ls);
                     }
-                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, open + 1}, {link->close, link->end}}};
+                    out.wrappers << Wrapper{start, int(out.text.size()), {{i, open + 1}, {textEnd, link->end}}};
                     i = link->end;
                     continue;
                 }
@@ -572,10 +588,8 @@ Projection project(const QString &body, const PictureChars &pictures)
 {
     Projection out;
     Projector pr{body, out, pictures, {}};
-    for (const Review::Mark &m : Review::parseMarks(body)) {
-        if (m.parent.isEmpty()) {
-            pr.marks.insert(m.start, m);
-        }
+    for (const Review::Mark &m : Review::editMarks(body)) {
+        pr.marks.insert(m.start, m);
     }
     const QList<Block> blocks = blocksOf(body);
     for (int bi = 0; bi < blocks.size(); ++bi) {

@@ -158,6 +158,8 @@ public:
     Q_INVOKABLE QString removeItem(const QString &markdown, int line) const;
     /// Moves the open item on `line` to position `to` (switches the block to manual order).
     Q_INVOKABLE QString moveItem(const QString &markdown, int line, int to) const;
+    /// A copy of an open item after it: {markdown, index} with the new item's index (-1: nothing done).
+    Q_INVOKABLE QVariantMap duplicateItem(const QString &markdown, int line) const;
     /// Enter in an open item: {markdown, index} with the new item's index (-1: nothing done).
     Q_INVOKABLE QVariantMap splitItem(const QString &markdown, int line, int position) const;
     /// Backspace at the start of an open item: {markdown, index, position} of the item merged into.

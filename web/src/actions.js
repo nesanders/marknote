@@ -9,6 +9,7 @@
 
 import * as Todo from './todo.js';
 import * as FM from './frontmatter.js';
+import { withoutColors } from './colors.js';
 import { stringify } from './database.js';
 
 export const INBOX_NAME = 'Inbox.md';
@@ -135,7 +136,7 @@ function annotate(body, blocks) {
             continue;
         }
         const h = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(lines[i]);
-        if (h && h[1].trim()) heading = h[1].trim();
+        if (h && h[1].trim()) heading = withoutColors(h[1].trim());
     }
 }
 

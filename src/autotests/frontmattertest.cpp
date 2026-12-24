@@ -178,6 +178,10 @@ private Q_SLOTS:
         QVERIFY(meta->noteContains(QUrl::fromLocalFile(path).toString(), u"fox"_s));
         QVERIFY(!meta->noteContains(path, u"secretword"_s)); // front matter is not content
         QVERIFY(!meta->noteContains(path, u"zebra"_s));
+        const QString colored = dir.filePath(u"colored.md"_s);
+        writeFile(colored, "A <span style=\"color:red\">sunset</span> then\n");
+        QVERIFY(meta->noteContains(colored, u"a sunset then"_s)); // (nor are the tags of a color)
+        QVERIFY(!meta->noteContains(colored, u"red"_s));
 
         // The cache follows edits to the file.
         QTest::qWait(1100); // make sure the modification time changes

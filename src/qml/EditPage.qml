@@ -33,6 +33,10 @@ Kirigami.Page {
     // The open note is in an encrypted notebook that is locked: show the
     // unlock form instead of the (empty) editor.
     readonly property bool noteLocked: Vaults.revision >= 0 && root.noteFullPath.toString().length > 0 && Vaults.isLocked(root.noteFullPath)
+    /// The words of the note (-1: not known) and of what is selected, for the strip above it.
+    property int wordCount: -1
+    property int selectedWordCount: 0
+
     property bool saved: true
     /// The note was deleted: what the editor still holds goes with it.
     property bool discard: false
@@ -954,6 +958,8 @@ Kirigami.Page {
             Layout.fillWidth: true
             visible: !root.noteLocked && !NavigationController.sourceMode && root.document && root.document.fileUrl.toString().length > 0
             noteUrl: root.document ? root.document.fileUrl : ""
+            words: root.wordCount
+            selectedWords: root.selectedWordCount
             z: 2
         }
         Loader {

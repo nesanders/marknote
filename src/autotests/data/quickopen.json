@@ -1,0 +1,27 @@
+{
+    "notes": [
+        ["Meeting Notes", "Work"], ["Notes", ""], ["Weekly meeting", "Work/Team"], ["Shopping", "Home"], ["Shoes to buy", "Home/Lists"],
+        ["Café visits", "Travel"], ["2026-12-24", "Journal"], ["Release notes 2.0", "Work/Marknote"], ["Unnoted", ""], ["Plan", "Work"], ["Plan", "Home"],
+        ["Zebras", "Animals", "elsewhere"], ["Zebras", "Zoo"]
+    ],
+    "find": [
+        { "query": "notes", "recent": [], "found": ["Notes", "Meeting Notes", "Release notes 2.0"] },
+        { "query": "note", "recent": [], "found": ["Notes", "Meeting Notes", "Release notes 2.0", "Unnoted"] },
+        { "query": "note", "recent": ["Unnoted", "Release notes 2.0"], "found": ["Notes", "Release notes 2.0", "Meeting Notes", "Unnoted"] },
+        { "query": "SHO", "recent": [], "found": ["Shoes to buy", "Shopping"] },
+        { "query": "sho", "recent": ["Shopping"], "found": ["Shopping", "Shoes to buy"] },
+        { "query": "notes meeting", "recent": [], "found": ["Meeting Notes"] },
+        { "query": " work  notes ", "recent": [], "found": ["Meeting Notes", "Release notes 2.0"] },
+        { "query": "cafe", "recent": [], "found": ["Café visits"] },
+        { "query": "mn", "recent": [], "found": ["Meeting Notes", "Weekly meeting"] },
+        { "query": "wm", "recent": [], "found": ["Weekly meeting"] },
+        { "query": "shpg", "recent": [], "found": ["Shopping"] },
+        { "query": "12-24", "recent": [], "found": ["2026-12-24"] },
+        { "query": "journal", "recent": [], "found": ["2026-12-24"] },
+        { "query": "plan", "recent": [], "found": ["Plan", "Plan"], "folders": ["Home", "Work"] },
+        { "query": "zeb", "recent": [], "found": ["Zebras", "Zebras"], "folders": ["Zoo", "Animals"] },
+        { "query": "zebras anim", "recent": [], "found": ["Zebras"], "folders": ["Animals"] },
+        { "query": "zz", "recent": [], "found": [] },
+        { "query": "", "recent": ["Shopping", "Notes", "Unnoted"], "found": ["Notes", "Unnoted", "2026-12-24", "Café visits", "Meeting Notes", "Plan", "Plan", "Release notes 2.0", "Shoes to buy", "Weekly meeting", "Zebras", "Zebras", "Shopping"] }
+    ]
+}

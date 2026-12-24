@@ -875,6 +875,23 @@ QVariantMap TodoHelper::splitItem(const QString &markdown, int line, int positio
     return out ? QVariantMap{{u"markdown"_s, out->first}, {u"index"_s, out->second}} : QVariantMap{{u"markdown"_s, markdown}, {u"index"_s, -1}};
 }
 
+QVariantMap TodoHelper::duplicateItem(const QString &markdown, int line) const
+{
+    // A new item after it with all that it has, but its row id (it is no other note's action).
+    const auto at = TodoBlock::locate(markdown, line);
+    if (!at || at->list != u"open") {
+        return {{u"markdown"_s, markdown}, {u"index"_s, -1}};
+    }
+    TodoBlock::Block block = at->block;
+    TodoBlock::Item copy = block.open.at(at->index);
+    copy.id.clear();
+    block.open.insert(at->index + 1, copy);
+    QStringList lines = markdown.split(u'\n');
+    const QStringList fresh = TodoBlock::serialize(block);
+    lines = lines.first(block.start) + fresh + lines.mid(block.end);
+    return {{u"markdown"_s, lines.join(u'\n')}, {u"index"_s, at->index + 1}};
+}
+
 QVariantMap TodoHelper::mergeItem(const QString &markdown, int line) const
 {
     const auto out = TodoBlock::mergeWithPrevious(markdown, line);

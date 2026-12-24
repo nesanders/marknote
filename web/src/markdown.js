@@ -5,6 +5,7 @@
 // (text pasted from a PDF has many). Raw HTML in notes is not rendered, output is
 // sanitized, and "- [ ]" items become checkboxes that know their source line.
 
+import { splitAlt } from './images.js';
 import MarkdownIt from 'markdown-it';
 import DOMPurify from 'dompurify';
 import { findBlocks, dueInfo, localToday } from './todo.js';
@@ -14,6 +15,7 @@ import { findCards } from './actions.js';
 import * as Review from './review.js';
 import * as Callouts from './callouts.js';
 import { strikethroughRule } from './tildes.js';
+import * as Colors from './colors.js';
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false, breaks: true });
 md.use(strikethroughRule);
@@ -220,12 +222,39 @@ md.renderer.rules.math_block = (tokens, idx) => {
     return `<div class="math display" data-tex="${encodeURIComponent(tex)}">${md.utils.escapeHtml(tex)}</div>\n`;
 };
 
+// Coloured text (docs/colors.md): spans with the colours of the palette, and no other
+// HTML. They get classes, not the colour itself, which would not suit light and dark.
+md.inline.ruler.after('escape', 'marknote_colors', (state, silent) => {
+    const tag = Colors.tagAt(state.src, state.pos);
+    if (!tag || state.pos + tag.length > state.posMax) return false;
+    const span = Colors.colorMarks(state.src.slice(state.pos, state.posMax))[0];
+    if (span?.start !== 0) return false;
+    const { pos, posMax } = state;
+    if (!silent) {
+        const open = state.push('color_open', 'span', 1);
+        for (const [css, part] of [[tag.color, 'text'], [tag.back, 'back']]) if (css) open.attrJoin('class', `md-${part}-${Colors.nameOf(css)}`);
+        state.pos = pos + span.from;
+        state.posMax = pos + span.to;
+        state.md.inline.tokenize(state);
+        state.push('color_close', 'span', -1);
+    }
+    state.pos = pos + span.end;
+    state.posMax = posMax;
+    return true;
+});
+
+// ("https://a.b/c.<span …>": the full stop is not of the address.)
+const { matchAtStart } = md.linkify;
+md.linkify.matchAtStart = (text) => matchAtStart.call(md.linkify, text.split('<', 1)[0]);
+
 // Images are filled in later (from Drive, or the web for http links).
 md.renderer.rules.image = (tokens, idx) => {
     const t = tokens[idx];
-    const alt = md.utils.escapeHtml(t.children ? md.renderer.renderInlineAsText(t.children, md.options, {}) : t.content);
-    const title = t.attrGet('title');
-    return `<img data-src="${md.utils.escapeHtml(t.attrGet('src') ?? '')}" alt="${alt}"${title ? ` title="${md.utils.escapeHtml(title)}"` : ''} loading="lazy">`;
+    const { alt, width } = splitAlt(t.children ? md.renderer.renderInlineAsText(t.children, md.options, {}) : t.content);
+    const title = md.utils.escapeHtml(t.attrGet('title') ?? '');
+    const alone = tokens.length === 1 && title; // its title is a caption (docs/images.md)
+    return `<img data-src="${md.utils.escapeHtml(t.attrGet('src') ?? '')}" alt="${md.utils.escapeHtml(alt)}"${title && !alone ? ` title="${title}"` : ''}${width ? ` width="${width}"` : ''} loading="lazy">`
+        + (alone ? `<span class="image-caption">${title}</span>` : '');
 };
 
 md.renderer.rules.fence = (tokens, idx) => {

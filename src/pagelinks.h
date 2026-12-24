@@ -33,6 +33,8 @@ QString href(const QString &fromNote, const QString &toNote);
 
 /// "[title](href)" for a link from @p fromNote to @p toNote, its file name as the title.
 QString markdown(const QString &fromNote, const QString &toNote);
+/// The same with another text, and to a block of the note (its first words, turninto.h; may be empty).
+QString markdown(const QString &fromNote, const QString &toNote, const QString &label, const QString &slug);
 
 /// Where the chip's icon goes when it is not an emoji: no-break spaces (rich
 /// text keeps them) the view draws the icon over.
@@ -75,6 +77,8 @@ public:
     Q_INVOKABLE QString inlineHtml(const QString &markdown, const QString &note) const;
     /// "[Title](relative/path.md)" from @p fromNote to @p toNote.
     Q_INVOKABLE QString markdownLink(const QString &fromNote, const QString &toNote) const;
+    /// "[label](relative/path.md#slug)".
+    Q_INVOKABLE QString blockLink(const QString &fromNote, const QString &toNote, const QString &label, const QString &slug) const;
     /**
      * The notes of @p notebook other than @p exclude, matching @p filter (title
      * or path): [{title, path, location, icon, isEmoji}], by title, at most @p max.

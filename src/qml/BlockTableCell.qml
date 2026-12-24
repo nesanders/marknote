@@ -69,12 +69,13 @@ Item {
         }
     }
 
-    readonly property string reviewedHtml: ReviewHelper.hasMarkers(root.html ?? "")
-              ? ReviewHelper.renderHtml(root.html, root.model ? (root.model.resolvedComments ?? []) : [],
+    readonly property string coloredHtml: ColorHelper.renderHtml(root.html ?? "", Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark)
+    readonly property string reviewedHtml: ReviewHelper.hasMarkers(root.coloredHtml)
+              ? ReviewHelper.renderHtml(root.coloredHtml, root.model ? (root.model.resolvedComments ?? []) : [],
                                         Kirigami.Theme.positiveTextColor.toString(),
                                         Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.neutralTextColor.r, Kirigami.Theme.neutralTextColor.g, Kirigami.Theme.neutralTextColor.b, 0.35)).toString(),
                                        Kirigami.Theme.negativeTextColor.toString()) // deletions red, insertions green
-              : (root.html ?? "")
+              : root.coloredHtml
     // Links to notes as page chips (docs/pages.md), as in text blocks.
     readonly property string notePath: NavigationController.noteFullPath.toString()
     readonly property string chippedHtml: root.reviewedHtml.indexOf(".md") === -1 ? root.reviewedHtml
@@ -209,6 +210,26 @@ Item {
             }
         }
 
+        // Review markers and the tags of colors are hidden here too.
+        HiddenSyntax {
+            id: hiddenSyntax
+            field: textEdit
+        }
+        /// Colors what is selected, or the word at the caret (BlockView.colorText).
+        function colorText(look: var): void {
+            const now = ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+            const r = ColorHelper.paint(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, ColorHelper.choose(look, now));
+            if (r.text !== textEdit.text) {
+                flushTimer();
+                textEdit.text = r.text;
+                textEdit.select(r.from, r.to);
+                flushTimer();
+            }
+        }
+        function lookNow(): var {
+            return ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+        }
+
         property bool isProgrammaticUpdate: false
 
         function flushTimer() {
@@ -312,7 +333,7 @@ Item {
                 return;
             }
 
-            if (textEdit.handleSuggesting(event)) {
+            if (textEdit.handleSuggesting(event) || hiddenSyntax.handle(event, !EditorActions.suggesting && !EditorActions.viewing)) {
                 event.accepted = true;
                 return;
             }
@@ -338,6 +359,7 @@ Item {
 
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 if (event.modifiers & Qt.ShiftModifier) {
+                    event.accepted = true; // (a cell is one line in Markdown)
                     return;
                 }
 
@@ -377,10 +399,10 @@ Item {
                 return;
             }
 
-            if (event.key === Qt.Key_Left && textEdit.cursorPosition === 0) {
+            if (event.key === Qt.Key_Left && (textEdit.cursorPosition === 0 || (hiddenSyntax.any && hiddenSyntax.atEdge(false)))) {
                 CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
                 event.accepted = true;
-            } else if (event.key === Qt.Key_Right && textEdit.cursorPosition === textEdit.text.length) {
+            } else if (event.key === Qt.Key_Right && (textEdit.cursorPosition === textEdit.text.length || (hiddenSyntax.any && hiddenSyntax.atEdge(true)))) {
                 CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
                 event.accepted = true;
             } else if (event.key === Qt.Key_Up) {
@@ -448,7 +470,7 @@ Item {
 
     Component.onCompleted: {
         Qt.callLater(() => {
-            if (typeof root === "undefined" || !root) {
+            if (typeof root === "undefined" || typeof root?.focused !== "function") {
                 return; // (the cell went meanwhile)
             }
             if (root.focused()) {

@@ -9,6 +9,7 @@
 // the same fixtures (src/autotests/data/review.json).
 
 import { stringify } from './database.js';
+import { colorMarks, tagAt, withoutColors, withoutEmpty } from './colors.js';
 
 const DATA_RE = /^<!-- marknote-review (\{.*\}) -->\r?$/;
 const ID_RE = /^\{#([A-Za-z0-9_-]{1,64})\}/;
@@ -159,8 +160,27 @@ export function parseMarks(text) {
     return out;
 }
 
-/** The text with markers taken out: insertions and anchors keep their text, deletions too (the text as it reads with both). */
+/**
+ * What is hidden in a text being edited, as in parseMarks: its markers, and the tags of
+ * its colours ({type: 'color', …}, docs/colors.md), which edits keep whole as well.
+ */
+export function editMarks(text) {
+    const colors = colorMarks(text);
+    return colors.length ? [...parseMarks(text), ...colors].sort((a, b) => a.start - b.start || b.end - a.end) : parseMarks(text);
+}
+
+/** [from, to) for the clipboard: without the syntax of markers and colours that are only partly in it. */
+export function copyText(text, from, to) {
+    const cuts = editMarks(text).filter((m) => m.start < from || m.end > to)
+        .flatMap((m) => [[m.start, m.from], [m.to, m.end]]).filter(([a, b]) => a < to && b > from).sort((x, y) => y[0] - x[0]);
+    let out = text.slice(from, to);
+    for (const [a, b] of cuts) out = out.slice(0, Math.max(0, a - from)) + out.slice(Math.min(b, to) - from);
+    return out;
+}
+
+/** The text with markers and colours taken out: insertions and anchors keep their text, deletions too (the text as it reads with both). */
 export function plain(s) {
+    s = withoutColors(s);
     let out = '';
     let at = 0;
     for (const m of scanLine(s).marks) {
@@ -278,6 +298,13 @@ export function wrapAnchor(body, from, to, id) {
                 changed = true;
             }
         }
+        // (A coloured span is in the anchor, or the anchor in its text.)
+        for (const m of colorMarks(body)) {
+            if (!overlaps(from, to, m.start, m.end) || (from <= m.start && to >= m.end) || (from >= m.from && to <= m.to)) continue;
+            from = Math.min(from, m.start);
+            to = Math.max(to, m.end);
+            changed = true;
+        }
     }
     const inner = body.slice(from, to);
     return { body: body.slice(0, from) + '{==' + inner + '==}{#' + id + '}' + body.slice(to), inner };
@@ -342,7 +369,21 @@ export function wrapSuggestion(body, from, to, insert, id) {
         return null;
     }
     const tag = `{#${id}}`;
-    return body.slice(0, from) + (old ? `{--${old}--}${tag}` : '') + (insert ? `{++${insert}++}${tag}` : '') + body.slice(to);
+    // Not the tags of a coloured span that is only partly deleted.
+    const cuts = [];
+    for (const m of colorMarks(body)) {
+        if (from <= m.start && to >= m.end && from < to) continue;
+        for (const [a, b] of [[m.start, m.from], [m.to, m.end]]) if (overlaps(from, to, a, b) || (from === to && a < from && from < b)) cuts.push([a, b]);
+    }
+    let out = body.slice(0, from);
+    let at = from;
+    for (const [a, b] of cuts.sort((x, y) => x[0] - y[0])) {
+        if (a > at) out += `{--${body.slice(at, a)}--}${tag}`;
+        out += body.slice(Math.max(a, from), b);
+        at = Math.max(b, at);
+    }
+    if (at < to) out += `{--${body.slice(at, to)}--}${tag}`;
+    return out + (insert ? `{++${insert}++}${tag}` : '') + body.slice(Math.max(at, to));
 }
 
 function suggest(body, data, op) {
@@ -377,6 +418,7 @@ function resolve(body, data, accept, ref = null, quiet = false) {
     edits.sort((a, b) => b.start - a.start);
     let out = body;
     for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+    out = withoutEmpty(out);
     const suggestions = { ...data.suggestions };
     let d = data;
     const sent = new Set();
@@ -475,8 +517,9 @@ export function overview(text) {
             sseen.set(m.ref, s);
             suggestions.push(s);
         }
-        if (m.type === 'delete') s.deleted += (s.deleted ? ' … ' : '') + m.text;
-        else s.inserted += (s.inserted ? ' … ' : '') + m.text;
+        const shown = withoutColors(m.text);
+        if (m.type === 'delete') s.deleted += (s.deleted ? ' … ' : '') + shown;
+        else s.inserted += (s.inserted ? ' … ' : '') + shown;
     }
     return { comments, suggestions };
 }
@@ -606,6 +649,9 @@ export function suggestEdit(text, from, to, insert, opts) {
         return { text: t, cursor: cur };
     }
     const marks = parseMarks(body);
+    const colors = colorMarks(body);
+    /** The coloured span whose tags p is in. */
+    const tagged = (p) => colors.find((m) => (p >= m.start && p < m.from) || (p >= m.to && p < m.end));
     const own = (m) => m.type !== 'comment' && m.id && (data.suggestions?.[m.id]?.author ?? '') === author;
     const ls = lines(body);
     const lineOf = (p) => ls.find((l) => p >= l.start && p <= l.end);
@@ -623,6 +669,7 @@ export function suggestEdit(text, from, to, insert, opts) {
         const ch = body[p];
         if (ch === '\n' || ch === '\r') return 'keep';
         const m = suggestionAtPos(p);
+        if (tagged(p)) return 'keep';
         if (m) {
             if (p < m.from || p >= m.to) return 'keep'; // syntax
             if (m.type === 'insert' && own(m)) return 'drop';
@@ -637,15 +684,17 @@ export function suggestEdit(text, from, to, insert, opts) {
     // deletion: skip over it to the next character that can be deleted.
     if (!insert && to - from === 1) {
         for (let guard = 0; guard < 200 && kind(from) === 'keep' && body[from] !== '\n' && body[from] !== '\r'; ++guard) {
-            const m = suggestionAtPos(from) ?? marks.find((x) => x.type === 'comment' && from >= x.start && from < x.end);
+            const sugg = suggestionAtPos(from);
+            const m = (sugg?.type === 'insert' && own(sugg) ? tagged(from) : null) ?? sugg ?? tagged(from) ?? marks.find((x) => x.type === 'comment' && from >= x.start && from < x.end);
             if (!m) break;
+            const around = m.type === 'comment' || m.type === 'color'; // what is in it can be deleted
             if (opts.dir === 'forward') {
                 // past the end of the marker (or of the comment syntax we are in)
-                const stop = m.type === 'comment' ? (from < m.from ? m.from : m.end) : m.end;
+                const stop = around ? (from < m.from ? m.from : m.end) : m.end;
                 if (stop >= body.length || body[stop] === '\n') return null;
                 from = stop;
             } else {
-                const stop = m.type === 'comment' ? (from >= m.to ? m.to : m.start) : m.start;
+                const stop = around ? (from >= m.to ? m.to : m.start) : m.start;
                 if (stop <= 0 || body[stop - 1] === '\n') return null;
                 from = stop - 1;
             }
@@ -671,6 +720,8 @@ export function suggestEdit(text, from, to, insert, opts) {
     let at = edits.some((e) => e.wrap) || from === to ? (from === to ? from : to) : from;
     let insertEdit = null;
     if (insert) {
+        const tag = colors.find((x) => (at > x.start && at < x.from) || (at > x.to && at < x.end));
+        if (tag) at = at < tag.from ? tag.from : tag.end;
         const m = marks.find((x) => x.type !== 'comment' && at > x.start && at < x.end) ?? marks.find((x) => x.type === 'insert' && own(x) && at === x.end);
         let mode = 'new';
         if (m && m.type === 'insert' && own(m) && at >= m.from && at <= m.to) mode = 'inside';
@@ -717,6 +768,7 @@ export function suggestEdit(text, from, to, insert, opts) {
     edits.sort((a, b) => b.start - a.start || b.end - a.end);
     let out = body;
     for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+    if (colors.length) out = tidied(out);
     let d = data;
     if (out.includes(`{#${id}}`) && !d.suggestions?.[id]) d = { ...d, suggestions: { ...d.suggestions, [id]: { author, time: opts.time ?? now() } } };
     out = mergeOwn(out, d, author, id);
@@ -726,6 +778,16 @@ export function suggestEdit(text, from, to, insert, opts) {
     return { text: result, cursor: cursor < 0 ? from : cursor };
 }
 
+/** Without the coloured spans, and the insertions around them, that have nothing in them now (but the caret, which stays). */
+function tidied(text) {
+    for (;;) {
+        const out = text.replace(new RegExp(`<span[^<>]*>(${CURSOR}?)</span[ \\t]*>`, 'gi'), (all, caret) => (tagAt(all, 0) ? caret : all))
+            .replace(new RegExp(`\\{\\+\\+(${CURSOR}?)\\+\\+\\}(?:\\{#[A-Za-z0-9_-]{1,64}\\})?`, 'g'), '$1');
+        if (out === text) return out;
+        text = out;
+    }
+}
+
 /**
  * Where a line break typed at pos goes so that no marker spans it (markers are
  * one line): a marker it falls inside is closed before it and reopened after
@@ -733,12 +795,19 @@ export function suggestEdit(text, from, to, insert, opts) {
  * break moves outside the marker. Returns {text, at}.
  */
 export function lineBreakAt(body, pos) {
+    const { text, at } = splitAt(body, pos);
+    return { text, at };
+}
+
+/** lineBreakAt, with how much is reopened after the break. */
+function splitAt(body, pos) {
     let t = body;
+    let opened = 0;
     pos = Math.max(0, Math.min(pos, t.length));
     for (let guard = 0; guard < 20; ++guard) {
         // The innermost marker around pos (a suggestion inside an anchor first).
         let m = null;
-        for (const x of parseMarks(t)) {
+        for (const x of editMarks(t)) {
             if (x.start < pos && pos < x.end && (!m || x.end - x.start < m.end - m.start)) m = x;
         }
         if (!m) break;
@@ -748,9 +817,10 @@ export function lineBreakAt(body, pos) {
             const close = t.slice(m.to, m.end);
             t = t.slice(0, pos) + close + t.slice(m.start, m.from) + t.slice(pos);
             pos += close.length;
+            opened += m.from - m.start;
         }
     }
-    return { text: t, at: pos };
+    return { text: t, at: pos, opened };
 }
 
 /** Merges adjacent markers of the same kind by the same author (the later one into the earlier). */
@@ -797,7 +867,7 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
     const { body, data } = split(text);
     if (from > to) [from, to] = [to, from];
     if (to > body.length) return null;
-    const marks = parseMarks(body);
+    const marks = editMarks(body);
     const syntaxOf = (p) => marks.find((m) => (p >= m.start && p < m.from) || (p >= m.to && p < m.end)) ?? null;
     if (insert && from < to) {
         // Only syntax selected: nothing people see is replaced.
@@ -807,15 +877,17 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
     }
     if (insert.includes('\n')) {
         const parts = insert.replace(/\r/g, '').split('\n');
-        let r = directEdit(text, from, to, parts[0], dir);
+        // ("  \n" is a line break only when the blanks are the last of their line: after what is closed there.)
+        const blanks = parts.map((p, i) => (i < parts.length - 1 ? / *$/.exec(p)[0] : ''));
+        const typed = parts.map((p, i) => p.slice(0, p.length - blanks[i].length));
+        let r = directEdit(text, from, to, typed[0], dir);
         for (let i = 1; i < parts.length; ++i) {
             const s = split(r.text);
             // A break inside markers' text reopens them on the next line: go on in there.
-            const reopened = parseMarks(s.body).filter((m) => m.from < r.cursor && r.cursor < m.to).reduce((n, m) => n + (m.from - m.start), 0);
-            const br = lineBreakAt(s.body, r.cursor);
-            const t = join(br.text.slice(0, br.at) + '\n' + br.text.slice(br.at), s.data);
-            const next = br.at + 1 + reopened;
-            r = parts[i] ? directEdit(t, next, next, parts[i], dir) : { text: t, cursor: next };
+            const br = splitAt(s.body, r.cursor);
+            const t = join(br.text.slice(0, br.at) + blanks[i - 1] + '\n' + br.text.slice(br.at), s.data);
+            const next = br.at + blanks[i - 1].length + 1 + br.opened;
+            r = typed[i] ? directEdit(t, next, next, typed[i], dir) : { text: t, cursor: next };
             if (!r) return null;
         }
         return r;
@@ -845,6 +917,8 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
         let empty = true;
         for (let p = m.from; p < m.to && empty; ++p) if (!del.has(p)) empty = false;
         if (!empty) continue;
+        // (What is typed over all of a coloured text has its colour.)
+        if (insert && m.type === 'color' && from >= m.start && to <= m.end) continue;
         for (let p = m.start; p < m.end; ++p) del.add(p);
     }
     // The insertion goes where the first deleted character was.

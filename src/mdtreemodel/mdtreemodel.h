@@ -80,6 +80,10 @@ public:
     void moveItems(TreeItem *sourceParent, int sourceRow, int count, TreeItem *destinationParent, int destinationChild);
     TreeItem *takeItem(TreeItem *parent, int row);
     QList<TreeItem *> takeItems(TreeItem *parent, int row, int count);
+    /// The number of the first item of a numbered list; -1 for anything else.
+    static int firstNumber(TreeItem *list);
+    /// Numbers the items of a numbered list from @p first (firstNumber() before a change) on.
+    void numberList(TreeItem *list, int first);
     void updateListNumbers(TreeItem *list, bool reset = false);
 
     /// Puts @p item in the place of the document's item of @p block, which holds the same blocks (a quote that becomes a callout).

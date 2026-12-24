@@ -15,6 +15,12 @@ public:
     ParseBlockCommand(TreeItem *block, const QString &text, MDTreeModel *model, QUndoCommand *parent = nullptr);
     ~ParseBlockCommand();
 
+    /// The block was not being edited (a picture): the caret does not go there when this is undone.
+    void leaveCaret()
+    {
+        m_caret = false;
+    }
+
     void undo() override;
     void redo() override;
 
@@ -37,6 +43,7 @@ private:
     QList<TreeItem *> m_newBlocks;
     /// The text stays text (or a heading one): its block gets what was parsed, instead of a new one in its place.
     bool m_inPlace = false;
+    bool m_caret = true;
     bool m_firstTime = true;
 };
 

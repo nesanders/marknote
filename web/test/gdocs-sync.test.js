@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { numbered, replay } from './gdocs-cases.js';
+import { COLORED, numbered, replay, textCase } from './gdocs-cases.js';
+import { withoutColors } from '../src/colors.js';
 import { FakeDocs } from '../src/gdocs/fakedocs.js';
 import { publish, syncNote, linkOf, unlink, rebaseResult } from '../src/gdocs/sync.js';
 import { readDoc } from '../src/gdocs/docmodel.js';
@@ -552,13 +553,33 @@ test('random paragraphs, blank lines and suggestions on both sides converge', as
 });
 
 test('recorded cases, shared with the desktop app', async () => {
-    for (const file of ['gdocs.json', 'gdocs-callouts.json']) {
+    for (const file of ['gdocs.json', 'gdocs-callouts.json', 'gdocs-colors.json']) {
         const cases = JSON.parse(readFileSync(new URL(`../../src/autotests/data/${file}`, import.meta.url)));
         for (const [i, c] of cases.entries()) {
             let n = 0;
             await replay(c, ({ sync }, note, doc) => assert.deepEqual([note, doc], sync, `${file}, case ${i}, sync ${++n}`));
         }
     }
+});
+
+test('colors stay in the note, and their tags are never in the Doc', async () => {
+    for (let round = 101; round <= 160; ++round) {
+        const { end } = await textCase(round, COLORED);
+        assert.doesNotMatch(end.doc, /[<>]|span/, `round ${round}`);
+        assert.doesNotMatch(withoutColors(end.note), /<\/?span/, `round ${round}`);
+    }
+});
+
+test('replacing all of a colored text in the Doc, and a line break in one', async () => {
+    const { api, docId, text } = await setup('a <span style="color:red">red</span> b <span style="color:blue">one two</span> c\n');
+    await api.as('Ben', () => api.batchUpdate(docId, [
+        { insertText: { location: { index: api.indexOf(docId, ' two') }, text: '\n' } },
+        { deleteContentRange: { range: { startIndex: 3, endIndex: 6 } } },
+        { insertText: { location: { index: 3 }, text: 'new' } },
+    ]));
+    const t = await settle(text, api);
+    assert.equal(bodyOf(t), 'a new b <span style="color:blue">one</span>\n\n<span style="color:blue"> two</span> c\n');
+    assert.equal(api.text(docId), 'a new b one\n two c\n');
 });
 
 test('a paragraph typed under a heading or a title in the Doc is not one with the text below it', async () => {

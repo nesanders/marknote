@@ -39,6 +39,10 @@ void MoveBlockCommand::redo()
     if (!m_isValid)
         return;
 
+    // A numbered list begins with the same number after a move.
+    m_oldFirstNumber = MDTreeModel::firstNumber(m_oldParent);
+    m_targetFirstNumber = MDTreeModel::firstNumber(m_targetParent);
+
     TreeItem *current = m_oldParent;
     TreeItem *topEmptyAncestor = nullptr;
 
@@ -105,14 +109,13 @@ void MoveBlockCommand::redo()
     m_model->insertItem(m_targetParent, actualTargetIndex, itemToInsert);
 
     if (m_oldParent->type() == MDOptions::ElementType::List && !topEmptyAncestor) {
-        m_model->updateListNumbers(m_oldParent, false);
+        m_model->numberList(m_oldParent, m_oldFirstNumber);
     } else if (topEmptyAncestor && m_removedEmptySubtreeParent && m_removedEmptySubtreeParent->type() == MDOptions::ElementType::List) {
         m_model->updateListNumbers(m_removedEmptySubtreeParent, false);
     }
 
     if (m_targetParent->type() == MDOptions::ElementType::List) {
-        bool shouldResetList = actualTargetIndex == 0;
-        m_model->updateListNumbers(m_targetParent, shouldResetList);
+        m_model->numberList(m_targetParent, m_targetFirstNumber);
     }
 }
 
@@ -145,12 +148,12 @@ void MoveBlockCommand::undo()
     }
 
     if (m_oldParent->type() == MDOptions::ElementType::List) {
-        m_model->updateListNumbers(m_oldParent, false);
+        m_model->numberList(m_oldParent, m_oldFirstNumber);
     } else if (m_removedEmptySubtreeParent && m_removedEmptySubtreeParent->type() == MDOptions::ElementType::List) {
         m_model->updateListNumbers(m_removedEmptySubtreeParent, false);
     }
 
     if (m_targetParent->type() == MDOptions::ElementType::List) {
-        m_model->updateListNumbers(m_targetParent, false);
+        m_model->numberList(m_targetParent, m_targetFirstNumber);
     }
 }

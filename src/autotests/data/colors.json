@@ -1,0 +1,1123 @@
+{
+ "paint": [
+  {
+   "name": "a word",
+   "text": "one two three",
+   "from": 4,
+   "to": 7,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "one <span style=\"color:red\">two</span> three",
+    "from": 28,
+    "to": 31
+   }
+  },
+  {
+   "name": "the word at the caret",
+   "text": "one two three",
+   "from": 6,
+   "to": 6,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "one <span style=\"color:red\">two</span> three",
+    "from": 30,
+    "to": 30
+   }
+  },
+  {
+   "name": "the word before the caret",
+   "text": "one two three",
+   "from": 7,
+   "to": 7,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "one <span style=\"color:red\">two</span> three",
+    "from": 31,
+    "to": 31
+   }
+  },
+  {
+   "name": "no word at the caret",
+   "text": "one  three",
+   "from": 4,
+   "to": 4,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "one  three",
+    "from": 4,
+    "to": 4
+   }
+  },
+  {
+   "name": "highlight",
+   "text": "one two three",
+   "from": 4,
+   "to": 7,
+   "how": {
+    "back": "yellow"
+   },
+   "expected": {
+    "text": "one <span style=\"background-color:yellow\">two</span> three",
+    "from": 42,
+    "to": 45
+   }
+  },
+  {
+   "name": "both in one tag",
+   "text": "one <span style=\"color:red\">two</span> three",
+   "from": 28,
+   "to": 31,
+   "how": {
+    "back": "yellow"
+   },
+   "expected": {
+    "text": "one <span style=\"color:red;background-color:yellow\">two</span> three",
+    "from": 52,
+    "to": 55
+   }
+  },
+  {
+   "name": "part of a colour highlighted",
+   "text": "<span style=\"color:red\">one two three</span>",
+   "from": 28,
+   "to": 31,
+   "how": {
+    "back": "yellow"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one </span><span style=\"color:red;background-color:yellow\">two</span><span style=\"color:red\"> three</span>",
+    "from": 83,
+    "to": 86
+   }
+  },
+  {
+   "name": "another colour",
+   "text": "one <span style=\"color:red\">two</span> three",
+   "from": 28,
+   "to": 31,
+   "how": {
+    "color": "blue"
+   },
+   "expected": {
+    "text": "one <span style=\"color:royalblue\">two</span> three",
+    "from": 34,
+    "to": 37
+   }
+  },
+  {
+   "name": "no colour",
+   "text": "one <span style=\"color:red\">two</span> three",
+   "from": 28,
+   "to": 31,
+   "how": {
+    "color": ""
+   },
+   "expected": {
+    "text": "one two three",
+    "from": 4,
+    "to": 7
+   }
+  },
+  {
+   "name": "no colour for part",
+   "text": "<span style=\"color:red\">one two three</span>",
+   "from": 28,
+   "to": 31,
+   "how": {
+    "color": ""
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one </span>two<span style=\"color:red\"> three</span>",
+    "from": 35,
+    "to": 38
+   }
+  },
+  {
+   "name": "no colour at the caret",
+   "text": "one <span style=\"color:red\">two</span>",
+   "from": 30,
+   "to": 30,
+   "how": {
+    "color": ""
+   },
+   "expected": {
+    "text": "one two",
+    "from": 6,
+    "to": 6
+   }
+  },
+  {
+   "name": "the highlight stays",
+   "text": "<span style=\"color:red;background-color:yellow\">two</span>",
+   "from": 48,
+   "to": 51,
+   "how": {
+    "color": ""
+   },
+   "expected": {
+    "text": "<span style=\"background-color:yellow\">two</span>",
+    "from": 38,
+    "to": 41
+   }
+  },
+  {
+   "name": "neither is left",
+   "text": "<span style=\"background-color:yellow\">two</span>",
+   "from": 38,
+   "to": 41,
+   "how": {
+    "back": ""
+   },
+   "expected": {
+    "text": "two",
+    "from": 0,
+    "to": 3
+   }
+  },
+  {
+   "name": "both at once",
+   "text": "<span style=\"color:red;background-color:yellow\">two</span>",
+   "from": 48,
+   "to": 51,
+   "how": {
+    "color": "",
+    "back": ""
+   },
+   "expected": {
+    "text": "two",
+    "from": 0,
+    "to": 3
+   }
+  },
+  {
+   "name": "side by side become one",
+   "text": "<span style=\"color:red\">one</span> two",
+   "from": 34,
+   "to": 38,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one two</span>",
+    "from": 27,
+    "to": 31
+   }
+  },
+  {
+   "name": "across two colours",
+   "text": "<span style=\"color:red\">one</span> and <span style=\"color:royalblue\">two</span>",
+   "from": 25,
+   "to": 71,
+   "how": {
+    "color": "green"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">o</span><span style=\"color:seagreen\">ne and tw</span><span style=\"color:royalblue\">o</span>",
+    "from": 61,
+    "to": 70
+   }
+  },
+  {
+   "name": "one in the other",
+   "text": "<span style=\"color:red\">a <span style=\"background-color:yellow\">b</span> c</span>",
+   "from": 64,
+   "to": 65,
+   "how": {
+    "color": "blue"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a </span><span style=\"color:royalblue;background-color:yellow\">b</span><span style=\"color:red\"> c</span>",
+    "from": 87,
+    "to": 88
+   }
+  },
+  {
+   "name": "written by hand stays",
+   "text": "<span style=\"color:crimson\">a</span> b",
+   "from": 37,
+   "to": 38,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:crimson\">a</span> <span style=\"color:red\">b</span>",
+    "from": 61,
+    "to": 62
+   }
+  },
+  {
+   "name": "not ours stays",
+   "text": "<span class=\"x\">a</span> b",
+   "from": 25,
+   "to": 26,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span class=\"x\">a</span> <span style=\"color:red\">b</span>",
+    "from": 49,
+    "to": 50
+   }
+  },
+  {
+   "name": "several paragraphs",
+   "text": "one\n\ntwo\n\nthree",
+   "from": 1,
+   "to": 12,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "o<span style=\"color:red\">ne</span>\n\n<span style=\"color:red\">two</span>\n\n<span style=\"color:red\">th</span>ree",
+    "from": 25,
+    "to": 98
+   }
+  },
+  {
+   "name": "lines of a paragraph",
+   "text": "one\ntwo",
+   "from": 0,
+   "to": 7,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one</span>\n<span style=\"color:red\">two</span>",
+    "from": 24,
+    "to": 62
+   }
+  },
+  {
+   "name": "Windows line ends",
+   "text": "one\r\ntwo\r\n",
+   "from": 0,
+   "to": 8,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one</span>\r\n<span style=\"color:red\">two</span>\r\n",
+    "from": 24,
+    "to": 63
+   }
+  },
+  {
+   "name": "list items",
+   "text": "- one\n- two\n  1. three",
+   "from": 0,
+   "to": 22,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "- <span style=\"color:red\">one</span>\n- <span style=\"color:red\">two</span>\n  1. <span style=\"color:red\">three</span>",
+    "from": 26,
+    "to": 108
+   }
+  },
+  {
+   "name": "checklist",
+   "text": "- [ ] one\n- [x] two",
+   "from": 0,
+   "to": 19,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "- [ ] <span style=\"color:red\">one</span>\n- [x] <span style=\"color:red\">two</span>",
+    "from": 30,
+    "to": 74
+   }
+  },
+  {
+   "name": "to-do with dates",
+   "text": "- [ ] one two 📅 2026-12-01 ^a3f9",
+   "from": 0,
+   "to": 33,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "- [ ] <span style=\"color:red\">one two</span> 📅 2026-12-01 ^a3f9",
+    "from": 30,
+    "to": 37
+   }
+  },
+  {
+   "name": "heading",
+   "text": "## One two ##",
+   "from": 0,
+   "to": 13,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "## <span style=\"color:red\">One two</span> ##",
+    "from": 27,
+    "to": 34
+   }
+  },
+  {
+   "name": "heading with a line under it",
+   "text": "One\n===",
+   "from": 0,
+   "to": 7,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">One</span>\n===",
+    "from": 24,
+    "to": 27
+   }
+  },
+  {
+   "name": "quote",
+   "text": "> one\n> two",
+   "from": 0,
+   "to": 11,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "> <span style=\"color:red\">one</span>\n> <span style=\"color:red\">two</span>",
+    "from": 26,
+    "to": 66
+   }
+  },
+  {
+   "name": "callout",
+   "text": "> [!NOTE] Title\n> text",
+   "from": 0,
+   "to": 22,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "> [!NOTE] <span style=\"color:red\">Title</span>\n> <span style=\"color:red\">text</span>",
+    "from": 34,
+    "to": 77
+   }
+  },
+  {
+   "name": "toggle with a heading",
+   "text": "> [!toggle]- ## Title",
+   "from": 0,
+   "to": 21,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "> [!toggle]- ## <span style=\"color:red\">Title</span>",
+    "from": 40,
+    "to": 45
+   }
+  },
+  {
+   "name": "table",
+   "text": "| a | b\\|c |\n|---|---|\n| d |  |",
+   "from": 0,
+   "to": 31,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "| <span style=\"color:red\">a</span> | <span style=\"color:red\">b\\|c</span> |\n|---|---|\n| <span style=\"color:red\">d</span> |  |",
+    "from": 26,
+    "to": 112
+   }
+  },
+  {
+   "name": "table without bars at the sides",
+   "text": "a | b\n--- | ---\nc | d",
+   "from": 0,
+   "to": 21,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span> | <span style=\"color:red\">b</span>\n--- | ---\n<span style=\"color:red\">c</span> | <span style=\"color:red\">d</span>",
+    "from": 24,
+    "to": 138
+   }
+  },
+  {
+   "name": "a bar in a text",
+   "text": "a | b",
+   "from": 0,
+   "to": 5,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a | b</span>",
+    "from": 24,
+    "to": 29
+   }
+  },
+  {
+   "name": "code block",
+   "text": "a\n```\nb\n```\nc",
+   "from": 0,
+   "to": 13,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>\n```\nb\n```\n<span style=\"color:red\">c</span>",
+    "from": 24,
+    "to": 68
+   }
+  },
+  {
+   "name": "rule and comment",
+   "text": "a\n\n---\n\n<!-- b -->\n\nc",
+   "from": 0,
+   "to": 21,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>\n\n---\n\n<!-- b -->\n\n<span style=\"color:red\">c</span>",
+    "from": 24,
+    "to": 76
+   }
+  },
+  {
+   "name": "database",
+   "text": "a\n\n<!-- marknote-db {} -->\n| A |\n| --- |\n| x |\n\nb",
+   "from": 0,
+   "to": 49,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>\n\n<!-- marknote-db {} -->\n| A |\n| --- |\n| x |\n\n<span style=\"color:red\">b</span>",
+    "from": 24,
+    "to": 104
+   }
+  },
+  {
+   "name": "formula block",
+   "text": "a\n\n$$\nx\n$$\n\nb",
+   "from": 0,
+   "to": 13,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>\n\n$$\nx\n$$\n\n<span style=\"color:red\">b</span>",
+    "from": 24,
+    "to": 68
+   }
+  },
+  {
+   "name": "file",
+   "text": "a\n\n[📎 b.pdf](b.pdf)",
+   "from": 0,
+   "to": 20,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>\n\n[📎 b.pdf](b.pdf)",
+    "from": 24,
+    "to": 25
+   }
+  },
+  {
+   "name": "all of a bold text",
+   "text": "a **b c** d",
+   "from": 2,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">**b c**</span> d",
+    "from": 28,
+    "to": 31
+   }
+  },
+  {
+   "name": "in a bold text",
+   "text": "**one two three**",
+   "from": 6,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "**one <span style=\"color:red\">two</span> three**",
+    "from": 30,
+    "to": 33
+   }
+  },
+  {
+   "name": "into a bold text",
+   "text": "one **two** three",
+   "from": 1,
+   "to": 8,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "o<span style=\"color:red\">ne </span>**<span style=\"color:red\">tw</span>o** three",
+    "from": 25,
+    "to": 63
+   }
+  },
+  {
+   "name": "out of a bold text",
+   "text": "**one two** three",
+   "from": 6,
+   "to": 17,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "**one <span style=\"color:red\">two</span>**<span style=\"color:red\"> three</span>",
+    "from": 30,
+    "to": 72
+   }
+  },
+  {
+   "name": "bold in italic",
+   "text": "*a **b** c*",
+   "from": 0,
+   "to": 11,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">*a **b** c*</span>",
+    "from": 25,
+    "to": 34
+   }
+  },
+  {
+   "name": "bold and italic",
+   "text": "***a b***",
+   "from": 3,
+   "to": 4,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "***<span style=\"color:red\">a</span> b***",
+    "from": 27,
+    "to": 28
+   }
+  },
+  {
+   "name": "bold in the middle of a word",
+   "text": "un**believ**able",
+   "from": 4,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "un<span style=\"color:red\">**believ**</span>able",
+    "from": 28,
+    "to": 33
+   }
+  },
+  {
+   "name": "struck out",
+   "text": "a ~~b~~ c",
+   "from": 2,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">~~b~~ c</span>",
+    "from": 28,
+    "to": 33
+   }
+  },
+  {
+   "name": "stars that are no marks",
+   "text": "2 * 3 * 4",
+   "from": 0,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">2 * 3 * 4</span>",
+    "from": 24,
+    "to": 33
+   }
+  },
+  {
+   "name": "code",
+   "text": "a `b` c",
+   "from": 2,
+   "to": 5,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">`b`</span> c",
+    "from": 26,
+    "to": 29
+   }
+  },
+  {
+   "name": "part of code",
+   "text": "a `bc` d",
+   "from": 4,
+   "to": 5,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">`bc`</span> d",
+    "from": 26,
+    "to": 30
+   }
+  },
+  {
+   "name": "link",
+   "text": "see [this one](https://a.b/c) now",
+   "from": 4,
+   "to": 33,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "see [<span style=\"color:red\">this one</span>](https://a.b/c)<span style=\"color:red\"> now</span>",
+    "from": 29,
+    "to": 88
+   }
+  },
+  {
+   "name": "part of a link",
+   "text": "[this one](a.md)",
+   "from": 3,
+   "to": 5,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "[th<span style=\"color:red\">is</span> one](a.md)",
+    "from": 27,
+    "to": 29
+   }
+  },
+  {
+   "name": "address",
+   "text": "a https://a.b/c d",
+   "from": 2,
+   "to": 15,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">https://a.b/c</span> d",
+    "from": 26,
+    "to": 39
+   }
+  },
+  {
+   "name": "part of an address",
+   "text": "a https://a.b/c d",
+   "from": 10,
+   "to": 13,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">https://a.b/c</span> d",
+    "from": 26,
+    "to": 39
+   }
+  },
+  {
+   "name": "picture",
+   "text": "a ![b](c.png) d",
+   "from": 0,
+   "to": 15,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a ![b](c.png) d</span>",
+    "from": 24,
+    "to": 39
+   }
+  },
+  {
+   "name": "formula",
+   "text": "a $x*y*z$ b",
+   "from": 2,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">$x*y*z$</span> b",
+    "from": 26,
+    "to": 33
+   }
+  },
+  {
+   "name": "escapes and entities",
+   "text": "a\\*b &amp; c",
+   "from": 0,
+   "to": 12,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a\\*b &amp; c</span>",
+    "from": 24,
+    "to": 36
+   }
+  },
+  {
+   "name": "part of an entity",
+   "text": "a &amp; b",
+   "from": 3,
+   "to": 5,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">&amp;</span> b",
+    "from": 26,
+    "to": 31
+   }
+  },
+  {
+   "name": "emoji",
+   "text": "a 👩‍💻 b",
+   "from": 2,
+   "to": 7,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a <span style=\"color:red\">👩‍💻</span> b",
+    "from": 26,
+    "to": 31
+   }
+  },
+  {
+   "name": "suggestion",
+   "text": "a {++b++}{#s1} c",
+   "from": 0,
+   "to": 16,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a </span>{++<span style=\"color:red\">b</span>++}{#s1}<span style=\"color:red\"> c</span>",
+    "from": 24,
+    "to": 102
+   }
+  },
+  {
+   "name": "comment",
+   "text": "a {==b c d==}{#c1} e",
+   "from": 7,
+   "to": 8,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "a {==b <span style=\"color:red\">c</span> d==}{#c1} e",
+    "from": 31,
+    "to": 32
+   }
+  },
+  {
+   "name": "bold on two lines",
+   "text": "**one\ntwo**",
+   "from": 0,
+   "to": 11,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "**<span style=\"color:red\">one</span>\n<span style=\"color:red\">two</span>**",
+    "from": 26,
+    "to": 64
+   }
+  },
+  {
+   "name": "a star of its own",
+   "text": "5* hotel\n\n*",
+   "from": 0,
+   "to": 8,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">5* hotel</span>\n\n*",
+    "from": 24,
+    "to": 32
+   }
+  },
+  {
+   "name": "an address at the end of a sentence",
+   "text": "see http://a.b/c.",
+   "from": 0,
+   "to": 17,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">see http://a.b/c.</span>",
+    "from": 24,
+    "to": 41
+   }
+  },
+  {
+   "name": "spaces at the end",
+   "text": "one  \ntwo",
+   "from": 0,
+   "to": 9,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">one</span>  \n<span style=\"color:red\">two</span>",
+    "from": 24,
+    "to": 64
+   }
+  },
+  {
+   "name": "nothing to colour",
+   "text": "- ",
+   "from": 0,
+   "to": 2,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "- ",
+    "from": 0,
+    "to": 2
+   }
+  },
+  {
+   "name": "the same again",
+   "text": "<span style=\"color:red\">a</span>",
+   "from": 24,
+   "to": 25,
+   "how": {
+    "color": "red"
+   },
+   "expected": {
+    "text": "<span style=\"color:red\">a</span>",
+    "from": 24,
+    "to": 25
+   }
+  }
+ ],
+ "marks": [
+  {
+   "name": "text colour",
+   "text": "a <span style=\"color:red\">b</span> c",
+   "expected": [
+    [
+     "b",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "any quotes, spaces and case",
+   "text": "<SPAN style='Color : Red ;'>b</SPAN >",
+   "expected": [
+    [
+     "b",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "highlight",
+   "text": "<span style=\"background:pink\">b</span>",
+   "expected": [
+    [
+     "b",
+     "",
+     "pink"
+    ]
+   ]
+  },
+  {
+   "name": "both",
+   "text": "<span style=\"color:navy; background-color:gold\">b</span>",
+   "expected": [
+    [
+     "b",
+     "navy",
+     "gold"
+    ]
+   ]
+  },
+  {
+   "name": "no colour of ours",
+   "text": "<span style=\"color:black\">b</span> <span style=\"color:#f00\">c</span> <span style=\"font-size:9px\">d</span> <span style=\"color:red;font-size:9px\">e</span>",
+   "expected": []
+  },
+  {
+   "name": "in one that is not ours",
+   "text": "<span class=\"x\">a <span style=\"color:red\">b</span> c</span>",
+   "expected": [
+    [
+     "b",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "not ours in it",
+   "text": "<span style=\"color:red\">a <span class=\"x\">b</span> c</span>",
+   "expected": [
+    [
+     "a <span class=\"x\">b</span> c",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "one in the other",
+   "text": "<span style=\"color:red\">a <span style=\"color:blue\">b</span></span>",
+   "expected": [
+    [
+     "a <span style=\"color:blue\">b</span>",
+     "red",
+     ""
+    ],
+    [
+     "b",
+     "blue",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "not closed",
+   "text": "<span style=\"color:red\">a",
+   "expected": []
+  },
+  {
+   "name": "not on one line",
+   "text": "<span style=\"color:red\">a\nb</span>",
+   "expected": []
+  },
+  {
+   "name": "in code",
+   "text": "`<span style=\"color:red\">a</span>` b",
+   "expected": []
+  },
+  {
+   "name": "in a code block",
+   "text": "```\n<span style=\"color:red\">a</span>\n```\n<span style=\"color:red\">b</span>",
+   "expected": [
+    [
+     "b",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "escaped",
+   "text": "\\<span style=\"color:red\">a</span>",
+   "expected": []
+  },
+  {
+   "name": "nothing in it",
+   "text": "<span style=\"color:red\"></span>",
+   "expected": [
+    [
+     "",
+     "red",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "with other marks",
+   "text": "**<span style=\"color:red\">{++a++}{#s1}</span>**",
+   "expected": [
+    [
+     "{++a++}{#s1}",
+     "red",
+     ""
+    ]
+   ]
+  }
+ ],
+ "colors": [
+  {
+   "name": "one",
+   "text": "<span style=\"color:red\">ab</span>",
+   "from": 25,
+   "to": 33,
+   "expected": {
+    "color": "red",
+    "back": ""
+   }
+  },
+  {
+   "name": "mixed",
+   "text": "a <span style=\"color:red\">b</span>",
+   "from": 0,
+   "to": 34,
+   "expected": {
+    "color": null,
+    "back": ""
+   }
+  },
+  {
+   "name": "caret",
+   "text": "a <span style=\"color:royalblue;background-color:pink\">b</span>",
+   "from": 55,
+   "to": 55,
+   "expected": {
+    "color": "blue",
+    "back": "pink"
+   }
+  },
+  {
+   "name": "none",
+   "text": "abc",
+   "from": 0,
+   "to": 3,
+   "expected": {
+    "color": "",
+    "back": ""
+   }
+  },
+  {
+   "name": "shown as the same",
+   "text": "<span style=\"color:navy\">a</span><span style=\"color:royalblue\">b</span>",
+   "from": 0,
+   "to": 71,
+   "expected": {
+    "color": "blue",
+    "back": ""
+   }
+  }
+ ]
+}

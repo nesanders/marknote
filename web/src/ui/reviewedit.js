@@ -5,10 +5,15 @@
 // deletions and comment anchors are coloured; their markers ({++ … ++}{#id})
 // are dimmed in the source view and hidden in live mode, where edits keep them
 // whole (directEditing). The review data line is hidden in live mode.
+//
+// Coloured text (docs/colors.md) is in here too: the tags around it are hidden and
+// kept whole in the same way.
 
 import { Annotation, Facet, RangeSet, StateField, EditorState, Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
+import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import * as Review from '../review.js';
+import { nameOf } from '../colors.js';
 
 const DATA_RE = /^<!-- marknote-review \{.*\} -->$/;
 
@@ -23,14 +28,25 @@ const content = {
     resolved: Decoration.mark({ class: 'cm-rv-anchor cm-rv-resolved' }),
 };
 
+const TAGS = /<span/i;
+/** Whether a text can have anything in it that is hidden here. */
+const hasMarks = (text) => text.includes('{') || TAGS.test(text);
+
+const colored = new Map(); // decorations, by their classes
+function coloredAs({ color, back }) {
+    const cls = [color && `md-text-${nameOf(color)}`, back && `md-back-${nameOf(back)}`].filter(Boolean).join(' ');
+    if (!colored.has(cls)) colored.set(cls, Decoration.mark({ class: cls }));
+    return colored.get(cls);
+}
+
 function build(state, live, hiddenOnly = false) {
     const text = state.doc.toString();
-    if (!text.includes('{') && !text.includes('marknote-review')) return Decoration.none;
+    if (!hasMarks(text) && !text.includes('marknote-review')) return Decoration.none;
     const always = live; // hidden in every mode, as in Google Docs (docs/review.md)
     const { data } = Review.readData(text);
     const out = [];
     const sel = state.selection.ranges;
-    for (const m of Review.parseMarks(text)) {
+    for (const m of Review.editMarks(text)) {
         const near = sel.some((r) => r.to >= m.start && r.from <= m.end);
         const deco = live && (!near || always) ? hidden : syntax;
         if (hiddenOnly) {
@@ -39,7 +55,7 @@ function build(state, live, hiddenOnly = false) {
         }
         const kind = m.type === 'comment' && m.id && data.comments?.[m.id]?.status === 'resolved' ? 'resolved' : m.type;
         out.push(deco.range(m.start, m.from));
-        out.push(content[kind].range(m.from, m.to));
+        if (m.from < m.to) out.push((content[kind] ?? coloredAs(m)).range(m.from, m.to));
         out.push(deco.range(m.to, m.end));
     }
     const { line } = Review.readData(text);
@@ -53,20 +69,61 @@ function build(state, live, hiddenOnly = false) {
     return Decoration.set(out, true);
 }
 
-/** The editor extension; `live` hides markers away from the cursor. */
-export function reviewMarks(live) {
+/** What is copied has no half of a marker, or of the tags of a color, in it. */
+const copying = EditorView.clipboardOutputFilter.of((text, state) => {
+    const { main, ranges } = state.selection;
+    if (ranges.length > 1 || main.empty || !/[{}<]/.test(text)) return text;
+    return Review.copyText(state.doc.toString(), main.from, main.to).replaceAll('\n', state.lineBreak);
+});
+
+/** Find (Ctrl+F) looks in the text people see, not in what is hidden. */
+const finding = EditorState.transactionFilter.of((tr) => {
+    if (!tr.effects.some((e) => e.is(setSearchQuery) && !e.value.test)) return tr;
+    let of = null; // the document the places are of
+    let syntax = [];
+    const test = (match, state, from, to) => {
+        if (state.doc !== of) {
+            of = state.doc;
+            const text = of.toString();
+            syntax = hasMarks(text) ? Review.editMarks(text).flatMap((m) => [[m.start, m.from], [m.to, m.end]]) : [];
+        }
+        return !syntax.some(([a, b]) => a < to && b > from);
+    };
+    const effects = tr.effects.map((e) => {
+        if (!e.is(setSearchQuery) || e.value.test) return e;
+        const { search, caseSensitive, literal, regexp, replace, wholeWord } = e.value;
+        return setSearchQuery.of(new SearchQuery({ search, caseSensitive, literal, regexp, replace, wholeWord, test }));
+    });
+    return { changes: tr.changes, selection: tr.selection, effects, scrollIntoView: tr.scrollIntoView };
+});
+
+/** There where markers are hidden. */
+const live = StateField.define({ create: () => true, update: (v) => v });
+
+/** The editor extension; `hide` hides markers away from the cursor. */
+export function reviewMarks(hide) {
     const field = StateField.define({
-        create: (state) => build(state, live),
-        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, live) : value),
+        create: (state) => build(state, hide),
+        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, hide) : value),
         provide: (f) => EditorView.decorations.from(f),
     });
     // The caret steps over hidden marker syntax.
     const atoms = StateField.define({
-        create: (state) => build(state, live, true),
-        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, live, true) : value),
+        create: (state) => build(state, hide, true),
+        update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, hide, true) : value),
         provide: (f) => EditorView.atomicRanges.of((view) => view.state.field(f) ?? RangeSet.empty),
     });
-    return live ? [field, atoms, directEditing] : [field, atoms];
+    return hide ? [field, atoms, directEditing, live, copying, finding] : [field, atoms];
+}
+
+/** Where the caret at pos is past what is hidden right beside it (dir: 1 after it, -1 before it); pos when nothing is. */
+export function pastHidden(state, pos, dir) {
+    if (!state.field(live, false)) return pos;
+    const line = state.doc.lineAt(pos);
+    if (!hasMarks(line.text)) return pos;
+    const syntax = Review.editMarks(state.doc.toString()).filter((m) => m.start >= line.from && m.end <= line.to).flatMap((m) => [[m.start, m.from], [m.to, m.end]]);
+    for (let next; (next = syntax.find(([a, b]) => a < b && (dir > 0 ? a <= pos && pos < b : a < pos && pos <= b)));) pos = next[dir > 0 ? 1 : 0];
+    return pos;
 }
 
 /** The marker (comment or suggestion) with this ref, for scrolling to it. */
@@ -132,7 +189,7 @@ function lineBreak(tr, who) {
 
 /** [from, to) without the parts of markers' syntax its ends are in (`++}{#s1}`…): never half of one. */
 function outOfSyntax(text, from, to) {
-    for (const m of Review.parseMarks(text)) {
+    for (const m of Review.editMarks(text)) {
         if (m.start < from && from < m.from) from = m.from;
         else if (m.to < from && from < m.end) from = m.end;
         if (m.start < to && to < m.from) to = m.start;
@@ -189,7 +246,7 @@ const directEditing = EditorState.transactionFilter.of((tr) => {
     if (!tr.docChanged || tr.annotation(fromSuggesting) || tr.startState.facet(suggestingOn)) return tr;
     if (!(tr.isUserEvent('input') || tr.isUserEvent('delete'))) return tr;
     const old = tr.startState.doc.toString();
-    if (!old.includes('{')) return tr;
+    if (!hasMarks(old)) return tr;
     const ranges = [];
     tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => ranges.push({ fromA, toA, text: inserted.toString() }));
     if (ranges.length !== 1) return tr;
