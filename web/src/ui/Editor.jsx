@@ -7,7 +7,7 @@ import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@c
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { indentWithTab, undo, redo, indentMore, indentLess } from '@codemirror/commands';
+import { indentWithTab, undo, redo, indentMore, indentLess, isolateHistory } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -31,6 +31,7 @@ import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
 import { reviewMarks, suggestingMode } from './reviewedit.js';
 import { strikethroughSyntax } from '../tildes.js';
+import { linesToJoin } from './joinlines.js';
 
 const markdownStyle = HighlightStyle.define([
     { tag: t.heading1, fontWeight: '600', fontSize: '1.875em' },
@@ -238,6 +239,11 @@ export const actions = {
         v.focus();
     },
     strike: (v) => wrap(v, '~~'),
+    joinLines: (v) => {
+        const changes = linesToJoin(v.state);
+        if (changes.length) v.dispatch({ changes, scrollIntoView: true, annotations: isolateHistory.of('full') });
+        v.focus();
+    },
     numbered: (v) => prefixLines(v, '1. '),
     undo: (v) => (undo(v), v.focus()),
     redo: (v) => (redo(v), v.focus()),

@@ -336,6 +336,15 @@ QtObject {
         onTriggered: root.editorPage()?.toggleCodeBlock()
     }
 
+    property Kirigami.Action joinLines: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Join Lines")
+        tooltip: KI18n.i18nc("@info:tooltip", "Make one line of the lines of the paragraph, or of those selected (text pasted from a PDF)")
+        icon.name: "format-justify-fill"
+        shortcut: "Ctrl+J"
+        enabled: root.canFormat
+        onTriggered: root.editorPage()?.joinLines()
+    }
+
     property Kirigami.Action moveBlockUp: Kirigami.Action {
         text: KI18n.i18nc("@action:inmenu", "Move Block Up")
         tooltip: KI18n.i18nc("@info:tooltip", "Move the block up one place")

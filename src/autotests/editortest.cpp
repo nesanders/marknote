@@ -250,6 +250,11 @@ class EditorTest : public QObject
             settle(step.mid(5).toInt());
             return;
         }
+        if (step == u"join"_s) { // (Ctrl+J: the shortcut is the menu's)
+            QMetaObject::invokeMethod(view(), "joinLines");
+            settle();
+            return;
+        }
         if (step == u"away"_s) { // to another window (a screenshot, another program) …
             m_other.show();
             m_other.requestActivate();
@@ -578,6 +583,8 @@ class EditorTest : public QObject
                 if (!blocks && mapped && !note.contains(u"{#"_s)) {
                     same(letters(now), letters(QString(before).remove(span)), u"(other letters than cut)"_s);
                 }
+            } else if (step == u"join"_s) {
+                same(letters(now), letters(was), u"(the letters changed)"_s);
             } else if (step == u"ctrl+Backspace"_s) {
             } else if (step.contains(u"Return"_s) && !mapped && !chars.isEmpty()) {
                 // (Over a selection that cannot be told in the note.)
@@ -869,6 +876,21 @@ ApplicationWindow {
         row("paste items: undone", u"- one\n- two\n\nx\n\n- three‸"_s, u"handle one, shift+handle two, ctrl+C, click three, End, Return, ctrl+V, ctrl+Z"_s, u"- one\n- two\n\nx\n\n- three\n- ‸"_s);
         row("paste over blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+C, handle Two, shift+handle Three, ctrl+V"_s, u"One\n\nOne‸"_s);
         row("cut and paste blocks", u"One\n\nTwo\n\nThree‸"_s, u"handle One, ctrl+X, click Three, End, Return, ctrl+V"_s, u"Two\n\nThree\n\nOne‸"_s);
+        // Ctrl+J: joining lines.
+        row("join: a paragraph", u"One\ntw‸o\nthree\n\nFour\nfive"_s, u"join"_s, u"One tw‸o three\n\nFour\nfive"_s);
+        row("join: and type on", u"One\ntwo\nthree‸\n\nFour"_s, u"join, type x"_s, u"One two threex‸\n\nFour"_s);
+        row("join: selected lines", u"One\n«two\nthr»ee\nfour"_s, u"join"_s, u"One\n«two thr»ee\nfour"_s);
+        row("join: undone", u"One\ntw‸o\nthree"_s, u"join, ctrl+Z"_s, u"One\ntw‸o\nthree"_s);
+        row("join: undone, just typed before", u"One\ntw‸o\nthree"_s, u"type x, join, ctrl+Z"_s, u"One\ntwx‸o\nthree"_s);
+        row("join: undone and done again", u"One\ntw‸o\nthree"_s, u"join, ctrl+Z, ctrl+shift+Z, type x"_s, u"One twx‸o three"_s);
+        row("join: an item", u"- one\n  tw‸o\n- three\n  four"_s, u"join"_s, u"- one tw‸o\n- three\n  four"_s);
+        row("join: in a quote and a callout", u"> one\n> tw‸o\n\n> [!NOTE]\n> three\n> four"_s, u"join, click three, join, type x"_s, u"> one two\n\n> [!NOTE]\n> thx‸ree four"_s);
+        row("join: with a comment", u"One {==two==}{#c1}\nth‸ree\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s, u"join"_s, u"One {==two==}{#c1} th‸ree\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s);
+        row("join: code stays", u"```\na\nb‸\n```"_s, u"join"_s, u"```\na\nb‸\n```"_s);
+        row("join: one line", u"On‸e\n\nTwo"_s, u"join, type x"_s, u"Onx‸e\n\nTwo"_s);
+        const QString several = u"One\ntwo\n\nThree\nfour\n\n- five\n  six\n  - seven\n    eight\n\nE‸nd"_s;
+        row("join: selected blocks", several, u"drag One > five, join, click End"_s, u"One two\n\nThree four\n\n- five six\n  - seven eight\n\nE‸nd"_s);
+        row("join: selected blocks, undone", several, u"drag One > Three, join, ctrl+Z, click End"_s, several);
         // The lines of a paragraph.
         row("click after a line end", u"First line here\nsecond one\n\nE‸nd"_s, u"click second, type x"_s, u"First line here\nsecx‸ond one\n\nEnd"_s);
         row("click after a line break", u"First line here  \nsecond one\n\nE‸nd"_s, u"click second, type x"_s, u"First line here  \nsecx‸ond one\n\nEnd"_s);
@@ -1202,7 +1224,7 @@ ApplicationWindow {
         const QStringList any{u"type x"_s, u"type y"_s, u"type z"_s, u"type x"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Backspace"_s, u"Delete"_s, u"Delete"_s, u"Return"_s, u"Return"_s,
                               u"shift+Return"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"Home"_s, u"End"_s, u"End"_s, u"shift+Home"_s, u"shift+Home"_s, u"shift+End"_s, u"shift+Left"_s, u"shift+Right"_s,
                               u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"ctrl+C"_s, u"ctrl+V"_s, u"ctrl+V"_s, u"ctrl+X"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
-                              u"drag"_s, u"drag"_s, u"drag"_s, u"wait 520"_s, u"away, back"_s};
+                              u"drag"_s, u"drag"_s, u"drag"_s, u"join"_s, u"wait 520"_s, u"away, back"_s};
         const QStringList words{u"Alpha"_s, u"one two"_s, u"three"_s, u"four"_s, u"Gamma"_s, u"second"_s, u"task"_s, u"Head"_s, u"Last"_s, u"Title"_s, u"Start"_s, u"quote"_s, u"more"_s,
                                 u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"bold"_s, u"link"_s, u"first"_s, u"last"_s, u"done"_s, u"width"_s, u"while"_s, u"Third"_s, u"plan"_s, u"noted"_s, u"All of"_s, u"more of"_s, u"third"_s, u"Under"_s, u"cc"_s};
         for (int seed = first; seed < first + rounds; ++seed) {

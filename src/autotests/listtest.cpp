@@ -1,9 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../joinlines.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
 
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QtTest/QtTest>
 #include <md4qt/parser.h>
 
@@ -259,6 +263,28 @@ private Q_SLOTS:
         QCOMPARE(d.md(), note);
         d.manager.redo();
         QCOMPARE(d.md(), u"- two\n- three\n\nBelow\n\nAbove\n\n- one\n\nEnd\n"_s);
+    }
+
+    // Ctrl+J: the web app's tests have the same cases.
+    void joinedLines()
+    {
+        QFile f(QStringLiteral(JOINLINES_FIXTURES));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll()).array();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            QString text = one[u"text"_s].toString();
+            const int from = int(text.indexOf(u'«'));
+            text.remove(u'«');
+            const int to = int(text.indexOf(u'»'));
+            text.remove(u'»');
+            JoinedLines joined = joinLines(text, std::max(from, 0), std::max(to, 0));
+            if (from >= 0) {
+                joined.text.insert(joined.to, u'»');
+                joined.text.insert(joined.from, u'«');
+            }
+            QVERIFY2(joined.text == one[u"joined"_s].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + joined.text));
+        }
     }
 
     // The hidden review data (comments, the Google Doc link) is not deleted with the text.

@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <functional>
 
 #include <QSignalBlocker>
 #include "changelisttypecommand.h"
@@ -46,6 +47,7 @@
 #include "transformtolist.h"
 #include "mdtreemodel/mddatagenerator.h"
 #include "todoblock.h"
+#include "joinlines.h"
 #include <QDesktopServices>
 #include <QRegularExpression>
 #include <QUrl>
@@ -271,6 +273,44 @@ void CommandManager::splitCode(TreeItem *block,
         return;
     }
     pushCommand(new SplitCodeCommand(block, oldText, text, cursorPosition, oldLanguage, language, m_model));
+}
+
+QVariantMap CommandManager::joinedLines(const QString &text, int from, int to) const
+{
+    const JoinedLines joined = joinLines(text, from, to);
+    return {{u"text"_s, joined.text}, {u"from"_s, joined.from}, {u"to"_s, joined.to}};
+}
+
+void CommandManager::joinLinesOf(const QList<TreeItem *> &blocks)
+{
+    auto stack = currentUndoStack();
+    if (!stack || m_readOnly) {
+        return;
+    }
+    QList<std::pair<TreeItem *, QString>> joined;
+    const std::function<void(TreeItem *)> look = [&](TreeItem *block) {
+        if (block->type() == MDOptions::ElementType::Paragraph) {
+            const QString text = getBlockText(block);
+            if (const QString line = joinLines(text, 0, 0).text; line != text) {
+                joined.append({block, line});
+            }
+        }
+        const auto children = block->children();
+        for (TreeItem *child : children) {
+            look(child);
+        }
+    };
+    for (TreeItem *block : blocks) {
+        look(block);
+    }
+    if (joined.isEmpty()) {
+        return;
+    }
+    stack->beginMacro(u"Join lines"_s);
+    for (const auto &[block, line] : std::as_const(joined)) {
+        parseBlock(block, line);
+    }
+    stack->endMacro();
 }
 
 void CommandManager::typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text)

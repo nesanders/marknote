@@ -140,6 +140,7 @@ Controls.MenuBar {
             Controls.MenuItem { action: root.actions.quoteBlock }
             Controls.MenuItem { action: root.actions.codeBlock }
             Controls.MenuSeparator {}
+            Controls.MenuItem { action: root.actions.joinLines }
             Controls.MenuItem { action: root.actions.moveBlockUp }
             Controls.MenuItem { action: root.actions.moveBlockDown }
         }

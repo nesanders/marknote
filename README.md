@@ -49,6 +49,9 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
 - A separate strip above the editor shows the note's icon, created date and tags.
 - **Zoom** notes with <kbd>Ctrl</kbd>+mouse wheel, <kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>−</kbd>
   (reset with <kbd>Ctrl</kbd>+<kbd>0</kbd>) or *View › Zoom*; the level is remembered.
+- **Join lines** with <kbd>Ctrl</kbd>+<kbd>J</kbd> (desktop and web): text pasted from a PDF
+  has a line end for every line of the page; this makes one line of the paragraph, or of
+  what is selected.
 - **Slash menu** (type `/`) grouped into Text / Lists / Blocks, showing each block's
   Markdown shortcut; the *Insert* menu inserts the same blocks.
 - **Callouts** (`/` › *Note Callout*, *Tip*, *Important*, *Warning*, *Caution*): a tinted box

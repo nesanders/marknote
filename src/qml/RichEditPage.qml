@@ -1651,6 +1651,14 @@ EditPage {
         }
     }
 
+    function joinLines(): void {
+        if (EditorActions.suggesting) {
+            root.suggestingHint(KI18n.i18nc("@info", "Joining lines cannot be suggested. Switch to Editing mode to do it."));
+            return;
+        }
+        root.mainContentItem.joinLines();
+    }
+
     /// Moves the block one place up (delta -1) or down (1) among its siblings.
     function moveBlockBy(delta: int): void {
         const model = richdochandler.treeModel;

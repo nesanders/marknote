@@ -48,6 +48,15 @@ Item {
         root.forceActiveFocus();
         typeAhead.giveUp();
     }
+    /// Ctrl+J: in the text being edited, or in all that is selected.
+    function joinLines(): void {
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            CommandManager.joinLinesOf(m.selectedBlocks());
+        } else {
+            root.activeItem?.joinLines?.();
+        }
+    }
     function selectAllBlocks(includeTitle: bool): void {
         root.leaveText();
         richDocumentHandler.treeModel.selectAll(includeTitle);

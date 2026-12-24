@@ -756,6 +756,7 @@ async function demoCallouts(browser, errors) {
     // As far in and as high in the editor as when it is shown.
     const NOTE = '# T\n\n> [!NOTE]\n> Boxed text\n>\n> - an item\n\n> [!toggle]- Folded one\n> Hidden text\n\n> [!toggle]+ Open one\n> Shown text\n>\n> > [!TIP] Titled\n> > Inner text\n\nEnd';
     await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
     await put(NOTE);
     await page.locator('.cm-callout-head .callout-arrow').first().click();
     await page.waitForTimeout(300);
@@ -2206,6 +2207,48 @@ async function demoLinks(browser, errors) {
     await ctx.close();
 }
 
+// Ctrl+J: the lines of a paragraph (pasted from a PDF) become one, not the browser's downloads.
+async function demoJoinLines(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.locator('.tree .row:not(.folder) .row-title').first().click();
+    await page.waitForSelector('.cm-content');
+    const text = 'A paragraph from a PDF,\nwith its lines,\nand a last one.\n\nAnother\nparagraph.\n\n> [!NOTE]\n> in a\n> callout';
+    await page.evaluate((insert) => {
+        const view = document.querySelector('.cm-content').cmTile.view;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert }, selection: { anchor: 0 } });
+        window.prevented = [];
+        window.addEventListener('keydown', (e) => e.key === 'j' && window.prevented.push(e.defaultPrevented));
+    }, text);
+    const now = () => page.evaluate(() => {
+        const { state } = document.querySelector('.cm-content').cmTile.view;
+        const at = state.selection.main.head;
+        return state.doc.sliceString(0, at) + '|' + state.doc.sliceString(at);
+    });
+    await page.locator('.cm-line', { hasText: 'with its' }).click();
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Control+j');
+    const joined = text.replace('PDF,\nwith its lines,\nand', 'PDF, |with its lines, and');
+    assert.equal(await now(), joined);
+    await page.keyboard.press('Control+z');
+    assert.equal((await now()).replace('|', ''), text);
+    // All of it: paragraphs stay apart, the callout keeps its marks.
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+j');
+    assert.equal((await now()).replace('|', ''), 'A paragraph from a PDF, with its lines, and a last one.\n\nAnother paragraph.\n\n> [!NOTE]\n> in a callout');
+    await page.keyboard.press('Control+z');
+    // While suggesting: not done, and said why.
+    await setMode(page, 'Suggesting');
+    await page.locator('.cm-line', { hasText: 'with its' }).click();
+    await page.keyboard.press('Control+j');
+    await page.getByText('Formatting cannot be suggested').waitFor();
+    assert.equal((await now()).replace('|', ''), text);
+    assert.deepEqual(await page.evaluate(() => window.prevented), [true, true, true]);
+    await ctx.close();
+}
+
 // The click that puts the focus in the text is the browser's: only then does Chromium
 // check the spelling of what is there already. The caret is where the click was.
 async function demoFocusClick(browser, errors) {
@@ -2673,7 +2716,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo image paste', demoImagePaste], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

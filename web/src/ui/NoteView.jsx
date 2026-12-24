@@ -846,6 +846,9 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'm') {
             e.preventDefault();
             startCompose('comment');
+        } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j' && viewRef.current?.hasFocus) {
+            e.preventDefault(); // (the browser's downloads)
+            run('joinLines')();
         }
     };
 

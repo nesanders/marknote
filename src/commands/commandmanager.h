@@ -62,6 +62,10 @@ public:
     /// Whether a block is (still) in the open note. A text field can outlive its block for a moment (it was
     /// merged, split or synced away, or the note reloaded): what it does then is no edit of the note.
     Q_INVOKABLE bool isInNote(TreeItem *block) const;
+    /// Ctrl+J in the text of a block (joinlines.h): {text, from, to}.
+    Q_INVOKABLE QVariantMap joinedLines(const QString &text, int from, int to) const;
+    /// Makes one line of the lines of each paragraph in some blocks.
+    Q_INVOKABLE void joinLinesOf(const QList<TreeItem *> &blocks);
     /// A paragraph with @p text in place of blocks.
     Q_INVOKABLE void typeOverBlocks(const QList<TreeItem *> &blocks, const QString &text);
     /// Removes blocks, and puts the caret at the end of the text above them (or in what is below).

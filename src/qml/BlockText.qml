@@ -639,6 +639,21 @@ Item {
                 }
                 textEdit.paste();
             }
+            /// Ctrl+J: makes one line of the lines of the text, or of those selected. One step to undo.
+            function joinLines(): void {
+                const selected = textEdit.selectionStart !== textEdit.selectionEnd;
+                const r = CommandManager.joinedLines(textEdit.text, selected ? textEdit.selectionStart : textEdit.cursorPosition, selected ? textEdit.selectionEnd : textEdit.cursorPosition);
+                if (r.text === textEdit.text) {
+                    return;
+                }
+                flushTimer();
+                noteCaret();
+                textEdit.internalSet = true;
+                textEdit.text = r.text;
+                textEdit.internalSet = false;
+                textEdit.select(r.from, r.to);
+                flushTimer();
+            }
             // Cut: a suggested deletion while suggesting.
             function smartCut(): void {
                 if (EditorActions.viewing) {
