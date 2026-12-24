@@ -24,6 +24,8 @@ class ReviewHighlighter : public QSyntaxHighlighter
     Q_PROPERTY(QColor deleteColor MEMBER m_delete NOTIFY changed)
     Q_PROPERTY(QColor anchorColor MEMBER m_anchor NOTIFY changed)
     Q_PROPERTY(QColor syntaxColor MEMBER m_syntax NOTIFY changed)
+    /// Which shades coloured text (docs/colors.md) has; its tags are hidden like the markers.
+    Q_PROPERTY(bool dark MEMBER m_dark NOTIFY changed)
 
 public:
     explicit ReviewHighlighter(QObject *parent = nullptr);
@@ -41,7 +43,11 @@ protected:
 
 private:
     QPointer<QQuickTextDocument> m_document;
+    /// Adds a format to those there are.
+    void add(int from, int length, const QTextCharFormat &format);
+
     bool m_hide = true;
+    bool m_dark = false;
     QColor m_insert = QColor(0x1d, 0x83, 0x48);
     QColor m_delete = QColor(0xc0, 0x39, 0x2b);
     QColor m_anchor = QColor(246, 191, 38, 70);

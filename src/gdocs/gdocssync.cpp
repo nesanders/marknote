@@ -7,6 +7,7 @@
 #include "gdocspictures.h"
 #include "gdocsproject.h"
 #include "reviewblock.h"
+#include "colors.h"
 #include "sync/textmerge.h"
 
 #include <QDir>
@@ -111,14 +112,15 @@ int paraAt(const Projection &p, int i)
     return p.paras.size() - 1;
 }
 
-QString toMarkdown(const QString &text, const Para &para, const Pictures &pics)
+/// @p open and @p close: the tags of the colours there, which are on one line each.
+QString toMarkdown(const QString &text, const Para &para, const Pictures &pics, const QString &open, const QString &close)
 {
     QString out;
     for (const QChar ch : text) {
         if (ch == u'\n') {
-            out += u'\n' + para.prefix;
+            out += close + u'\n' + para.prefix + open;
         } else if (ch == LineBreak) {
-            out += u'\n' + (!para.cont.isEmpty() ? para.cont : para.kind == u"list"_s ? QString(para.prefix.size(), u' ') : para.kind == u"quote"_s ? u"> "_s : QString());
+            out += close + u'\n' + (!para.cont.isEmpty() ? para.cont : para.kind == u"list"_s ? QString(para.prefix.size(), u' ') : para.kind == u"quote"_s ? u"> "_s : QString()) + open;
         } else if (ch == QChar(0xFFFC)) {
             continue;
         } else if (const QString picture = pics.markdown(ch); !picture.isNull()) {
@@ -218,6 +220,7 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
             edits << Edit{r.first, r.second, {}};
         }
     }
+    const qsizetype cuts = edits.size();
     struct Insert {
         int i;
         QString text;
@@ -240,18 +243,33 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
             inserts << Insert{i, h.text.mid(cut), paraAt(p, own)};
         }
     }
+    const QList<Colors::Span> colors = Colors::spans(body);
+    const auto isCut = [&, cut = edits](int at) {
+        return std::any_of(cut.cbegin(), cut.cend(), [at](const Edit &e) {
+            return e.start <= at && at < e.end;
+        });
+    };
     for (const Insert &ins : std::as_const(inserts)) {
         const int pos = p.md0.at(ins.i);
         const Para &para = p.paras.at(ins.para);
-        QString md = toMarkdown(ins.text, para, pics);
+        QString open;
+        QString close;
+        for (const Colors::Span &m : colors) {
+            if (m.from <= pos && pos < m.to && !isCut(m.start)) {
+                open += QStringView(body).mid(m.start, m.from - m.start);
+                close.prepend(QStringView(body).mid(m.to, m.end - m.to));
+            }
+        }
+        QString md = toMarkdown(ins.text, para, pics, open, close);
         // New paragraphs right above text (under a heading or a title without a blank line): one there, or they would be one with it.
         if (md.contains(u'\n') && !para.code && para.kind != u"list"_s) {
             md += blankUnder(body, pos, para);
         }
         bool merged = false;
-        for (Edit &e : edits) {
-            if (e.start == pos && e.text.isEmpty() && e.end > e.start) {
-                e.text = md;
+        for (qsizetype i = 0; i < cuts; ++i) {
+            Edit &e = edits[i];
+            if (e.start <= pos && pos < e.end) {
+                e.text += md;
                 merged = true;
                 break;
             }
@@ -267,7 +285,7 @@ QString noteEdits(const QString &body, const Projection &p, const Committed &pc,
     for (const Edit &e : std::as_const(edits)) {
         out = out.left(e.start) + e.text + out.mid(e.end);
     }
-    return out;
+    return colors.isEmpty() ? out : Colors::withoutEmpty(out);
 }
 
 /// Committed range → note ranges, one per run of consecutive Markdown characters.

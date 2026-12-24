@@ -123,8 +123,10 @@ Item {
     readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; color:" + Kirigami.Theme.negativeTextColor + "; background-color:"
         + Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)) + ";"
     // Comments and suggested edits (docs/review.md): markers drawn as styled text.
+    // Coloured text (docs/colors.md) in the shades of the theme.
+    readonly property bool dark: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     readonly property string reviewedHtml: {
-        const h = root.html ?? "";
+        const h = ColorHelper.renderHtml(root.html ?? "", root.dark);
         if (!ReviewHelper.hasMarkers(h)) {
             return h;
         }
@@ -364,6 +366,7 @@ Item {
             ReviewHighlighter {
                 textDocument: textEdit.textDocument
                 hideSyntax: true
+                dark: root.dark
                 insertColor: Kirigami.Theme.positiveTextColor
                 deleteColor: Kirigami.Theme.negativeTextColor
                 // Opaque, as in the rendered view (a translucent background did not show while editing).
@@ -450,8 +453,8 @@ Item {
                 }
             }
 
-            // Whether the block has review markers (their syntax is hidden).
-            readonly property bool hasMarkers: ReviewHelper.hasMarkers(textEdit.text)
+            // Whether the block has review markers, or coloured text (their syntax is hidden).
+            readonly property bool hasMarkers: ReviewHelper.hasHidden(textEdit.text)
             // The caret never rests inside hidden syntax: it moves on in the
             // direction it was going (a click or a word jump landing there too).
             property int lastCaret: 0
@@ -688,6 +691,13 @@ Item {
             /// Another case for what is selected, or for the word at the caret (BlockView.changeCase).
             function changeCase(how: int): void {
                 setOnPurpose(CommandManager.changedCase(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, how, true));
+            }
+            /// Colours what is selected, or the word at the caret (BlockView.colorText).
+            function colorText(look: var): void {
+                setOnPurpose(ColorHelper.paint(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, ColorHelper.choose(look, lookNow())));
+            }
+            function lookNow(): var {
+                return ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
             }
             /// Changes all of the text to @p r.text, with @p r.from to @p r.to selected. One step to undo.
             function setOnPurpose(r: var): void {

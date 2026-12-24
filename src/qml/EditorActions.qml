@@ -17,7 +17,7 @@ Item {
 
     /// The notebook's colour, for what is ticked, selected or dragged in its notes; the
     /// theme's in a notebook without one (it is transparent then, and so was all of that).
-    readonly property color accent: Qt.color(NavigationController.notebookColor).a > 0 ? NavigationController.notebookColor : Kirigami.Theme.highlightColor
+    readonly property color accent: NavigationController.notebookColor.length > 0 && Qt.color(NavigationController.notebookColor).a > 0 ? NavigationController.notebookColor : Kirigami.Theme.highlightColor
 
     /// The note's text font as shown (View › Zoom) and the height of a line of
     /// it, measured once for every bullet and checkbox lined up with it.

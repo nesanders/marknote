@@ -6,6 +6,7 @@
 // threads both ways. `api` is the Docs API: {create(title), get(docId),
 // batchUpdate(docId, requests, writeControl)} (./docsapi.js, or the fake).
 
+import { colorMarks, withoutEmpty } from '../colors.js';
 import * as Review from '../review.js';
 import { project, committed } from './project.js';
 import { readDoc, suggestionsOf, docIndexOf, withoutBlankLines } from './docmodel.js';
@@ -613,13 +614,13 @@ function stripSynced(text) {
 
 const ESCAPE = /[\\`*_[\]<{~]/g;
 
-/** Markdown for text typed into the Doc, in a paragraph of this kind. */
-function toMarkdown(text, para, pics) {
+/** Markdown for text typed into the Doc, in a paragraph of this kind; `tags`: {open, close} of the colors there, which are on one line each. */
+function toMarkdown(text, para, pics, tags = { open: '', close: '' }) {
     const code = para?.code;
     let out = '';
     for (const ch of text) {
-        if (ch === '\n') out += '\n' + (para?.prefix ?? '\n');
-        else if (ch === '\u000b') out += '\n' + (para?.cont ? para.cont : para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '');
+        if (ch === '\n') out += tags.close + '\n' + (para?.prefix ?? '\n') + tags.open;
+        else if (ch === '\u000b') out += tags.close + '\n' + (para?.cont ? para.cont : para?.kind === 'list' ? ' '.repeat(para.prefix.length) : para?.kind === 'quote' ? '> ' : '') + tags.open;
         else if (ch === '\ufffc') continue;
         else if (pics?.markdown(ch) !== undefined) out += para?.kind === 'code' ? '' : pics.markdown(ch);
         else out += code ? ch : ch.replace(ESCAPE, '\\$&');
@@ -681,7 +682,7 @@ export function noteEdits(body, p, pc, hunks, pics = null) {
         if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
         else merged.push([...r]);
     }
-    for (const [a, b] of merged) edits.push({ start: a, end: b, text: '' });
+    for (const [a, b] of merged) edits.push({ start: a, end: b, text: '', cut: true });
     const inserts = []; // {i, text, para}
     for (const hunk of hunks) {
         if (!hunk.text) continue;
@@ -693,19 +694,21 @@ export function noteEdits(body, p, pc, hunks, pics = null) {
         if (cut) inserts.push({ i: own, text: h.text.slice(0, cut), para: paraAt(p, own) });
         if (cut < h.text.length) inserts.push({ i, text: h.text.slice(cut), para: paraAt(p, own) });
     }
+    const colors = colorMarks(body);
     for (const { i, text, para } of inserts) {
         const pos = p.md0[i];
-        let md = toMarkdown(text, para, pics);
+        const inside = colors.filter((m) => m.from <= pos && pos < m.to && !merged.some(([a, b]) => a <= m.start && m.start < b));
+        let md = toMarkdown(text, para, pics, { open: inside.map((m) => body.slice(m.start, m.from)).join(''), close: inside.map((m) => body.slice(m.to, m.end)).reverse().join('') });
         // New paragraphs right above text (under a heading or a title without a blank line): one there, or they would be one with it.
         if (md.includes('\n') && !para.code && para.kind !== 'list') md += blankUnder(body, pos, para);
-        const del = edits.find((e) => e.start === pos && !e.text && e.end > e.start);
-        if (del) del.text = md;
+        const del = edits.find((e) => e.cut && e.start <= pos && pos < e.end);
+        if (del) del.text += md;
         else edits.push({ start: pos, end: pos, text: md });
     }
     edits.sort((a, b) => b.start - a.start || b.end - a.end);
     let out = body;
     for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-    return out;
+    return colors.length ? withoutEmpty(out) : out;
 }
 
 /** Committed range [from, to) → note ranges, one per run of consecutive Markdown characters (no syntax between). */

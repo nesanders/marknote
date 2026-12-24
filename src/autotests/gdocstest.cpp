@@ -756,6 +756,7 @@ private Q_SLOTS:
         QTest::newRow("text") << u"gdocs.json"_s;
         QTest::newRow("pictures") << u"gdocs-pictures.json"_s;
         QTest::newRow("callouts") << u"gdocs-callouts.json"_s;
+        QTest::newRow("colors") << u"gdocs-colors.json"_s;
     }
     void sharedCases()
     {

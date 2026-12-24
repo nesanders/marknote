@@ -42,7 +42,7 @@ nothing is saved).
   a note, then drag (hold and release opens its menu).
 - **Move blocks while editing:** a grip beside the paragraph, heading or list item you are
   in; drag it (on a phone too, no long press) to move the block, or tap it for its menu:
-  *Turn into* another kind of block, *Duplicate* (<kbd>Ctrl</kbd>+<kbd>D</kbd>), *Copy link*, *Change case*,
+  *Turn into* another kind of block, *Duplicate* (<kbd>Ctrl</kbd>+<kbd>D</kbd>), *Copy link*, *Change case*, *Color*,
   *Move up* / *Move down* (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd>), *Delete* (<kbd>Ctrl</kbd>+<kbd>K</kbd>; with text
   selected that makes a link). List items take their sub-items along, and with several blocks
   selected all of them go.
@@ -50,6 +50,8 @@ nothing is saved).
   of its name, in all notebooks opened on this device before; the last ones first.
 - **Change case** with <kbd>Ctrl</kbd>+<kbd>U</kbd>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> and <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>U</kbd>, or *Aa* in the
   Format bar. **Word count** at the right above the note, also of what is selected.
+- **Colored text and highlights:** the color button in the Format bar, or *Color* in the block menu;
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> uses the last one again ([docs/colors.md](../docs/colors.md)).
 - **Image widths and captions:** drag the handle at an image's side; *Add caption…* is in its
   block menu ([docs/images.md](../docs/images.md)).
 - **Manual order** (Settings › Sort notes › Manual): drag a note above or below another;

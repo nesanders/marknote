@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "turninto.h"
+#include "colors.h"
 
 #include "words.h"
 
@@ -209,7 +210,7 @@ QString TurnInto::into(const QString &markdown, const QString &kind)
         out = QStringList{u"> [!toggle]- "_s + line(text)} + quoted(more);
     } else {
         static const QRegularExpression ticks(u"^ *(`+)"_s);
-        const QStringList lines = text + after;
+        const QStringList lines = Colors::withoutColors((text + after).join(u'\n')).split(u'\n'); // (code has none)
         qsizetype fence = 3;
         for (const QString &one : lines) {
             fence = std::max(fence, ticks.match(one).capturedLength(1) + 1);

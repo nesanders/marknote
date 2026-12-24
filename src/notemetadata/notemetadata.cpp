@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 
+#include "colors.h"
 #include "imagelinks.h"
 #include "crypto/vaults.h"
 
@@ -489,7 +490,7 @@ bool NoteMetadata::noteContains(const QString &filePath, const QString &text) co
         entry.modified = FrontMatter::fileModified(info);
         entry.size = info.size();
         // Locked encrypted notes have no searchable text.
-        entry.lowerBody = FrontMatter::split(NoteIO::readText(path)).body.toLower();
+        entry.lowerBody = Colors::withoutColors(FrontMatter::split(NoteIO::readText(path)).body).toLower();
         it = m_bodyCache.insert(path, entry);
     }
     return it->lowerBody.contains(needle);

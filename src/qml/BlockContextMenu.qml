@@ -213,6 +213,24 @@ QQC2.Menu {
         }
     }
 
+    ColorMenu {
+        enabled: caseMenu.enabled
+        onPicked: look => root.colorText(look)
+    }
+    ColorMenu {
+        highlight: true
+        enabled: caseMenu.enabled
+        onPicked: look => root.colorText(look)
+    }
+    function colorText(look: var): void {
+        if (root.textTarget) {
+            EditorActions.menuTarget = root.textTarget;
+            EditorActions.inText(() => EditorActions.reviewPage?.colorText(look), null);
+        } else {
+            CommandManager.colorOf(root.blocks, look);
+        }
+    }
+
     BlockMenuItem {
         text: i18nc("@action:inmenu a block", "Duplicate")
         icon.name: "edit-duplicate"

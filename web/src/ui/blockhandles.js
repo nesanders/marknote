@@ -14,6 +14,7 @@ import { Decoration, EditorView, ViewPlugin } from '@codemirror/view';
 import { KINDS, blockSlug, kindOf } from '../turninto.js';
 import { blockRun, deleteBlocks, duplicateBlocks, moveBlockBy, ownText, turnBlock } from './blockcommands.js';
 import { calloutAt } from './calloutedit.js';
+import { COLORS } from '../colors.js';
 import { iconSvg } from './iconpaths.js';
 
 const LIST_ITEM = 'ListItem';
@@ -157,6 +158,16 @@ const draggedField = StateField.define({
 
 const handleEnv = Facet.define({ combine: (v) => v[0] ?? (() => ({})) });
 const KIND_ICONS = { Text: 'text', 'Bulleted list': 'list', 'Numbered list': 'numbered', Checklist: 'checklist', Quote: 'quote', Callout: 'info', Toggle: 'chevron', 'Code block': 'code' };
+
+const named = (name) => name[0].toUpperCase() + name.slice(1);
+/** The colors in a block's menu, as its items; `run`: what does one ({color, back}). */
+const colorItems = (run) => [
+    ['Default', 'color', run({ color: '', back: '' })],
+    '-',
+    ...COLORS.map(([name]) => [named(name), 'color', run({ color: name }), '', `md-text-${name}`]),
+    '-',
+    ...COLORS.map(([name]) => [`${named(name)} highlight`, 'color', run({ back: name }), '', `md-back-${name}`]),
+];
 
 /** In this order in the block menu and the toolbar: [name, for actions.changeCase, keys]. */
 export const CASES = [['UPPERCASE', 'upper', 'Ctrl+U'], ['lowercase', 'lower', 'Ctrl+Shift+U'], ['Capitalize Words', 'capital', 'Ctrl+Alt+U']];
@@ -367,6 +378,10 @@ const plugin = ViewPlugin.fromClass(class {
                 const { from, to, empty } = state.selection.main;
                 env.changeCase(view, how, [!empty && from >= at.from && to <= at.to ? { from, to } : { from: at.from, to: at.to }]);
             }), keys])), '›'],
+            env.color && ['Color', 'color', () => this.openMenu(src, colorItems((how) => own(() => {
+                const { from, to, empty } = state.selection.main;
+                env.color(view, how, !empty && from >= at.from && to <= at.to ? state.selection.main : { from: at.from, to: at.to });
+            }))), '›'],
             ...(several ? [] : env.more?.(view, src) ?? []),
             '-',
             ['Move up', 'up', move(-1), 'Ctrl+Shift+↑'],
@@ -386,12 +401,12 @@ const plugin = ViewPlugin.fromClass(class {
                 menu.appendChild(document.createElement('hr'));
                 continue;
             }
-            const [label, icon, run, keys = ''] = item;
+            const [label, icon, run, keys = '', look = ''] = item;
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.setAttribute('role', 'menuitem');
             btn.disabled = !run;
-            btn.innerHTML = `${iconSvg(icon, 18)}<span></span><kbd></kbd>`;
+            btn.innerHTML = `${look ? `<b class="color-dot ${look}">A</b>` : iconSvg(icon, 18)}<span></span><kbd></kbd>`;
             btn.children[1].textContent = label;
             btn.children[2].textContent = keys;
             btn.addEventListener('mousedown', (ev) => ev.preventDefault());
@@ -439,7 +454,7 @@ const plugin = ViewPlugin.fromClass(class {
 
 /**
  * `env` gives what the menu needs of the app: {blocked(): whether blocks cannot be
- * changed now (and says so), copyLink(slug), changeCase(view, how, ranges), more(view, src): further items}.
+ * changed now (and says so), copyLink(slug), changeCase(view, how, ranges), color(view, how, range), more(view, src): further items}.
  */
 export function blockHandles(env = () => ({})) {
     return [draggedField, handleEnv.of(env), plugin];

@@ -65,6 +65,7 @@ The Doc shows the note's text, one Doc paragraph per Markdown block:
 | fenced code, table rows | monospace paragraphs, one per line, as written (pictures in table rows are pictures) |
 | `**bold**`, `*italic*`, `~strike~` or `~~strike~~`, `` `code` ``, `[text](url)` | bold, italic, strikethrough, monospace, link |
 | `![alt](src)` | the picture (see Pictures below), or its alt text when it cannot be sent |
+| colored text (docs/colors.md) | the text; its color stays in the note |
 | soft line break inside a paragraph | line break (U+000B) |
 | comment lines (`<!-- … -->`: to-do and database markers, the review data), fence lines, `---` rules | not shown |
 

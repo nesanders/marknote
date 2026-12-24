@@ -1273,7 +1273,16 @@ EditPage {
         const selStart = activeTextArea.selectionStart;
         const selEnd = activeTextArea.selectionEnd;
 
-        if (selStart !== selEnd) {
+        const parts = selStart !== selEnd ? ColorHelper.parts(txt, selStart, selEnd) : [];
+        if (parts.length > 0 && (parts.length > 1 || parts[0].from !== selStart || parts[0].to !== selEnd)) {
+            // From one color into another (docs/colors.md): each part has marks of its own.
+            let out = txt;
+            for (const p of parts.slice().reverse()) {
+                out = out.slice(0, p.from) + marker + out.slice(p.from, p.to) + marker + out.slice(p.to);
+            }
+            activeTextArea.text = out;
+            activeTextArea.select(parts[0].from + marker.length, parts[parts.length - 1].to + marker.length * (2 * parts.length - 1));
+        } else if (selStart !== selEnd) {
             activeTextArea.text = txt.slice(0, selStart) + marker + txt.slice(selStart, selEnd) + marker + txt.slice(selEnd);
             activeTextArea.select(selStart + marker.length, selEnd + marker.length);
         } else {
@@ -1409,6 +1418,84 @@ EditPage {
                         icon.name: "format-text-capitalize"
                         keys: "Ctrl+Alt+U"
                         onTriggered: caseMenu.change(2)
+                    }
+                }
+            }
+
+            ToolButton {
+                id: colorButton
+                objectName: "colorButton"
+                icon.name: "format-text-color"
+                text: KI18n.i18nc("@action:button", "Color")
+                display: AbstractButton.IconOnly
+                focusPolicy: Qt.NoFocus
+                enabled: root.canFormat && (activeTextArea !== null || colorPopup.visible || (richdochandler.treeModel?.hasSelection ?? false))
+                down: pressed || colorPopup.visible
+                onClicked: colorPopup.visible ? colorPopup.close() : colorPopup.open()
+
+                ToolTip.text: KI18n.i18nc("@info:tooltip", "Text color and highlight (Ctrl+Shift+H: the last one again)")
+                ToolTip.visible: hovered && !colorPopup.visible
+                ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                // (The text keeps the focus, and what is selected in it.)
+                Popup {
+                    id: colorPopup
+                    y: -height
+                    focus: false
+                    closePolicy: Popup.CloseOnPressOutsideParent | Popup.CloseOnEscape
+                    property var look: ({})
+                    onAboutToShow: look = root.mainContentItem?.lookNow() ?? {}
+
+                    contentItem: ColumnLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        Repeater {
+                            model: ["color", "back"]
+                            delegate: ColumnLayout {
+                                id: part
+                                required property string modelData
+                                readonly property bool highlight: modelData === "back"
+                                spacing: Kirigami.Units.smallSpacing
+                                Label {
+                                    text: part.highlight ? KI18n.i18nc("@title:group", "Highlight") : KI18n.i18nc("@title:group", "Text color")
+                                    font: Kirigami.Theme.smallFont
+                                    opacity: 0.8
+                                }
+                                Grid {
+                                    columns: 5
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Repeater {
+                                        model: [""].concat(ColorHelper.names())
+                                        delegate: AbstractButton {
+                                            id: swatch
+                                            required property string modelData
+                                            readonly property bool current: colorPopup.look[part.modelData] === modelData
+                                            objectName: "swatch-" + part.modelData + "-" + modelData
+                                            text: ColorHelper.label(modelData)
+                                            focusPolicy: Qt.NoFocus
+                                            hoverEnabled: true
+                                            implicitWidth: Kirigami.Units.iconSizes.medium
+                                            implicitHeight: Kirigami.Units.iconSizes.medium
+                                            Accessible.role: Accessible.RadioButton
+                                            Accessible.checked: current
+                                            contentItem: ColorSwatch {
+                                                name: swatch.modelData
+                                                highlight: part.highlight
+                                                border.width: swatch.current || swatch.hovered ? 2 : 1
+                                                border.color: swatch.current || swatch.hovered ? EditorActions.accent
+                                                    : Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.backgroundColor, Kirigami.Theme.textColor, 0.2)
+                                            }
+                                            onClicked: {
+                                                colorPopup.close();
+                                                root.colorText(part.highlight ? { back: modelData } : { color: modelData });
+                                            }
+                                            ToolTip.text: text
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: Kirigami.Units.toolTipDelay
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1806,6 +1893,10 @@ EditPage {
     }
     function changeCase(how: int): void {
         if (!root.onlyEditing()) root.mainContentItem.changeCase(how);
+    }
+    /// Colors the selected text, or the word at the caret (BlockView.colorText).
+    function colorText(look: var): void {
+        if (!root.onlyEditing()) root.mainContentItem.colorText(look);
     }
     /// A link to a block was followed: shows it, once its note is there.
     function goToLinkedBlock(): void {

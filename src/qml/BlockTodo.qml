@@ -663,9 +663,33 @@ BlockTemplate {
                                                 select(r.from, r.to);
                                             }
                                         }
+                                        function colorText(look: var): void {
+                                            const r = ColorHelper.paint(text, selectionStart, selectionEnd, ColorHelper.choose(look, lookNow()));
+                                            if (r.text !== text) {
+                                                root.commit(TodoHelper.setText(root.base(), openRow.line, r.text));
+                                                text = r.text;
+                                                select(r.from, r.to);
+                                            }
+                                        }
+                                        function lookNow(): var {
+                                            return ColorHelper.lookOf(text, selectionStart, selectionEnd);
+                                        }
                                         Keys.onPressed: (event) => {
                                             const plain = !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier));
                                             const line = openRow.line;
+                                            // The note's undo, as in any block (the field has one of its own, for what is typed in it).
+                                            if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
+                                                if (root.pendingEdit) {
+                                                    root.commit(root.base());
+                                                }
+                                                if (event.modifiers & Qt.ShiftModifier) {
+                                                    CommandManager.redo();
+                                                } else {
+                                                    CommandManager.undo();
+                                                }
+                                                event.accepted = true;
+                                                return;
+                                            }
                                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && plain) {
                                                 event.accepted = true;
                                                 if (text.length === 0) {

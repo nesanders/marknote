@@ -21,6 +21,7 @@
 
 import { AuthError, OfflineError } from './drive.js';
 import * as FM from './frontmatter.js';
+import { withoutColors } from './colors.js';
 import * as Actions from './actions.js';
 import * as Vault from './vault.js';
 import { md5 as md5Of } from './md5.js';
@@ -2376,7 +2377,7 @@ export class Library extends EventTarget {
             let textOk = true;
             if (words.length) {
                 const name = item.title.toLowerCase();
-                const body = contents ? FM.split(this.texts.get(item.id) ?? '').body.toLowerCase() : '';
+                const body = contents ? withoutColors(FM.split(this.texts.get(item.id) ?? '').body).toLowerCase() : '';
                 textOk = words.every((w) => name.includes(w) || (contents && body.includes(w)));
             }
             if (!textOk) continue;

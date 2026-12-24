@@ -6,6 +6,7 @@
 
 #include "mdtreemodel/mdtreemodel.h"
 #include <QHash>
+#include <functional>
 #include <QObject>
 #include <QUndoStack>
 #include <QtQmlIntegration/qqmlintegration.h>
@@ -70,6 +71,10 @@ public:
     /// @p markdown: what is no text in it stays (all of it is in code).
     Q_INVOKABLE QVariantMap changedCase(const QString &text, int from, int to, int how, bool markdown) const;
     Q_INVOKABLE void changeCaseOf(const QList<TreeItem *> &blocks, int how);
+    /// Colours all of the text in some blocks (docs/colors.md). @p look: {color} and/or {back}, a name of the palette or "" for none; empty: the one used last, or none where it is that already.
+    Q_INVOKABLE void colorOf(const QList<TreeItem *> &blocks, const QVariantMap &look);
+    /// The look of all of the text in some blocks (ColorHelper::lookOf).
+    Q_INVOKABLE QVariantMap lookOf(const QList<TreeItem *> &blocks) const;
     /// The picture a text is (docs/images.md): {alt, width (0: its own), caption}; empty when it is anything else.
     Q_INVOKABLE QVariantMap pictureOf(const QString &markdown) const;
     /// Another width and caption for the picture a block is. One undo step.
@@ -242,6 +247,10 @@ private:
     TreeItem *getNextSibling(TreeItem *block, bool orTodo = false);
     /// Whole items, each once, none inside another, in document order.
     static QList<TreeItem *> topmostOf(const QList<TreeItem *> &blocks);
+    /// The texts in some blocks, item by item: [text, code or table, its Markdown].
+    QList<std::pair<TreeItem *, QString>> textsIn(const QList<TreeItem *> &blocks) const;
+    /// Changes the texts in some blocks, in one step to undo.
+    void changeTexts(const QList<TreeItem *> &blocks, const QString &name, const std::function<QString(const QString &)> &change);
     /// A list item's first text block stands for the whole item (moves take its checkbox and sub-items).
     static TreeItem *movable(TreeItem *block);
     /// A list item dropped onto another item's text goes before/after that item in its list.

@@ -30,6 +30,10 @@ SPDX-License-Identifier: LGPL-2.0-or-later
       <label>Name comments and suggested edits are signed with (empty: the system user's name)</label>
       <default></default>
     </entry>
+    <entry name="lastColor" type="String">
+      <label>The text color or highlight used last ("color:red", "back:yellow")</label>
+      <default>back:yellow</default>
+    </entry>
     <entry name="showReview" type="Bool">
       <label>Show the comments panel next to the editor</label>
       <default>false</default>

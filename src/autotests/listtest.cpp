@@ -6,6 +6,7 @@
 #include "../quickopen.h"
 #include "../turninto.h"
 #include "../words.h"
+#include "../colors.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
 
@@ -322,6 +323,53 @@ private Q_SLOTS:
                 QVERIFY2(changed.text == one[key].toString(), qPrintable(one[u"name"_s].toString() + u": "_s + changed.text));
             }
         }
+    }
+
+    // Coloured text (docs/colors.md): the web app's tests have the same cases.
+    void colors()
+    {
+        QFile f(QStringLiteral(RULES_DIR "/colors.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject cases = QJsonDocument::fromJson(f.readAll()).object();
+        const auto look = [](const QJsonValue &v) {
+            const auto one = [&](const QString &key) {
+                return v[key].isString() ? std::optional(v[key].toString()) : std::nullopt;
+            };
+            return Colors::Look{one(u"color"_s), one(u"back"_s)};
+        };
+        QVERIFY(!cases[u"marks"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"marks"_s].toArray()) {
+            const QString text = one[u"text"_s].toString();
+            QJsonArray found;
+            for (const Colors::Span &m : Colors::spans(text)) {
+                found.append(QJsonArray{text.mid(m.from, m.to - m.from), m.color, m.back});
+            }
+            QVERIFY2(found == one[u"expected"_s].toArray(), qPrintable(one[u"name"_s].toString() + u": "_s + QString::fromUtf8(QJsonDocument(found).toJson())));
+        }
+        QVERIFY(!cases[u"paint"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"paint"_s].toArray()) {
+            const QString text = one[u"text"_s].toString();
+            const QJsonValue want = one[u"expected"_s];
+            const Colors::Painted made = Colors::paint(text, one[u"from"_s].toInt(), one[u"to"_s].toInt(), look(one[u"how"_s]));
+            QVERIFY2(made.text == want[u"text"_s].toString() && made.from == want[u"from"_s].toInt() && made.to == want[u"to"_s].toInt(),
+                     qPrintable(one[u"name"_s].toString() + u": "_s + made.text + u" %1 %2"_s.arg(made.from).arg(made.to)));
+            QCOMPARE(Colors::withoutColors(made.text), Colors::withoutColors(text));
+        }
+        QVERIFY(!cases[u"colors"_s].toArray().isEmpty());
+        for (const QJsonValue &one : cases[u"colors"_s].toArray()) {
+            const Colors::Look now = Colors::colorsOf(one[u"text"_s].toString(), one[u"from"_s].toInt(), one[u"to"_s].toInt());
+            const Colors::Look want = look(one[u"expected"_s]);
+            QVERIFY2(now.color == want.color && now.back == want.back, qPrintable(one[u"name"_s].toString()));
+        }
+        for (const QString &name : Colors::names()) {
+            for (const bool highlight : {false, true}) {
+                QCOMPARE(Colors::nameOf(Colors::cssOf(name, highlight)), name);
+                QVERIFY(Colors::shade(name, highlight, false) != Colors::shade(name, highlight, true));
+            }
+        }
+        QCOMPARE(Colors::renderHtml(u"<p>a <span style=\"color:red\">b</span> <span style=\"color:black\">c</span></p>"_s, false),
+                 u"<p>a <span style=\"color:#c9372c\">b</span> <span style=\"color:black\">c</span></p>"_s);
+        QCOMPARE(Colors::parts(u"a <span style=\"color:red\">b c</span> d"_s, 0, 28), (QList<std::pair<int, int>>{{0, 1}, {26, 27}}));
     }
 
     // A block as another kind, and links to blocks: the web app's tests have the same cases.

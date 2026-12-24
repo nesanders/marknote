@@ -33,6 +33,7 @@ const QRegularExpression &markup()
             // Suggestions and comments (docs/review.md): the text as it would be.
             uR"((?<review>\{--[\s\S]*?--\}|\{~~[\s\S]*?~>|~~\}|\{\+\+|\+\+\}|\{==|==\}|\{>>[\s\S]*?<<\}|\{#[A-Za-z0-9_-]+\}))"_s,
             uR"((?<address><?(?:https?|ftp|mailto|file):[^\s<>)\]]+>?))"_s,
+            uR"((?<span></?span(?=[ \t>])[^<>\n]*>))"_s, // colours (docs/colors.md)
             uR"((?<tag></?[A-Za-z][^<>\n]*>|&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);))"_s,
             uR"((?<mark>\*+|~+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])))"_s,
         };
@@ -69,7 +70,7 @@ void mask(const QString &markdown, qsizetype from, qsizetype to, QString &out)
         } else if (m.hasCaptured(u"escape"_s)) {
             blank(start, start + 1, Nothing);
         } else {
-            blank(start, end, m.hasCaptured(u"link"_s) || m.hasCaptured(u"review"_s) || m.hasCaptured(u"mark"_s) ? Nothing : QChar(u' '));
+            blank(start, end, m.hasCaptured(u"link"_s) || m.hasCaptured(u"review"_s) || m.hasCaptured(u"span"_s) || m.hasCaptured(u"mark"_s) ? Nothing : QChar(u' '));
         }
     }
 }

@@ -678,7 +678,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             } else if (e.key === 'F9' && wide && !mod) {
                 e.preventDefault();
                 togglePanel(e.shiftKey ? 'showTree' : 'showSidebar');
-            } else if (e.key === 'Escape' && editing) {
+            } else if (e.key === 'Escape' && editing && !e.defaultPrevented) { // (not when it closed the find box or a list in the editor)
                 setEditing(false);
             }
         };

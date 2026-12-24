@@ -165,6 +165,21 @@ Item {
         field.insert(from, r.text.slice(from, r.text.length - end));
         field.select(r.from, r.to);
     }
+    /// Colors what is selected, or the word at the caret (docs/colors.md). @p look: {color} or {back}, a name of the
+    /// palette or "" for none; empty: the one used last, or none where it is that already.
+    function colorText(look: var): void {
+        const m = richDocumentHandler.treeModel;
+        if (m.hasSelection) {
+            CommandManager.colorOf(m.selectedBlocks(), look);
+        } else {
+            root.fieldWith("colorText")?.colorText(look);
+        }
+    }
+    /// The colors there: {color, back}.
+    function lookNow(): var {
+        const m = richDocumentHandler.treeModel;
+        return m.hasSelection ? CommandManager.lookOf(m.selectedBlocks()) : root.fieldWith("lookNow")?.lookNow() ?? {};
+    }
     /// Shows a block, with the caret at its start.
     function goToBlock(block): void {
         if (!block) {

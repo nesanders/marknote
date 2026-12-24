@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../colors.h"
 #include "../commands/commandmanager.h"
 #include "../gdocs/gdocsfake.h"
 #include "../gdocs/gdocslink.h"
@@ -201,7 +202,7 @@ class EditorTest : public QObject
             while (text.endsWith(u'\n')) {
                 text.chop(1);
             }
-            static const QRegularExpression spaces(u"(?<=>) +$"_s, QRegularExpression::MultilineOption);
+            static const QRegularExpression spaces(u"(?<=^>|[ >]>) +$"_s, QRegularExpression::MultilineOption);
             return text.remove(spaces);
         };
         QQuickItem *at = field();
@@ -262,6 +263,9 @@ class EditorTest : public QObject
             const QString what = step.mid(6);
             if (what.startsWith(u"case "_s)) {
                 QMetaObject::invokeMethod(view(), "changeCase", Q_ARG(int, what.mid(5).toInt()));
+            } else if (what.startsWith(u"color"_s)) { // "color color:red", "color back:" (none), "color" (the last one)
+                const QStringList look = what.mid(6).split(u':');
+                QMetaObject::invokeMethod(view(), "colorText", Q_ARG(QVariant, QVariant(look.size() == 2 ? QVariantMap{{look.at(0), look.at(1)}} : QVariantMap())));
             } else if (what == u"up"_s || what == u"down"_s) {
                 QMetaObject::invokeMethod(view(), "moveBlocks", Q_ARG(int, what == u"up"_s ? -1 : 1));
             } else {
@@ -483,6 +487,7 @@ class EditorTest : public QObject
         QTest::newRow("objects") << u"Start here\n\n```\ncode one\ncode two\n```\n\nBetween\n\n| aa | bb |\n| :--- | :--- |\n| cc | dd |\n\nUnder it\n\n---\n\nEnd here\n"_s;
         QTest::newRow("formats") << u"Start **bold** and *slanted* words\n\nA [link](https://example.com/a) in it\n\n- `code` first\n- last `code`\n\n- [x] **done** ~~gone~~\n\nA line that is long enough to wrap, more than once at this width of the window, with a few **bold words** in the middle of it and some `code there` too, and then it goes on for a while until it is on the third line of the paragraph.\n\n### Third *one*\n\nEnd here\n"_s;
         QTest::newRow("review") << u"Start here\n\nThe {--old--}{#s1}{++new++}{#s1} plan\n\n- one {==noted==}{#c1} two\n- three\n\n{==All of it==}{#c2}\n\nEnd here\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]},\"c2\":{\"posts\":[{\"author\":\"A\",\"text\":\"y\"}]}},\"suggestions\":{\"s1\":{\"author\":\"A\"}}} -->\n"_s;
+        QTest::newRow("colors") << u"Start <span style=\"color:red\">here</span>\n\n<span style=\"color:red\">Alpha **bold** in</span> <span style=\"background-color:yellow\">it</span>\n\n- one <span style=\"background-color:yellow\">two</span>\n- <span style=\"color:red\">three</span>\n  - four\n\n## <span style=\"color:red\">Head</span> two\n\n| aa | <span style=\"color:red\">bb</span> |\n| :--- | :--- |\n| cc | dd |\n\n> more <span style=\"color:red\">words</span>\n\nEnd <span style=\"color:red\">he</span>re\n"_s;
         QTest::newRow("cards") << u"Start here\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nBetween\n\n[📎 a.pdf](a.pdf)\n\nUnder it\n\n1. first\n2. second\n\n   more of it\n3. third\n\nEnd here\n"_s;
     }
 
@@ -508,7 +513,7 @@ class EditorTest : public QObject
     {
         static const QRegularExpression markup(u"\\[!\\w+\\]|\\[[ x]\\]|\\d+\\.(?= |$)|:---|[^\\w]"_s, QRegularExpression::MultilineOption);
         // (Sorted: what an item holds stays with its first half when it is split.)
-        QString out = QString(text).remove(markup);
+        QString out = Colors::withoutColors(text).remove(markup);
         std::ranges::sort(out);
         return out;
     }
@@ -587,8 +592,8 @@ class EditorTest : public QObject
                 } else if ((step == u"ctrl+Z"_s ? couldUndo : couldRedo) && now == was && blocksBefore == model()->rootItem()->childCount() && (!field() || field()->property("text").toString() == typed)) {
                     wrong = u"(nothing undone)"_s;
                 }
-            } else if (note.contains(u"{#"_s) && (step.startsWith(u"type "_s) || step.contains(u"Return"_s) || step.contains(u"Delete"_s) || step.contains(u"Backspace"_s))) {
-                // (Edits go around the marks of comments and suggestions: reviewtest has what they do.)
+            } else if ((note.contains(u"{#"_s) || was.contains(u"<span"_s) || now.contains(u"<span"_s)) && (step.startsWith(u"type "_s) || step.contains(u"Return"_s) || step.contains(u"Delete"_s) || step.contains(u"Backspace"_s))) {
+                // (Edits go around the marks of comments, suggestions and colours: reviewtest has what they do.)
             } else if (step.startsWith(u"type "_s) && mapped && !blocks) {
                 const QString letter = step.mid(5) + Caret;
                 expect(selection.hasMatch() ? QString(before).replace(span, letter) : QString(before).replace(Caret, letter));
@@ -620,6 +625,8 @@ class EditorTest : public QObject
                     same(letters(now), letters(QString(before).remove(span)), u"(other letters than cut)"_s);
                 }
             } else if (step == u"join"_s) {
+                same(letters(now), letters(was), u"(the letters changed)"_s);
+            } else if (step.startsWith(u"block color"_s)) {
                 same(letters(now), letters(was), u"(the letters changed)"_s);
             } else if (step.startsWith(u"block case"_s)) {
                 same(letters(now.toLower()), letters(was.toLower()), u"(the letters changed)"_s);
@@ -984,6 +991,30 @@ ApplicationWindow {
         row("case: not of addresses", u"«a [link](Some/Page.md) `b`»"_s, u"block case 0"_s, u"«A [LINK](Some/Page.md) `B`»"_s);
         row("case: undone", u"one «two»"_s, u"block case 2, ctrl+Z"_s, u"one two‸"_s);
         row("case: selected blocks", u"one *two*\n\n- [ ] three\n  - four\n\nE‸nd"_s, u"drag one > four, block case 0, click End, Home"_s, u"ONE *TWO*\n\n- [ ] THREE\n  - FOUR\n\n‸End"_s);
+        row("undo from a to-do item", u"One\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s, u"click One, block copy, click milk, ctrl+Z, click One, Home"_s, u"‸One\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home"_s);
+        row("undo of what is typed in a to-do item", u"<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nEnd"_s, u"click call, type xy, wait 700, type z, ctrl+Z, ctrl+Z, click End, Home"_s, u"<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\n‸End"_s);
+        row("ctrl+D on an empty line", u"One‸"_s, u"Return, block copy, type x"_s, u"One\n\nx‸"_s);
+        row("shift+enter in a cell", u"| aa | bb |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, shift+Return, type x"_s, u"| aa | bxb |\n| :--- | :--- |\n| cc | dd |\n(caret in: bxb)"_s);
+        row("color: selected text", u"One «two» three"_s, u"block color color:red"_s, u"One <span style=\"color:red\">«two»</span> three"_s);
+        row("color: the word at the caret, then typing in it", u"One tw‸o three"_s, u"block color color:red, type x"_s, u"One <span style=\"color:red\">twx‸o</span> three"_s);
+        row("color: the last one again takes it off", u"One «two» three"_s, u"block color back:yellow, block color, type 2"_s, u"One 2‸ three"_s);
+        row("color: undone", u"One «two» three"_s, u"block color color:red, ctrl+Z"_s, u"One two‸ three"_s);
+        row("color: typed over, it stays", u"One <span style=\"color:red\">«two»</span> three"_s, u"type 2"_s, u"One <span style=\"color:red\">2‸</span> three"_s);
+        row("color: arrows over its tags", u"One <span style=\"color:red\">tw‸o</span> three"_s, u"Right, Right, Right, type x, Left, Left, Left, Left, type y"_s, u"One <span style=\"color:red\">twy‸o</span> txhree"_s);
+        row("color: Backspace after it", u"One <span style=\"color:red\">two</span>‸ three"_s, u"Backspace"_s, u"One <span style=\"color:red\">tw‸</span> three"_s);
+        row("color: Delete before it", u"One ‸<span style=\"color:red\">two</span> three"_s, u"Delete, Delete, Delete, Delete"_s, u"One ‸three"_s);
+        row("color: a selection over its end", u"One <span style=\"color:red\">two</span> t‸hree"_s, u"shift+Left, shift+Left, shift+Left, Delete"_s, u"One <span style=\"color:red\">tw‸</span>hree"_s);
+        row("color: Return in it", u"One <span style=\"color:red\">tw‸o</span>"_s, u"Return, type x"_s, u"One <span style=\"color:red\">tw</span>\n\nx‸<span style=\"color:red\">o</span>"_s);
+        row("color: a line break in it", u"One <span style=\"color:red\">tw‸o</span>"_s, u"shift+Return, type x"_s, u"One <span style=\"color:red\">tw</span>  \n<span style=\"color:red\">x‸o</span>"_s);
+        row("color: Backspace at the start joins", u"One <span style=\"color:red\">two</span>\n\n‸<span style=\"color:red\">three</span>"_s, u"Backspace, type x"_s, u"One <span style=\"color:red\">two</span>x‸<span style=\"color:red\">three</span>"_s);
+        row("color: a heading", u"## One «two»"_s, u"block color color:blue"_s, u"## One <span style=\"color:royalblue\">«two»</span>"_s);
+        row("color: bold text in it", u"One **two** ‸three"_s, u"shift+Home, block color color:red"_s, u"<span style=\"color:red\">«One **two** »</span>three"_s);
+        row("color: selected blocks", u"one *two*\n\n- [ ] three\n  - four\n\nE‸nd"_s, u"drag one > four, block color back:yellow, click End, Home"_s, u"<span style=\"background-color:yellow\">one *two*</span>\n\n- [ ] <span style=\"background-color:yellow\">three</span>\n  - <span style=\"background-color:yellow\">four</span>\n\n‸End"_s);
+        row("color: selected blocks, none again", u"<span style=\"background-color:yellow\">one</span>\n\n- <span style=\"color:red\">two</span>\n\nE‸nd"_s, u"drag one > two, block color back:, block color color:, click End, Home"_s, u"one\n\n- two\n\n‸End"_s);
+        row("color: a cell of a table", u"| aa | bb |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, block color color:red, type x"_s, u"| aa | <span style=\"color:red\">bxb</span> |\n| :--- | :--- |\n| cc | dd |\n(caret in: <span style=\"color:red\">bxb</span>)"_s);
+        row("color: in a cell, over its tags", u"| aa | <span style=\"color:red\">bb</span> |\n| :--- | :--- |\n| cc | dd |"_s, u"click bb, Right, Backspace, Backspace, type x"_s, u"| aa | x |\n| :--- | :--- |\n| cc | dd |\n(caret in: x)"_s);
+        row("color: not of code", u"```\na_b‸\n```"_s, u"shift+Home, block color color:red"_s, u"```\n‹a_b›\n```"_s);
+        row("color: written by hand", u"One <span style='color: Red'>tw‸o</span>"_s, u"type x"_s, u"One <span style='color: Red'>twx‸o</span>"_s);
         row("case: code", u"```\na_b *c*‸\n```"_s, u"shift+Home, block case 0"_s, u"```\n«A_B *C*»\n```"_s);
         // Turn into, from the menu.
         row("turn: a paragraph into a heading", u"One\n\nT‸wo"_s, u"turn Heading 2, type x"_s, u"One\n\n## Twox‸"_s);
@@ -1423,7 +1454,7 @@ ApplicationWindow {
                               u"shift+Return"_s, u"Left"_s, u"Right"_s, u"Up"_s, u"Down"_s, u"Home"_s, u"Home"_s, u"End"_s, u"End"_s, u"shift+Home"_s, u"shift+Home"_s, u"shift+End"_s, u"shift+Left"_s, u"shift+Right"_s,
                               u"shift+Up"_s, u"shift+Down"_s, u"ctrl+A"_s, u"ctrl+Left"_s, u"ctrl+Right"_s, u"ctrl+shift+Left"_s, u"ctrl+Backspace"_s, u"ctrl+Z"_s, u"ctrl+Z"_s, u"ctrl+shift+Z"_s, u"ctrl+C"_s, u"ctrl+V"_s, u"ctrl+V"_s, u"ctrl+X"_s, u"Tab"_s, u"shift+Tab"_s, u"click"_s, u"click"_s,
                               u"drag"_s, u"drag"_s, u"drag"_s, u"join"_s, u"wait 520"_s, u"away, back"_s,
-                              u"block copy"_s, u"block del"_s, u"block up"_s, u"block down"_s, u"block case"_s, u"turn"_s, u"turn"_s};
+                              u"block copy"_s, u"block del"_s, u"block up"_s, u"block down"_s, u"block case"_s, u"block color"_s, u"turn"_s, u"turn"_s};
         const QStringList words{u"Alpha"_s, u"one two"_s, u"three"_s, u"four"_s, u"Gamma"_s, u"second"_s, u"task"_s, u"Head"_s, u"Last"_s, u"Title"_s, u"Start"_s, u"quote"_s, u"more"_s,
                                 u"callout"_s, u"in it"_s, u"open"_s, u"inside"_s, u"folded"_s, u"End"_s, u"code two"_s, u"Between"_s, u"bold"_s, u"link"_s, u"first"_s, u"last"_s, u"done"_s, u"width"_s, u"while"_s, u"Third"_s, u"plan"_s, u"noted"_s, u"All of"_s, u"more of"_s, u"third"_s, u"Under"_s, u"cc"_s};
         for (int seed = first; seed < first + rounds; ++seed) {
@@ -1440,7 +1471,7 @@ ApplicationWindow {
             QStringList steps{u"click "_s + somewhere()};
             for (int i = 0; i < 14; ++i) {
                 const QString step = any.at(r.bounded(int(any.size())));
-                steps << (step == u"block case"_s ? u"block case %1"_s.arg(r.bounded(3)) : step == u"turn"_s ? u"turn "_s + m_manager.blockKinds().at(r.bounded(int(m_manager.blockKinds().size()))) : step == u"click"_s ? u"click "_s + somewhere() : step == u"drag"_s ? u"drag %1 > %2"_s.arg(somewhere(), somewhere()) : step);
+                steps << (step == u"block color"_s ? QStringList{u"block color color:red"_s, u"block color back:yellow"_s, u"block color color:"_s, u"block color"_s}.at(r.bounded(4)) : step == u"block case"_s ? u"block case %1"_s.arg(r.bounded(3)) : step == u"turn"_s ? u"turn "_s + m_manager.blockKinds().at(r.bounded(int(m_manager.blockKinds().size()))) : step == u"click"_s ? u"click "_s + somewhere() : step == u"drag"_s ? u"drag %1 > %2"_s.arg(somewhere(), somewhere()) : step);
             }
             QString wrong = play(note, steps);
             if (wrong.isEmpty()) {

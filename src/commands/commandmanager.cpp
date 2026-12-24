@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "commandmanager.h"
+#include "colorhelper.h"
 
 #include <KLocalizedString>
 #include <QScopedValueRollback>
@@ -322,22 +323,18 @@ QVariantMap CommandManager::changedCase(const QString &text, int from, int to, i
     return {{u"text"_s, changed.text}, {u"from"_s, changed.from}, {u"to"_s, changed.to}};
 }
 
-void CommandManager::changeCaseOf(const QList<TreeItem *> &blocks, int how)
+QList<std::pair<TreeItem *, QString>> CommandManager::textsIn(const QList<TreeItem *> &blocks) const
 {
-    auto stack = currentUndoStack();
-    if (!stack || m_readOnly) {
-        return;
-    }
-    m_model->flushEdits();
     // As Markdown, item by item: whatever is in them, only its text changes.
-    QList<std::pair<TreeItem *, QString>> changed;
+    QList<std::pair<TreeItem *, QString>> texts;
     const std::function<void(TreeItem *)> look = [&](TreeItem *block) {
         const auto type = block->type();
-        if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading || type == MDOptions::ElementType::Code || type == MDOptions::ElementType::Table) {
-            const QString text = type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading ? getBlockText(block) : blocksToMarkdown({block});
-            if (const QString other = changedCase(text, 0, int(text.size()), how, true).value(u"text"_s).toString(); other != text) {
-                changed.append({block, other});
-            }
+        if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading) {
+            texts.append({block, getBlockText(block)});
+            return;
+        }
+        if (type == MDOptions::ElementType::Code || type == MDOptions::ElementType::Table) {
+            texts.append({block, blocksToMarkdown({block})});
             return;
         }
         const auto children = block->children();
@@ -348,14 +345,72 @@ void CommandManager::changeCaseOf(const QList<TreeItem *> &blocks, int how)
     for (TreeItem *block : topmostOf(blocks)) {
         look(block);
     }
+    return texts;
+}
+
+void CommandManager::changeTexts(const QList<TreeItem *> &blocks, const QString &name, const std::function<QString(const QString &)> &change)
+{
+    auto stack = currentUndoStack();
+    if (!stack || m_readOnly) {
+        return;
+    }
+    m_model->flushEdits();
+    QList<std::pair<TreeItem *, QString>> changed;
+    for (const auto &[block, text] : textsIn(blocks)) {
+        if (const QString other = change(text); other != text) {
+            changed.append({block, other});
+        }
+    }
     if (changed.isEmpty()) {
         return;
     }
-    stack->beginMacro(u"Change case"_s);
+    stack->beginMacro(name);
     for (const auto &[block, text] : std::as_const(changed)) {
         parseBlock(block, text);
     }
     stack->endMacro();
+}
+
+void CommandManager::changeCaseOf(const QList<TreeItem *> &blocks, int how)
+{
+    changeTexts(blocks, u"Change case"_s, [&](const QString &text) {
+        return changedCase(text, 0, int(text.size()), how, true).value(u"text"_s).toString();
+    });
+}
+
+QVariantMap CommandManager::lookOf(const QList<TreeItem *> &blocks) const
+{
+    QVariantMap look{{u"color"_s, QString()}, {u"back"_s, QString()}};
+    bool first = true;
+    const ColorHelper colors;
+    for (const auto &[block, text] : textsIn(blocks)) {
+        if (block->type() == MDOptions::ElementType::Code || text.trimmed().isEmpty()) {
+            continue;
+        }
+        const QVariantMap one = colors.lookOf(text, 0, int(text.size()));
+        for (const QString &key : {u"color"_s, u"back"_s}) {
+            if (first) {
+                look.insert(key, one.value(key));
+            }
+            if (!one.contains(key) || look.value(key) != one.value(key)) {
+                look.remove(key);
+            }
+        }
+        first = false;
+    }
+    return look;
+}
+
+void CommandManager::colorOf(const QList<TreeItem *> &blocks, const QVariantMap &look)
+{
+    const ColorHelper colors;
+    if (m_model && !m_readOnly) {
+        m_model->flushEdits();
+    }
+    const QVariantMap how = colors.choose(look, look.isEmpty() ? lookOf(blocks) : QVariantMap());
+    changeTexts(blocks, u"Color"_s, [&](const QString &text) {
+        return colors.paint(text, 0, int(text.size()), how).value(u"text"_s).toString();
+    });
 }
 
 QVariantMap CommandManager::pictureOf(const QString &markdown) const
@@ -474,6 +529,12 @@ void CommandManager::duplicateBlocks(const QList<TreeItem *> &blocks, TreeItem *
     static const QRegularExpression id(uR"(([+-]\}|~~\})\{#[A-Za-z0-9_-]+\})"_s);
     static const QRegularExpression row(uR"(^([ \t>]*[-*+][ \t]+\[[ xX]\][ \t].*?)[ \t]+\^[a-z0-9]{4,8}[ \t]*$)"_s, QRegularExpression::MultilineOption);
     const QString markdown = blocksToMarkdown(top).replace(comment, u"\\1"_s).replace(id, u"\\1"_s).replace(row, u"\\1"_s);
+    if (markdown.trimmed().isEmpty()) { // an empty line
+        if (focused) {
+            m_model->requestFocus(focused, position);
+        }
+        return;
+    }
     // Where the caret is in the block.
     QList<int> rows;
     if (top.size() == 1 && focused && (focused == top.first() || focused->isDescendantOf(top.first()))) {

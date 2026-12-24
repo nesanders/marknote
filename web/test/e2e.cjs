@@ -2432,6 +2432,107 @@ async function demoBlockKeys(browser, errors) {
     await ctx.close();
 }
 
+// Colored text and highlights: from the toolbar, the block menu and Ctrl+Shift+H, with their tags never in sight.
+async function demoColors(browser, errors) {
+    const { ctx, page, now, put } = await noteWith(browser, errors, 'One two three\n\n- four **five**\n- six\n\nLast');
+    // (Tags in short: "<red>two</>".)
+    const text = async () => (await now()).replace(/<span style="(?:background-)?color:(\w+)">/g, '<$1>').replaceAll('</span>', '</>');
+    const is = async (want) => assert.equal(await text(), want);
+    const pick = async (name) => {
+        await page.locator('.format-bar button[aria-label="Text color and highlight"]').click();
+        await page.locator(`.color-menu button[aria-label="${name}"]`).click();
+    };
+    const visible = () => page.evaluate(() => document.querySelector('.cm-content').innerText);
+    await put('two', 0, 3);
+    await pick('Text color: red');
+    await is('One <red>[two]</> three\n\n- four **five**\n- six\n\nLast');
+    assert.equal(await page.locator('.cm-line .md-text-red').innerText(), 'two');
+    assert.doesNotMatch(await visible(), /span|</);
+    // The menu shows what it is.
+    await page.locator('.format-bar button[aria-label="Text color and highlight"]').click();
+    assert.equal(await page.locator('.color-menu .swatch.on').evaluateAll((all) => all.map((b) => b.ariaLabel).join()), 'Text color: red,Highlight: none');
+    await shot(page, 'color-menu');
+    await page.locator('.block-menu-overlay').click({ position: { x: 5, y: 5 } });
+    // Typed over, it has the color; the caret and Backspace step over the tags.
+    await page.keyboard.type('2');
+    await is('One <red>2|</> three\n\n- four **five**\n- six\n\nLast');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('x');
+    await is('One <red>2</> tx|hree\n\n- four **five**\n- six\n\nLast');
+    for (let i = 0; i < 3; ++i) await page.keyboard.press('Backspace');
+    await is('One <red>2</>|hree\n\n- four **five**\n- six\n\nLast');
+    await page.keyboard.press('ArrowLeft');
+    await is('One <red>|2</>hree\n\n- four **five**\n- six\n\nLast');
+    await page.keyboard.press('ArrowRight');
+    await is('One <red>2|</>hree\n\n- four **five**\n- six\n\nLast');
+    // Enter in it: both parts have it. Then all of it goes, and nothing is left.
+    await page.keyboard.type('ab');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    await is('One <red>2a</>\n\n|<red>b</>hree\n\n- four **five**\n- six\n\nLast');
+    await page.keyboard.press('Delete');
+    await is('One <red>2a</>\n\n|hree\n\n- four **five**\n- six\n\nLast');
+    for (let i = 0; i < 9 && !(await text()).replace(/[[\]|]/g, '').startsWith('One <red>two</> three'); ++i) await page.keyboard.press('Control+z');
+    // The last color again, over several blocks; once more takes it off.
+    await put('three', 0, 18);
+    await pick('Highlight: yellow');
+    await is('One <red>two</> <yellow>[three</>\n\n- <yellow>four </>**<yellow>fi]</>ve**\n- six\n\nLast');
+    await put('six', 1);
+    await page.keyboard.press('Control+Shift+H');
+    await is('One <red>two</> <yellow>three</>\n\n- <yellow>four </>**<yellow>fi</>ve**\n- <yellow>s|ix</>\n\nLast');
+    await page.keyboard.press('Control+Shift+H');
+    await is('One <red>two</> <yellow>three</>\n\n- <yellow>four </>**<yellow>fi</>ve**\n- s|ix\n\nLast');
+    // Find looks in the text, not in the tags; a part copied has no half of a tag.
+    await page.keyboard.press('Control+f');
+    await page.locator('.cm-search [name=search]').pressSequentially('re');
+    await page.waitForSelector('.cm-searchMatch');
+    assert.deepEqual(await page.locator('.cm-searchMatch').allInnerTexts(), ['re']); // (of "three", not of "red")
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    assert.match(await text(), /<yellow>th\[re\]e/);
+    await page.keyboard.press('Escape');
+    await put('two', 1, 11);
+    await page.keyboard.press('Control+c');
+    await put('Last', 4);
+    await page.keyboard.press('Control+v');
+    assert.match(await text(), /\n\nLastwo \|$/);
+    await page.keyboard.press('Control+z');
+    // From the block's menu: all of the block.
+    await put('Last');
+    await page.locator('.cm-line', { hasText: 'Last' }).hover();
+    await page.waitForTimeout(80);
+    await page.locator('.cm-block-grip').click();
+    await page.locator('.cm-block-menu button', { hasText: 'Color' }).click();
+    await shot(page, 'color-block-menu');
+    await page.locator('.cm-block-menu button', { hasText: /^A?Blue$/ }).click();
+    assert.match(await text(), /\n\n\|<royalblue>Last<\/>$/);
+    // In the source, the tags are there; other HTML never is more than text.
+    await page.getByLabel('Source', { exact: true }).click();
+    await page.waitForSelector('.cm-source');
+    assert.match(await visible(), /<span style="color:royalblue">Last<\/span>/);
+    await page.getByLabel('Source', { exact: true }).click();
+    await page.waitForSelector('.cm-live');
+    // Suggesting: no.
+    await setMode(page, 'Suggesting');
+    await put('six', 0, 3);
+    const before = await now();
+    await page.keyboard.press('Control+Shift+H');
+    assert.equal(await now(), before);
+    await page.getByText('This cannot be suggested').first().waitFor();
+    // Shown in the note, in light and in dark.
+    await setMode(page, 'Viewing');
+    await page.waitForSelector('.rendered .md-text-red');
+    assert.equal(await page.locator('.rendered').innerText().then((t) => /span|</.test(t)), false);
+    const colorOf = (sel, key) => page.locator(sel).first().evaluate((el, k) => getComputedStyle(el)[k], key);
+    assert.equal(await colorOf('.rendered .md-text-red', 'color'), 'rgb(201, 55, 44)');
+    assert.equal(await colorOf('.rendered .md-back-yellow', 'backgroundColor'), 'rgb(251, 239, 176)');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    assert.equal(await colorOf('.rendered .md-text-red', 'color'), 'rgb(255, 138, 128)');
+    await shot(page, 'colors-dark');
+    await ctx.close();
+}
+
 // The menu of a block's handle; a link to a block, pasted and followed.
 async function demoHandleMenu(browser, errors) {
     const rest = Array.from({ length: 40 }, (_, i) => `Line ${i}`).join('\n\n');
@@ -3005,7 +3106,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

@@ -13,6 +13,9 @@
 // `node test/gdocs-cases.js callouts > ../src/autotests/data/gdocs-callouts.json`
 // records those with callouts and toggles (docs/callouts.md).
 //
+// `node test/gdocs-cases.js colors > ../src/autotests/data/gdocs-colors.json`
+// records those with colored text (docs/colors.md), and one with suggestions in a comment.
+//
 // `node test/gdocs-cases.js pictures > ../src/autotests/data/gdocs-pictures.json`
 // records those with pictures ({pictures: true, …}; sync has the note's pictures
 // as its third part). Their steps: {drop: line} deletes a line of the note,
@@ -204,13 +207,23 @@ async function record() {
         console.log(`[\n${cases.map((c) => JSON.stringify(c)).join(',\n')}\n]`);
         return;
     }
-    const boxed = process.argv[2] === 'callouts';
-    const note = boxed ? CALLOUTS : '# Top\n\nAlpha beta.\n\n- item\n- other\n\nOmega.\n';
+    const boxed = ['callouts', 'colors'].includes(process.argv[2]);
+    const note = boxed ? (process.argv[2] === 'colors' ? COLORED : CALLOUTS) : '# Top\n\nAlpha beta.\n\n- item\n- other\n\nOmega.\n';
     for (let round = 1; round <= (boxed ? 40 : 60); ++round) cases.push((await textCase(round, note)).c);
+    if (process.argv[2] === 'colors') {
+        // A suggestion in the text a comment is on.
+        const c = { note: 'One {==two {++new++}{#s1} three {--old--}{#s2}==}{#c1} four.\n', steps: [{ sync: [] }, { doc: [5, 'x'] }, { sync: [] }, { accept: 0 }, { sync: [] }] };
+        await replay(c, (step, note, doc) => (step.sync = [note, doc]));
+        cases.push(c);
+    }
     console.log(`[\n${cases.map((c) => JSON.stringify(c)).join(',\n')}\n]`);
 }
 
 const CALLOUTS = '# Top\n\nAlpha beta.\n\n> [!NOTE]\n> Boxed text.\n>\n> - item\n> - other\n\n> [!toggle]- Title\n> Folded.\n>\n> > [!TIP] Inner\n> > deep\n\nOmega.\n';
+
+const RED = '<span style="color:red">';
+const MARKED = '<span style="background-color:yellow">';
+export const COLORED = `# Top ${RED}red</span>\n\nAlpha ${RED}beta gamma</span> delta **bold ${MARKED}and marked</span>**.\n\n- ${RED}all of it</span>\n- item\n\n| a | ${MARKED}b</span> |\n| - | - |\n| c | d |\n\nOmega.\n`;
 
 /** A random case: typing on both sides and suggestions, with syncs. */
 export async function textCase(round, note = CALLOUTS) {

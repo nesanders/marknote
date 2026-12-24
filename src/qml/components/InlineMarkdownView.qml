@@ -37,7 +37,7 @@ Item {
     readonly property string codeStyle: "font-family:'" + Kirigami.Theme.fixedWidthFont.family + "','Hack','DejaVu Sans Mono',monospace; background-color:"
         + Qt.tint(Kirigami.Theme.backgroundColor, Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)) + ";"
     readonly property string html: {
-        const h = PageLinkHelper.inlineHtml(root.markdown, root.notePath);
+        const h = ColorHelper.renderHtml(PageLinkHelper.inlineHtml(root.markdown, root.notePath), Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark);
         const chipped = h.indexOf(".md") === -1 ? h
             : PageLinkHelper.renderHtml(h, root.notePath, Kirigami.Theme.textColor.toString(), Kirigami.Theme.disabledTextColor.toString());
         return chipped.replace(/<code>/g, "<code style=\"" + root.codeStyle + "\">");

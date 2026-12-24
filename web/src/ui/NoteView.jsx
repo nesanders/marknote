@@ -11,6 +11,7 @@ import { openDuePicker, closeDuePicker } from './duepicker.js';
 import { startTodoDrag } from './tododrag.js';
 import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
 import { CASES } from './blockhandles.js';
+import { COLORS, colorsOf } from '../colors.js';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
 import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
 import { enhance } from '../extras.js';
@@ -872,6 +873,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     const [tab, setTab] = useState('format');
     const [notePicker, setNotePicker] = useState(false);
     const [caseMenu, setCaseMenu] = useState(false); // the toolbar's Aa menu
+    const [colorMenu, setColorMenu] = useState(null); // the toolbar's colors: {color, back} of what is selected
     const [, setCaret] = useState(0); // re-render the toolbar's ¶/H state as the caret moves
     // A tab whose buttons do not fit scrolls sideways: fade the edge that has more.
     const groupRef = useRef(null);
@@ -912,7 +914,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             at.image.width && ['Original size', 'image', () => !blocked() && changeImage(at, { width: 0 })],
         ].filter(Boolean);
     };
-    const blockEnv = { blocked, suggesting, openLink, editCaption, more: imageItems, changeCase: actions.changeCase, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
+    const blockEnv = { blocked, suggesting, openLink, editCaption, more: imageItems, changeCase: actions.changeCase, color: actions.color, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
     const run = (name, ...args) => () => {
         if (!viewRef.current || blocked()) return;
         actions[name](viewRef.current, ...args);
@@ -925,6 +927,10 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             { icon: 'strike', title: 'Strikethrough (Ctrl+Shift+X)', run: run('strike') },
             { icon: 'code', title: 'Code', run: run('code') },
             { label: 'Aa', title: 'Change case (Ctrl+U, Ctrl+Shift+U, Ctrl+Alt+U)', run: () => setCaseMenu(!caseMenu), on: () => caseMenu },
+            { icon: 'color', title: 'Text color and highlight (Ctrl+Shift+H: the last one again)', on: () => Boolean(colorMenu), run: () => {
+                const { state } = viewRef.current;
+                setColorMenu(colorMenu ? null : colorsOf(state.doc.toString(), state.selection.main.from, state.selection.main.to));
+            } },
             '|',
             { label: '¶', title: 'Paragraph (Ctrl+Alt+0)', run: run('setHeading', 0), on: () => level === 0 },
             ...[1, 2, 3, 4, 5, 6].map((n) => ({ label: `H${n}`, title: n <= 4 ? `Heading ${n} (Ctrl+Alt+${n})` : `Heading ${n}`, run: run('setHeading', n), on: () => level === n })),
@@ -1072,6 +1078,28 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                                         run('changeCase', how)();
                                     }}><span>{label}</span><code>{keys}</code></button>
                                 ))}
+                            </div>
+                        </div>
+                    )}
+                    {colorMenu && (
+                        <div class="block-menu-overlay" onMouseDown={(e) => e.preventDefault()} onClick={() => setColorMenu(null)}>
+                            <div class="block-menu color-menu" role="menu" aria-label="Color" onClick={(e) => e.stopPropagation()}>
+                                {[['color', 'Text color', 'text'], ['back', 'Highlight', 'back']].map(([key, title, part]) => (
+                                    <>
+                                        <div class="block-menu-section">{title}</div>
+                                        <div class="color-swatches" role="group" aria-label={title}>
+                                            {['', ...COLORS.map((c) => c[0])].map((name) => (
+                                                <button role="menuitemradio" aria-checked={colorMenu[key] === name} class={`swatch${colorMenu[key] === name ? ' on' : ''}`} style={name ? { [key === 'back' ? 'background' : 'color']: `var(--${part}-${name})` } : undefined}
+                                                    title={name ? name[0].toUpperCase() + name.slice(1) : 'None'} aria-label={`${title}: ${name || 'none'}`}
+                                                    onClick={() => {
+                                                        setColorMenu(null);
+                                                        run('color', { [key]: name })();
+                                                    }}>{name ? 'A' : <Icon name="close" size={16} />}</button>
+                                            ))}
+                                        </div>
+                                    </>
+                                ))}
+                                <p>For the selected text, or the word at the cursor</p>
                             </div>
                         </div>
                     )}

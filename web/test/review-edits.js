@@ -10,11 +10,15 @@
 // is recorded.
 
 import * as Review from '../src/review.js';
+import { withoutColors } from '../src/colors.js';
 
 export const DATA = '\n\n<!-- marknote-review {"suggestions":{"sX":{"author":"Ann","time":"t"},"sY":{"author":"Bob","time":"t"}}} -->\n';
+const RED = '<span style="color:red">';
 export const TEXTS = [
     'ab{++cd++}{#sX}ef', 'ab{--cd--}{#sX}ef', '{++cd++}{#sX}{--gh--}{#sX} z', '{++cd++}{#sY}ef', 'a{==note==}{#c1}b',
     '{++a++}{#sX}\n{++b++}{#sX}', '{--a--}{#sX}{++b++}{#sX}{--c--}{#sY}', '{++x++}{#sX}', '- a\n- {++b++}{#sX}\n', 'x `code` {++n++}{#sX}',
+    // Coloured text (docs/colors.md).
+    `a${RED}bc</span>d`, `${RED}b</span>`, `${RED}a {++b++}{#sX}</span>c`, `a{++${RED}b</span>++}{#sX}`, `{==a${RED}b</span>==}{#c1}`, `a ${RED}b</span>${RED}c</span>`,
 ];
 const INSERTS = ['', 'q', 'q\nr', '\n', '+', '}'];
 
@@ -22,19 +26,19 @@ const bodyOf = (t) => t.split('\n<!--')[0].replace(/\n+$/, '');
 /** The text people see: without marker syntax. */
 const seen = (t) => {
     const hidden = new Set();
-    for (const m of Review.parseMarks(t)) {
+    for (const m of Review.editMarks(t)) {
         for (let p = m.start; p < m.end; ++p) if (p < m.from || p >= m.to) hidden.add(p);
     }
     return [...t].filter((_, p) => !hidden.has(p)).join('');
 };
-const cut = (t) => /\{#|#\}|\+\+|--\}|\{--|==/.test(Review.parseMarks(t).reduceRight((x, m) => x.slice(0, m.start) + x.slice(m.end), t));
+const cut = (t) => /\{#|#\}|\+\+|--\}|\{--|==/.test(Review.parseMarks(t).reduceRight((x, m) => x.slice(0, m.start) + x.slice(m.end), t)) || /<|>/.test(withoutColors(t));
 const rejected = (t) => seen(bodyOf(Review.apply(t, { type: 'rejectAll' }) ?? t)).replace(/\s/g, '');
 
 /** All of them: [mode, text index, from, to, insert, dir, text, cursor]; calls bad(...) for a wrong one. */
 export function* edits(bad) {
     for (const [i, x] of TEXTS.entries()) {
         const text = x + DATA;
-        const inSyntax = (p) => Review.parseMarks(x).some((m) => (m.start < p && p < m.from) || (m.to < p && p < m.end));
+        const inSyntax = (p) => Review.editMarks(x).some((m) => (m.start < p && p < m.from) || (m.to < p && p < m.end));
         for (let a = 0; a <= x.length; ++a) {
             for (let b = a; b <= x.length; ++b) {
                 if (inSyntax(a) || inSyntax(b)) continue;
@@ -57,7 +61,7 @@ export function* edits(bad) {
     }
 }
 function seenBetween(x, a, b) {
-    const marks = Review.parseMarks(x);
+    const marks = Review.editMarks(x);
     let out = '';
     for (let p = a; p < b; ++p) if (!marks.some((m) => p >= m.start && p < m.end && (p < m.from || p >= m.to))) out += x[p];
     return out;

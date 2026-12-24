@@ -100,6 +100,9 @@ ecm_add_qml_module(marknote_static
         qml/EditorActions.qml
         qml/BlockContextMenu.qml
         qml/BlockMenuItem.qml
+        qml/ColorMenu.qml
+        qml/ColorSwatch.qml
+        qml/HiddenSyntax.qml
         qml/BlockPicture.qml
         qml/QuickOpenDialog.qml
         qml/BlockView.qml
@@ -192,6 +195,8 @@ ecm_add_qml_module(marknote_static
         reviewblock.h reviewblock.cpp
         joinlines.h joinlines.cpp
         words.h words.cpp
+        colors.h colors.cpp
+        colorhelper.h colorhelper.cpp
         turninto.h turninto.cpp
         quickopen.h quickopen.cpp
         noteimage.h noteimage.cpp

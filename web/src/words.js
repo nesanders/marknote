@@ -24,6 +24,7 @@ const MARKUP = new RegExp([
     // Suggestions and comments (docs/review.md): the text as it would be.
     String.raw`(?<review>\{--[\s\S]*?--\}|\{~~[\s\S]*?~>|~~\}|\{\+\+|\+\+\}|\{==|==\}|\{>>[\s\S]*?<<\}|\{#[A-Za-z0-9_-]+\})`,
     String.raw`(?<address><?(?:https?|ftp|mailto|file):[^\s<>)\]]+>?)`,
+    String.raw`(?<span><\/?span(?=[ \t>])[^<>\n]*>)`, // colors (docs/colors.md)
     String.raw`(?<tag><\/?[A-Za-z][^<>\n]*>|&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);)`,
     String.raw`(?<mark>\*+|~+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}]))`,
 ].join('|'), 'gmu');
@@ -41,7 +42,7 @@ function maskText(md) {
             return ' '.repeat(at) + text + ' '.repeat(all.length - at - text.length);
         }
         if (g.escape !== undefined) return NOTHING + all[1];
-        return (g.link ?? g.review ?? g.mark) !== undefined ? NOTHING.repeat(all.length) : ' '.repeat(all.length);
+        return (g.link ?? g.review ?? g.span ?? g.mark) !== undefined ? NOTHING.repeat(all.length) : ' '.repeat(all.length);
     });
 }
 

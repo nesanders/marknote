@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import { useEffect, useRef } from 'preact/hooks';
-import { EditorView, keymap, placeholder } from '@codemirror/view';
+import { Direction, EditorView, keymap, placeholder } from '@codemirror/view';
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state';
 import { basicSetup } from 'codemirror';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
-import { indentWithTab, undo, redo, indentMore, indentLess, isolateHistory } from '@codemirror/commands';
+import { cursorCharLeft, cursorCharRight, selectCharLeft, selectCharRight, indentWithTab, undo, redo, indentMore, indentLess, isolateHistory } from '@codemirror/commands';
 import { openSearchPanel } from '@codemirror/search';
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
@@ -18,6 +18,7 @@ import { loadEmoji } from '../emoji.js';
 import { blockHandles } from './blockhandles.js';
 import { blockRun, deleteBlocks, duplicateBlocks, moveBlockBy } from './blockcommands.js';
 import { caseChanges, textMask } from '../words.js';
+import { colorsOf, paint, parts } from '../colors.js';
 import { todoBlocks } from './todoedit.js';
 import { clickBelowToContinue } from './endclick.js';
 import { clickToFocus } from './clickfocus.js';
@@ -31,7 +32,7 @@ import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
 import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
-import { reviewMarks, suggestingMode } from './reviewedit.js';
+import { pastHidden, reviewMarks, suggestingMode } from './reviewedit.js';
 import { strikethroughSyntax } from '../tildes.js';
 import { linesToJoin } from './joinlines.js';
 
@@ -53,6 +54,15 @@ const markdownStyle = HighlightStyle.define([
 /** Wrap the selection (or insert a placeholder) with before/after. */
 function wrap(view, before, after = before, fallback = 'text') {
     const { from, to } = view.state.selection.main;
+    const several = from === to ? [] : parts(view.state.doc.toString(), from, to);
+    if (several.length && (several.length > 1 || several[0][0] !== from || several[0][1] !== to)) {
+        // From one color into another: each part has marks of its own.
+        const changes = several.flatMap(([a, b]) => [{ from: a, insert: before }, { from: b, insert: after }]);
+        const set = view.state.changes(changes);
+        view.dispatch({ changes: set, selection: { anchor: set.mapPos(several[0][0], 1), head: set.mapPos(several.at(-1)[1], -1) } });
+        view.focus();
+        return;
+    }
     const selected = view.state.sliceDoc(from, to) || fallback;
     view.dispatch({
         changes: { from, to, insert: before + selected + after },
@@ -151,6 +161,20 @@ function inVerbatim(state, pos) {
 }
 
 /**
+ * Left and Right step over a character people see, not over the hidden syntax beside it
+ * (./reviewedit.js) alone; Shift selects so. Returns false where there is none.
+ */
+function stepOverHidden(view, dir, extend = false) {
+    const { main, ranges } = view.state.selection;
+    if (ranges.length > 1 || !(extend || main.empty) || view.textDirectionAt(main.head) !== Direction.LTR) return false;
+    const head = pastHidden(view.state, main.head, dir);
+    if (head === main.head) return false;
+    view.dispatch({ selection: { anchor: extend ? main.anchor : head, head }, userEvent: 'select' });
+    if (extend) return (dir < 0 ? selectCharLeft : selectCharRight)(view) || true;
+    return stepAcrossBlocks(view, dir) || (dir < 0 ? cursorCharLeft : cursorCharRight)(view) || true;
+}
+
+/**
  * Left at the start of a block goes to the end of the previous block, and Right
  * at the end of a block to the start of the next one: the blank lines that
  * separate blocks in the Markdown are not places to stop (the desktop has no
@@ -228,6 +252,19 @@ export function headingLevel(state) {
     return /^(#{1,6})[ \t]/.exec(line.text.slice(textStart(state, line) - line.from))?.[1].length ?? 0;
 }
 
+const LAST_COLOR = 'marknote.color';
+
+/** The color used last ({color} or {back}), kept on this device; with `how`, that is it from now on. */
+function lastColor(how) {
+    try {
+        if (how) localStorage.setItem(LAST_COLOR, JSON.stringify(how));
+        else return JSON.parse(localStorage.getItem(LAST_COLOR)) ?? { back: 'yellow' };
+    } catch {
+        // no storage: a highlight
+    }
+    return { back: 'yellow' };
+}
+
 export const actions = {
     bold: (v) => wrap(v, '**'),
     italic: (v) => wrap(v, '*'),
@@ -260,6 +297,26 @@ export const actions = {
             const selection = EditorSelection.create(ranges.map((r) => (r.empty ? EditorSelection.cursor(set.mapPos(r.from, -1))
                 : EditorSelection.range(set.mapPos(r.anchor, r.anchor < r.head ? -1 : 1), set.mapPos(r.head, r.anchor < r.head ? 1 : -1)))), mainIndex);
             v.dispatch({ changes: set, selection, userEvent: 'input.case', annotations: isolateHistory.of('full') });
+        }
+        v.focus();
+    },
+    /**
+     * Colors what is selected, or the word at the caret (docs/colors.md). `how`: {color} and/or
+     * {back}, '' for none; without it the last one used, or none where it is that already.
+     * `only`: for this range instead.
+     */
+    color: (v, how, only = v.state.selection.main) => {
+        const body = v.state.doc.toString();
+        if (!how) {
+            how = lastColor();
+            const now = colorsOf(body, only.from, only.to);
+            if (Object.keys(how).every((k) => now[k] === how[k])) how = Object.fromEntries(Object.keys(how).map((k) => [k, '']));
+        } else if (Object.values(how).some(Boolean)) lastColor(how);
+        const { changes, from, to } = paint(body, only.from, only.to, how);
+        if (changes.length) {
+            const { main } = v.state.selection;
+            const selection = only === main ? (main.anchor <= main.head ? { anchor: from, head: to } : { anchor: to, head: from }) : undefined;
+            v.dispatch({ changes, selection, annotations: isolateHistory.of('full') });
         }
         v.focus();
     },
@@ -384,9 +441,11 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                         { key: 'Mod-u', run: edit('changeCase', 'upper') },
                         { key: 'Mod-Shift-u', run: edit('changeCase', 'lower') },
                         { key: 'Mod-Alt-u', run: edit('changeCase', 'capital') },
+                        // As in Notion.
+                        { key: 'Mod-Shift-h', run: edit('color') },
                         { key: 'Mod-a', run: selectBelowTitle },
-                        { key: 'ArrowLeft', run: (v) => stepAcrossBlocks(v, -1) },
-                        { key: 'ArrowRight', run: (v) => stepAcrossBlocks(v, 1) },
+                        { key: 'ArrowLeft', run: (v) => stepOverHidden(v, -1) || stepAcrossBlocks(v, -1), shift: (v) => stepOverHidden(v, -1, true) },
+                        { key: 'ArrowRight', run: (v) => stepOverHidden(v, 1) || stepAcrossBlocks(v, 1), shift: (v) => stepOverHidden(v, 1, true) },
                         { key: 'ArrowUp', run: (v) => stepOverGaps(v, false) },
                         { key: 'ArrowDown', run: (v) => stepOverGaps(v, true) },
                         // (On a Mac, Cmd+Shift+Up and Down select.)

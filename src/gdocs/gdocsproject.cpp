@@ -412,7 +412,9 @@ struct Projector {
             if (mit != marks.cend() && mit->end <= end) {
                 const Review::Mark m = *mit;
                 const int start = out.text.size();
-                if (m.type == u"comment"_s) {
+                if (m.type == u"color"_s) { // (the Doc does not have its colours)
+                    inline_(m.from, m.to, style, raw, sugg);
+                } else if (m.type == u"comment"_s) {
                     inline_(m.from, m.to, style, raw, sugg);
                     if (!m.id.isNull()) {
                         out.anchors << Anchor{m.id, start, int(out.text.size())};
@@ -586,10 +588,8 @@ Projection project(const QString &body, const PictureChars &pictures)
 {
     Projection out;
     Projector pr{body, out, pictures, {}};
-    for (const Review::Mark &m : Review::parseMarks(body)) {
-        if (m.parent.isEmpty()) {
-            pr.marks.insert(m.start, m);
-        }
+    for (const Review::Mark &m : Review::editMarks(body)) {
+        pr.marks.insert(m.start, m);
     }
     const QList<Block> blocks = blocksOf(body);
     for (int bi = 0; bi < blocks.size(); ++bi) {

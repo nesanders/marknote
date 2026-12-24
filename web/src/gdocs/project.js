@@ -5,7 +5,7 @@
 // per Markdown block, with where each character came from in the note, so
 // edits made in the Doc can be made in the Markdown and the other way round.
 
-import { lines as noteLines, parseMarks } from '../review.js';
+import { editMarks, lines as noteLines } from '../review.js';
 import { parseMarker } from '../callouts.js';
 import { tildesAt } from '../tildes.js';
 import { splitAlt } from '../images.js';
@@ -41,7 +41,7 @@ const indentWidth = (s) => [...s].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
  */
 export function project(body, pictures = null) {
     const out = { text: '', md0: [], md1: [], sugg: [], paras: [], spans: [], anchors: [], wrappers: [], images: [], pictures };
-    const marks = new Map(parseMarks(body).filter((m) => !m.parent).map((m) => [m.start, m]));
+    const marks = new Map(editMarks(body).map((m) => [m.start, m]));
     const blocks = blocksOf(body);
     const emit = (ch, a, b, sugg = null) => {
         out.text += ch;
@@ -222,7 +222,7 @@ function blocksIn(ls, outer, blocks) {
     }
 }
 
-/** Projects Markdown inline content body[i, end) (raw: only review markers are syntax, and pictures that are sent). */
+/** Projects Markdown inline content body[i, end) (raw: only review markers and colors are syntax, and pictures that are sent). */
 function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
     const spanFrom = (start, st) => {
         const keys = Object.keys(st);
@@ -232,7 +232,9 @@ function inline(s, i, end, style, out, marks, emit, raw, sugg = null) {
         const m = marks.get(i);
         if (m && m.end <= end) {
             const start = out.text.length;
-            if (m.type === 'comment') {
+            if (m.type === 'color') { // (the Doc does not have its colors)
+                inline(s, m.from, m.to, style, out, marks, emit, raw, sugg);
+            } else if (m.type === 'comment') {
                 inline(s, m.from, m.to, style, out, marks, emit, raw, sugg);
                 if (m.id) out.anchors.push({ id: m.id, start, end: out.text.length });
             } else {

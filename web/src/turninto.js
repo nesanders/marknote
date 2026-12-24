@@ -5,6 +5,7 @@
 // (The desktop has the same: src/turninto.cpp; cases in
 // src/autotests/data/turninto.json.)
 
+import { withoutColors } from './colors.js';
 import { countWords, textMask } from './words.js';
 
 /** What a block can be turned into, in the menu's order. */
@@ -87,7 +88,7 @@ export function turnInto(markdown, kind) {
     else if (kind === 'Callout') out = ['> [!NOTE]', ...quoted([...text, ...after])];
     else if (kind === 'Toggle') out = [`> [!toggle]- ${line()}`, ...quoted(more)];
     else {
-        const lines = [...text, ...after];
+        const lines = withoutColors([...text, ...after].join('\n')).split('\n'); // (code has none)
         const fence = '`'.repeat(Math.max(3, ...lines.map((l) => (/^ *(`+)/.exec(l)?.[1].length ?? 0) + 1)));
         out = [fence, ...lines, fence];
     }

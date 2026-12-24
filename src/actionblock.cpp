@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "actionblock.h"
+#include "colors.h"
 
 #include "databaseblock.h"
 #include "notemetadata/frontmatter.h"
@@ -242,7 +243,7 @@ QStringList headingsAbove(const QString &body, const QList<TodoBlock::Block> &bl
         }
         const auto h = headingRe.match(lines[i]);
         if (h.hasMatch() && !h.captured(1).trimmed().isEmpty()) {
-            heading = h.captured(1).trimmed();
+            heading = Colors::withoutColors(h.captured(1).trimmed());
         }
     }
     while (out.size() < blocks.size()) {

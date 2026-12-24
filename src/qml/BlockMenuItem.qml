@@ -11,6 +11,9 @@ Controls.MenuItem {
     id: root
 
     property string keys: ""
+    /// A color of the palette in place of the icon: text in it, or highlighted with it.
+    property string colorName: ""
+    property bool highlightName: false
 
     contentItem: RowLayout {
         spacing: Kirigami.Units.smallSpacing
@@ -18,7 +21,15 @@ Controls.MenuItem {
         Item { // (in line with the style's own items)
             Layout.preferredWidth: Kirigami.Units.smallSpacing
         }
+        ColorSwatch {
+            visible: root.colorName.length > 0
+            name: root.colorName
+            highlight: root.highlightName
+            Layout.preferredWidth: Kirigami.Units.iconSizes.small
+            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+        }
         Kirigami.Icon {
+            visible: root.colorName.length === 0
             source: root.icon.name
             Layout.preferredWidth: Kirigami.Units.iconSizes.small
             Layout.preferredHeight: Kirigami.Units.iconSizes.small

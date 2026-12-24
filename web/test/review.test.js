@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { apply, parseMarks, overview, renderHtml, split, join, newId, now, suggestEdit, lineBreakAt, directEdit } from '../src/review.js';
+import { apply, copyText, parseMarks, overview, renderHtml, split, join, newId, now, suggestEdit, lineBreakAt, directEdit } from '../src/review.js';
 import { renderUnsafeForTests } from '../src/markdown.js';
 
 const fixtures = JSON.parse(readFileSync(new URL('../../src/autotests/data/review.json', import.meta.url), 'utf8'));
@@ -46,6 +46,14 @@ test('overview lists threads in note order, orphans last', () => {
     const o = overview(t);
     assert.deepEqual(o.comments.map((c) => [c.ref, c.anchored, c.status]), [['c1', true, 'open'], ['c0', false, 'resolved']]);
     assert.deepEqual(o.suggestions.map((s) => [s.ref, s.author, s.deleted, s.inserted]), [['s1', 'Ann', '', 'x'], ['s2', '', 'y', 'z']]);
+});
+
+test('copyText leaves out half of a marker or of a color', () => {
+    const t = 'a <span style="color:red">bc</span> {++d++}{#s1} e';
+    assert.equal(copyText(t, 27, t.length), 'c {++d++}{#s1} e');
+    assert.equal(copyText(t, 0, 27), 'a b');
+    assert.equal(copyText(t, 0, 40), t.slice(0, 35) + ' d');
+    assert.equal(copyText(t, 2, 35), t.slice(2, 35));
 });
 
 test('renderHtml turns markers into elements, skipping code and strays', () => {

@@ -426,6 +426,17 @@ QtObject {
         onTriggered: root.inText(page => page.changeCase(2))
     }
 
+    // Color, with Notion's key
+
+    property Kirigami.Action lastColor: Kirigami.Action {
+        text: KI18n.i18nc("@action:inmenu", "Last Color Again")
+        tooltip: KI18n.i18nc("@info:tooltip", "Color the selected text, or the word at the cursor, as the last one; or take that color off")
+        icon.name: "color-picker"
+        shortcut: "Ctrl+Shift+H"
+        enabled: root.canFormat
+        onTriggered: root.inText(page => page.colorText({}))
+    }
+
     // Inline formatting and links
 
     property Kirigami.Action bold: Kirigami.Action {

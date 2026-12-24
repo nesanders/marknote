@@ -16,6 +16,7 @@
         { "name": "hidden data", "text": "<!-- marknote-todo -->\n- [ ] one\n\ntwo\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[]}}}\n-->", "words": 2 },
         { "name": "comments and suggestions", "text": "{==one==}{#c1} {++two++}{#s1} {--three--}{#s2} {~~four~>five six~~}{#s3} un{--der--}done", "words": 5 },
         { "name": "HTML and signs", "text": "one<br>two <b>three</b> &amp; four \\* \\# five &nbsp;", "words": 5 },
+        { "name": "colors", "text": "un<span style=\"color:red\">believ</span>able <span style=\"background-color:yellow\">two **three**</span>", "words": 3 },
         { "name": "other alphabets", "text": "Größe naïve Привет мир 你好世界 カタ", "words": 10 },
         { "name": "emoji", "text": "🎉 party 👩‍👩‍👧 time", "words": 2 }
     ],
@@ -29,6 +30,7 @@
         { "name": "from the middle of a word", "text": "wo«rd two»", "upper": "wo«RD TWO»", "lower": "wo«rd two»", "capital": "wo«rd Two»" },
         { "name": "captions, not addresses", "text": "«![Alt|300](Pic.png \"my Caption\") https://Example.com/A»", "upper": "«![Alt|300](Pic.png \"MY CAPTION\") https://Example.com/A»", "lower": "«![Alt|300](Pic.png \"my caption\") https://Example.com/A»", "capital": "«![Alt|300](Pic.png \"My Caption\") https://Example.com/A»" },
         { "name": "formulas, tags and hidden data", "text": "«a $\\alpha$ <b>b</b> &amp; {==c==}{#c1} <!-- d -->»", "upper": "«A $\\alpha$ <b>B</b> &amp; {==C==}{#c1} <!-- d -->»", "lower": "«a $\\alpha$ <b>b</b> &amp; {==c==}{#c1} <!-- d -->»", "capital": "«A $\\alpha$ <b>B</b> &amp; {==C==}{#c1} <!-- d -->»" },
+        { "name": "colors", "text": "«a <span style=\"color:red\">b c</span>»", "upper": "«A <span style=\"color:red\">B C</span>»", "lower": "«a <span style=\"color:red\">b c</span>»", "capital": "«A <span style=\"color:red\">B C</span>»" },
         { "name": "letters that become two", "text": "stra«»ße x", "upper": "STRA«»SSE x", "lower": "stra«»ße x", "capital": "Stra«»ße x" },
         { "name": "accents and other alphabets", "text": "«élan ПРИВЕТ»", "upper": "«ÉLAN ПРИВЕТ»", "lower": "«élan привет»", "capital": "«Élan ПРИВЕТ»" },
         { "name": "lists", "text": "«- one\n- [x] two\n\n1. three»", "upper": "«- ONE\n- [x] TWO\n\n1. THREE»", "lower": "«- one\n- [x] two\n\n1. three»", "capital": "«- One\n- [x] Two\n\n1. Three»" }

@@ -150,6 +150,16 @@ Controls.MenuBar {
                 Controls.MenuItem { action: root.actions.lowercase }
                 Controls.MenuItem { action: root.actions.capitalize }
             }
+            ColorMenu {
+                enabled: root.actions.lastColor.enabled
+                onPicked: look => root.actions.inText(page => page.colorText(look))
+            }
+            ColorMenu {
+                highlight: true
+                enabled: root.actions.lastColor.enabled
+                onPicked: look => root.actions.inText(page => page.colorText(look))
+            }
+            Controls.MenuItem { action: root.actions.lastColor }
             Controls.MenuSeparator {}
             Controls.MenuItem { action: root.actions.moveBlockUp }
             Controls.MenuItem { action: root.actions.moveBlockDown }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "reviewhighlighter.h"
+#include "colors.h"
 #include "reviewblock.h"
 
 #include <QTextDocument>
@@ -42,9 +43,18 @@ void ReviewHighlighter::setHideSyntax(bool hide)
     }
 }
 
+void ReviewHighlighter::add(int from, int length, const QTextCharFormat &extra)
+{
+    for (int i = from; i < from + length; ++i) {
+        QTextCharFormat f = format(i);
+        f.merge(extra);
+        setFormat(i, 1, f);
+    }
+}
+
 void ReviewHighlighter::highlightBlock(const QString &text)
 {
-    if (!text.contains(u'{')) {
+    if (!text.contains(u'{') && !text.contains(u'<')) {
         return;
     }
     QTextCharFormat syntax;
@@ -71,16 +81,23 @@ void ReviewHighlighter::highlightBlock(const QString &text)
     del.setFontStrikeOut(true);
     QTextCharFormat anchor;
     anchor.setBackground(m_anchor);
-    for (const Review::Mark &m : Review::parseMarks(text)) {
-        if (m.type == u"comment"_s) {
-            setFormat(m.from, m.to - m.from, anchor);
-        } else {
-            QTextCharFormat f = m.type == u"insert"_s ? ins : del;
-            if (!m.parent.isEmpty()) {
-                f.setBackground(m_anchor);
-            }
-            setFormat(m.from, m.to - m.from, f);
+    for (const Colors::Span &m : Colors::spans(text)) {
+        QTextCharFormat f;
+        if (!m.color.isEmpty()) {
+            f.setForeground(QColor(Colors::shade(Colors::nameOf(m.color), false, m_dark)));
         }
+        if (!m.back.isEmpty()) {
+            f.setBackground(QColor(Colors::shade(Colors::nameOf(m.back), true, m_dark)));
+        }
+        add(m.from, m.to - m.from, f);
+    }
+    const QList<Review::Mark> marks = Review::editMarks(text);
+    for (const Review::Mark &m : marks) {
+        if (m.type != u"color"_s) {
+            add(m.from, m.to - m.from, m.type == u"comment"_s ? anchor : m.type == u"insert"_s ? ins : del);
+        }
+    }
+    for (const Review::Mark &m : marks) {
         setFormat(m.start, m.from - m.start, syntax);
         setFormat(m.to, m.end - m.to, syntax);
     }
