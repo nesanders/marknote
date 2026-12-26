@@ -696,7 +696,7 @@ void MDTreeModel::requestFocus(TreeItem *block, int cursorPos)
         return; // (no longer in the note)
     }
     while (block) {
-        const auto data = block->data();
+        const auto data = block->outline();
         if (block->type() == MDOptions::ElementType::Table) {
             // Its first cell, or its last.
             const bool last = cursorPos == -1;
@@ -1179,7 +1179,7 @@ TreeItem *MDTreeModel::edgeTextOf(TreeItem *item, bool last)
 {
     // Down to a block with text (as requestFocus does), its first or last.
     while (item && item->childCount() > 0) {
-        const QVariantMap data = item->data();
+        const QVariantMap data = item->outline();
         if (data.contains(u"md"_s) || data.contains(u"text"_s)) {
             break;
         }
@@ -1440,8 +1440,15 @@ bool MDTreeModel::isEmpty() const
     return childCount == 0 || (childCount == 1 && m_rootItem->child(0)->item()->type() == MD::ItemType::Anchor);
 }
 
+void MDTreeModel::holdReviewSelection(TreeItem *block, const QString &text, int start, int end)
+{
+    m_heldSelection = HeldSelection{block, text, start, end};
+    Q_EMIT reviewSelectionChanged();
+}
+
 bool MDTreeModel::setReviewSelection(TreeItem *block, const QString &text, int start, int end)
 {
+    m_heldSelection.reset();
     if (!block || !block->parent() || !m_rootItem || start < 0 || end < start || end > text.size()) {
         clearReviewSelection();
         return false;
@@ -1479,15 +1486,20 @@ bool MDTreeModel::setReviewSelection(TreeItem *block, const QString &text, int s
 
 void MDTreeModel::clearReviewSelection()
 {
-    if (m_reviewSelection.isEmpty()) {
+    if (m_reviewSelection.isEmpty() && !m_heldSelection) {
         return;
     }
+    m_heldSelection.reset();
     m_reviewSelection.clear();
     Q_EMIT reviewSelectionChanged();
 }
 
-QVariantMap MDTreeModel::reviewSelection() const
+QVariantMap MDTreeModel::reviewSelection()
 {
+    if (const auto held = std::exchange(m_heldSelection, std::nullopt)) {
+        const QSignalBlocker quiet(this); // (that it changed was said when it was held)
+        setReviewSelection(held->block, held->text, held->start, held->end);
+    }
     return m_reviewSelection;
 }
 

@@ -1186,17 +1186,24 @@ EditPage {
         return textArea;
     }
 
-    property var textAreaSpans: {
-        if (!activeTextArea) {
-            return [];
+    /// The bold, italic… parts of the text being edited, for the toolbar.
+    property var textAreaSpans: []
+    readonly property string spansOf: activeTextArea && activeTextArea.isCode !== true ? activeTextArea["text"] : ""
+    onSpansOfChanged: {
+        if (spansOf.length < 5000) {
+            spansTimer.stop();
+            root.findSpans();
+        } else {
+            spansTimer.restart(); // (a very long text: not for each key)
         }
-
-        const txt = activeTextArea["text"];
-        if (txt == "" || activeTextArea.isCode === true) {
-            return [];
-        }
-
-        return MDInlineStyleParser.parse(txt);
+    }
+    function findSpans(): void {
+        root.textAreaSpans = root.spansOf === "" ? [] : MDInlineStyleParser.parse(root.spansOf);
+    }
+    Timer {
+        id: spansTimer
+        interval: 400
+        onTriggered: root.findSpans()
     }
 
     property var currentSpan: {
@@ -1310,6 +1317,10 @@ EditPage {
     }
 
     function toggleInlineStyle(styleType) {
+        if (spansTimer.running) {
+            spansTimer.stop();
+            root.findSpans();
+        }
         if (currentSpan.type === styleType) {
             removeCurrentStyle();
         } else {

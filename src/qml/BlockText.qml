@@ -27,6 +27,9 @@ Item {
 
     required property var block
     required property var html
+    /// What was shown when editing began.
+    property string lastHtml: ""
+    onHtmlChanged: if (!root.editing) root.lastHtml = root.html ?? ""
     required property var md
     required property var blockType
     required property var delegateModel
@@ -872,7 +875,7 @@ Item {
             function reportReviewSelection(): void {
                 reviewSelectionTimer.stop();
                 if (root.editing && root.model && root.block) {
-                    root.model.setReviewSelection(root.block, textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+                    root.model.holdReviewSelection(root.block, textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
                 }
             }
             onSelectionStartChanged: textEdit.caretMoved()

@@ -28,8 +28,9 @@ BlockTemplate {
     readonly property var blockData: root.block.data
 
     blockComponent: BlockText {
+        id: blockText
         implicitWidth: parent.width
-        html: root.blockData.html
+        html: blockText.editing ? blockText.lastHtml : root.block.html // (it is not seen while the text is edited)
         md: root.blockData.md
         blockType: root.blockData.blockType
         block: root.block

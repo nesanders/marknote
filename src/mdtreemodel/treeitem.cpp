@@ -549,6 +549,27 @@ int TreeItem::columnCount() const
 
 QVariantMap TreeItem::data() const
 {
+    QVariantMap map = outline();
+    if (const QString shown = html(); !shown.isNull()) {
+        map[u"html"_s] = shown;
+    }
+    return map;
+}
+
+QString TreeItem::html() const
+{
+    if (!m_unparsedMd.isNull()) {
+        // What is shown is what the note says, whoever parses the block later (its text field, usually).
+        return unparsedHtml();
+    }
+    if (!m_item || isCallout() || (m_item->type() != MD::ItemType::Paragraph && m_item->type() != MD::ItemType::Heading)) {
+        return {};
+    }
+    return MDDataGenerator::toHtml(m_item, doc());
+}
+
+QVariantMap TreeItem::outline() const
+{
     if (!m_item) {
         return QVariantMap();
     }
@@ -561,10 +582,10 @@ QVariantMap TreeItem::data() const
 
     switch (m_item->type()) {
     case MD::ItemType::Heading:
-        map = MDDataGenerator::fromHeading(m_item, doc());
+        map = MDDataGenerator::fromHeading(m_item, m_unparsedMd);
         break;
     case MD::ItemType::Paragraph:
-        map = MDDataGenerator::fromParagraph(m_item, doc());
+        map = MDDataGenerator::fromParagraph(m_item, m_unparsedMd);
         break;
     case MD::ItemType::Blockquote:
         map = MDDataGenerator::fromBlockquote(m_item);
@@ -628,9 +649,7 @@ QVariantMap TreeItem::data() const
     }
 
     if (!m_unparsedMd.isNull()) {
-        // What is shown is what the note says, whoever parses the block later (its text field, usually).
         map[u"md"_s] = m_unparsedMd;
-        map[u"html"_s] = unparsedHtml();
     }
 
     if (m_item->type() == MD::ItemType::Table && m_unparsedTableMd) {
@@ -830,13 +849,26 @@ QString TreeItem::unparsedHtml() const
 {
     if (m_unparsedHtml.isNull()) {
         m_unparsedHtml = u""_s;
+        for (const auto &item : unparsedItems()) {
+            m_unparsedHtml += MDDataGenerator::toHtml(item, doc());
+        }
+    }
+    return m_unparsedHtml;
+}
+
+QList<QSharedPointer<MD::Item>> TreeItem::unparsedItems() const
+{
+    const bool asTitle = isCalloutTitle();
+    if (m_unparsedItems.isEmpty() || m_unparsedAsTitle != asTitle) {
+        m_unparsedItems.clear();
+        m_unparsedAsTitle = asTitle;
         const QList<TreeItem *> parsed = fromMarkdownFor(this, m_unparsedMd);
         for (const TreeItem *item : parsed) {
-            m_unparsedHtml += MDDataGenerator::toHtml(item->m_item, doc());
+            m_unparsedItems << item->m_item;
         }
         qDeleteAll(parsed);
     }
-    return m_unparsedHtml;
+    return m_unparsedItems;
 }
 
 bool TreeItem::hasUnparsedMarkdown() const
@@ -847,6 +879,7 @@ bool TreeItem::hasUnparsedMarkdown() const
 void TreeItem::setUnparsedMarkdown(const QString &text)
 {
     m_unparsedHtml.clear();
+    m_unparsedItems.clear();
     m_unparsedMd = text;
     Q_EMIT dataChanged();
 }
@@ -861,12 +894,15 @@ QString TreeItem::swapUnparsedMarkdown(const QString &text)
     QString old = m_unparsedMd;
     m_unparsedMd = text;
     m_unparsedHtml.clear();
+    m_unparsedItems.clear();
     return old;
 }
 
 void TreeItem::clearUnparsedMarkdown()
 {
     m_unparsedMd.clear();
+    m_unparsedHtml.clear();
+    m_unparsedItems.clear();
     Q_EMIT dataChanged();
 }
 
@@ -900,6 +936,8 @@ void TreeItem::commitUnparsedMarkdown()
         }
         qDeleteAll(parsed);
         m_unparsedMd.clear();
+        m_unparsedHtml.clear();
+        m_unparsedItems.clear();
     }
 
     if (m_item && m_item->type() == MD::ItemType::Table && m_unparsedTableMd) {
@@ -975,7 +1013,6 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
         QSharedPointer<MD::Item> original;
     };
     QList<Swap> swaps;
-    QList<TreeItem *> temporary;
     QList<QSharedPointer<MD::List>> loosened;
 
     const std::function<void(TreeItem *)> apply = [&](TreeItem *item) {
@@ -983,13 +1020,12 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
             auto parentBlock = item->m_parent->m_item.dynamicCast<MD::Block>();
             const int r = item->row();
             if (parentBlock && r >= 0 && r < parentBlock->items().size()) {
-                const auto parsed = fromMarkdownFor(item, item->m_unparsedMd);
-                temporary << parsed;
-                QSharedPointer<MD::Item> now = parsed.isEmpty() ? nullptr : parsed.first()->m_item;
+                const auto parsed = item->unparsedItems();
+                QSharedPointer<MD::Item> now = parsed.isEmpty() ? nullptr : parsed.first();
                 if (parsed.size() > 1) {
                     auto all = QSharedPointer<SeveralBlocks>::create();
-                    for (const TreeItem *one : parsed) {
-                        all->appendItem(one->m_item);
+                    for (const auto &one : parsed) {
+                        all->appendItem(one);
                     }
                     now = all;
                 }
@@ -1022,7 +1058,6 @@ void TreeItem::withUnparsedApplied(const std::function<void()> &fn)
         it->parent->removeItemAt(it->row);
         it->parent->insertItem(it->row, it->original);
     }
-    qDeleteAll(temporary);
 }
 
 void TreeItem::setUnparsedMarkdownForTable(const QString &text, int row, int col)

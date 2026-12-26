@@ -3,6 +3,7 @@
 
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
+#include "../colors.h"
 #include "../reviewblock.h"
 
 #include <KLocalizedString>
@@ -11,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QtTest/QtTest>
 
 #include <md4qt/parser.h>
@@ -50,6 +52,32 @@ class ReviewTest : public QObject
     }
 
 private Q_SLOTS:
+    /// A very long paragraph with many colors and marks: looked at for each key, so not once for every tag in it.
+    void longParagraph()
+    {
+        QString text;
+        for (int i = 0; i < 2000; ++i) {
+            text += u"Some words of it, <span style=\"color:red\">red %1</span> and {==noted==}{#c%1} and {++new++}{#s%1}, and then more words. "_s.arg(i);
+        }
+        QElapsedTimer timer;
+        timer.start();
+        const QList<Colors::Span> spans = Colors::spans(text);
+        const QList<Review::Mark> marks = Review::editMarks(text);
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed())));
+        QCOMPARE(spans.size(), 2000);
+        QCOMPARE(marks.size(), 6000);
+        QCOMPARE(text.mid(spans.at(1999).from, 8), u"red 1999"_s);
+        QCOMPARE(marks.last().id, u"s1999"_s);
+        // The same text again, and another one: each has its own.
+        QCOMPARE(Review::editMarks(text).size(), 6000);
+        QCOMPARE(Review::editMarks(QString(text).remove(u"{#s7}"_s)).size(), 6000);
+        QCOMPARE(Colors::spans(text + u"<span style=\"color:blue\">x</span>"_s).size(), 2001);
+        // Tags that are not closed, or no tags at all.
+        QCOMPARE(Colors::spans(QString(u'<').repeated(50000) + u"<span style=\"color:red\">a</span>"_s).size(), 1);
+        QVERIFY(Colors::spans(u"<span style=\"color:red\" "_s.repeated(5000)).isEmpty());
+        QVERIFY2(timer.elapsed() < 4000, qPrintable(QString::number(timer.elapsed())));
+    }
+
     void initTestCase()
     {
         KLocalizedString::setApplicationDomain("marknote");

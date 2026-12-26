@@ -6,6 +6,7 @@
 #include "databaseblock.h"
 #include "crypto/vaults.h"
 #include "gdocs/gdocssync.h"
+#include "recent.h"
 
 #include <marknotesettings.h>
 
@@ -93,7 +94,8 @@ int codeSpanEnd(const QString &s, int i)
 
 Mark finish(const QString &s, Mark m, int after)
 {
-    const auto id = idRe().match(s.mid(after));
+    // (Up to its end only: a match looks at all it is given.)
+    const auto id = QStringView(s).mid(after).startsWith(u"{#") ? idRe().match(s.mid(after, 67)) : QRegularExpressionMatch();
     if (id.hasMatch()) {
         m.id = id.captured(1);
         m.end = after + id.capturedLength(0);
@@ -578,12 +580,14 @@ QList<Line> lines(const QString &text)
     return out;
 }
 
-QList<Mark> parseMarks(const QString &text)
+namespace
+{
+Recent<QList<Mark>> s_marks;
+Recent<QList<Mark>> s_editMarks;
+
+QList<Mark> findMarks(const QString &text)
 {
     QList<Mark> out;
-    if (!text.contains(u'{')) {
-        return out; // (most notes: this is looked for after every edit)
-    }
     for (const Line &l : lines(text)) {
         if (l.code || !l.text.contains(u'{')) {
             continue;
@@ -597,7 +601,7 @@ QList<Mark> parseMarks(const QString &text)
     return out;
 }
 
-QList<Mark> editMarks(const QString &text)
+QList<Mark> findEditMarks(const QString &text)
 {
     QList<Mark> out = parseMarks(text);
     const QList<Colors::Span> colors = Colors::spans(text);
@@ -618,6 +622,30 @@ QList<Mark> editMarks(const QString &text)
         return a.start != b.start ? a.start < b.start : a.end > b.end;
     });
     return out;
+}
+}
+
+QList<Mark> parseMarks(const QString &text)
+{
+    if (!text.contains(u'{')) {
+        return {}; // (most notes: this is looked for after every edit)
+    }
+    return s_marks.get(text, [&text] {
+        return findMarks(text);
+    });
+}
+
+QList<Mark> editMarks(const QString &text)
+{
+    return s_editMarks.get(text, [&text] {
+        return findEditMarks(text);
+    });
+}
+
+void forget()
+{
+    s_marks.clear();
+    s_editMarks.clear();
 }
 
 QString plain(const QString &text)

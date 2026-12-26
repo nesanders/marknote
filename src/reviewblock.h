@@ -47,6 +47,8 @@ QList<Mark> parseMarks(const QString &text);
 /// What is hidden in a text being edited: its markers, and the tags of its colours
 /// (of type "color", docs/colors.md), which edits keep whole as well.
 QList<Mark> editMarks(const QString &text);
+/// Forgets the texts looked at last (an encrypted notebook was locked).
+void forget();
 /// The text with markers and colours taken out (insertions, deletions and anchors keep their text).
 QString plain(const QString &s);
 
