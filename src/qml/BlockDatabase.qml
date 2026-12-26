@@ -21,7 +21,9 @@ BlockTemplate {
 
     readonly property string dbMd: root.block.data.database ?? ""
     readonly property var db: DatabaseHelper.parse(dbMd)
-    readonly property var columns: db.columns ?? []
+    // (The same ones after an edit that did not change them: the cells stay then, too.)
+    readonly property string columnsKey: JSON.stringify(db.columns ?? [])
+    readonly property var columns: JSON.parse(columnsKey)
     readonly property var rows: db.rows ?? []
     readonly property var view: db.view ?? ({ filter: { and: [] }, sort: [], group: [] })
     readonly property var result: DatabaseHelper.query(dbMd)
@@ -95,7 +97,7 @@ BlockTemplate {
     }
 
     /// The view as rows to show: group headers, table rows, "new row" lines.
-    readonly property var lines: {
+    readonly property var linesNow: {
         const out = [];
         const walk = (node, depth, path, prefill) => {
             if (node.groups) {
@@ -120,20 +122,35 @@ BlockTemplate {
         walk(root.result, 0, "", {});
         return out;
     }
+    /// The rows shown. Another order comes a moment later: a value is often taken over because the caret goes to
+    /// another cell, and that one must not be in another row by then.
+    property var lines: []
+    onLinesNowChanged: {
+        if (root.lines.length === root.linesNow.length) {
+            Qt.callLater(root.showLines);
+        } else {
+            root.showLines();
+        }
+    }
+    function showLines(): void {
+        root.lines = root.linesNow;
+    }
 
     // --- Moving between cells, copy and paste ----------------------------
 
     /// Row numbers (file order) in the order they are shown.
-    readonly property var displayRows: root.lines.filter(l => l.kind === "row").map(l => l.row)
+    readonly property var displayRows: root.linesNow.filter(l => l.kind === "row").map(l => l.row)
     /// The values a new row in @p row's group starts with.
     function rowPrefill(row: int): var {
-        const l = root.lines.find(x => x.kind === "row" && x.row === row);
+        const l = root.linesNow.find(x => x.kind === "row" && x.row === row);
         return l ? l.prefill : ({});
     }
 
     // Cells by "row:column", and the one to focus once it exists (edits rebuild the rows).
     property var cellMap: ({})
     property var pendingFocus: null
+    /// The row with the caret: it stays when the note is scrolled away from it.
+    property int heldRow: -1
     function focusCell(row: int, col: string): void {
         root.pendingFocus = { row: row, col: col };
         Qt.callLater(root.applyFocus);
@@ -779,16 +796,33 @@ BlockTemplate {
         function takeFocus(): void {
             (editor.item?.focusTarget ?? editor.item)?.forceActiveFocus();
         }
+        readonly property bool active: (editor.item?.focusTarget ?? editor.item)?.activeFocus ?? false
+        onActiveChanged: if (active) root.heldRow = cell.row
         /// The text field, for text and number cells.
         readonly property var textField: editor.item?.field ?? null
         readonly property string key: cell.row + ":" + cell.col.name
-        Component.onCompleted: {
+        property string knownAs: ""
+        property int knownRow: -1
+        // (Its row can become another one: when they are sorted, or one above goes. The caret stays with its row.)
+        function enlist(): void {
+            if (cell.active && cell.knownRow >= 0 && !root.pendingFocus) {
+                root.pendingFocus = { row: cell.knownRow, col: cell.col.name };
+            }
+            cell.unlist();
+            cell.knownRow = cell.row;
+            cell.knownAs = cell.key;
             root.cellMap[cell.key] = cell;
             if (root.pendingFocus) {
                 Qt.callLater(root.applyFocus);
             }
         }
-        Component.onDestruction: if (root.cellMap[cell.key] === cell) delete root.cellMap[cell.key]
+        function unlist(): void {
+            if (root.cellMap[cell.knownAs] === cell) {
+                delete root.cellMap[cell.knownAs];
+            }
+        }
+        onKeyChanged: cell.enlist()
+        Component.onDestruction: cell.unlist()
 
         implicitWidth: root.columnWidth(cell.col.type)
         implicitHeight: root.rowHeight
@@ -1085,149 +1119,177 @@ BlockTemplate {
                         }
                     }
 
-                    // Group headers, rows and "new row" lines, as the view says.
-                    Repeater {
-                        model: root.lines
-                        delegate: Loader {
-                            id: line
-                            required property var modelData
-                            sourceComponent: line.modelData.kind === "group" ? groupLine : line.modelData.kind === "row" ? rowLine : addLine
+                    // Group headers, rows and "new row" lines, as the view says. What is in the
+                    // ones near the window is made; they stay when the values change.
+                    NearbyRows {
+                        id: lineList
+                        width: table.gutter + root.tableWidth
+                        view: root.ListView.view
+                        rows: lineRepeater
+                        plainHeight: root.rowHeight
 
-                            Component {
-                                id: groupLine
-                                QQC2.ToolButton {
-                                    readonly property var col: root.column(line.modelData.col)
-                                    readonly property bool folded: !!root.collapsed[line.modelData.key]
-                                    x: line.modelData.depth * Kirigami.Units.gridUnit
-                                    height: root.rowHeight
-                                    flat: true
-                                    icon.name: folded ? "go-next" : "go-down"
-                                    font.pointSize: root.fontSize
-                                    text: i18nc("@title database group: %1 column, %2 value, %3 row count", "%1: %2 (%3)", line.modelData.col, root.displayValue(col, line.modelData.value), line.modelData.count)
-                                    onClicked: {
-                                        const c = Object.assign({}, root.collapsed);
-                                        c[line.modelData.key] = !folded;
-                                        root.collapsed = c;
-                                    }
+                        Repeater {
+                            id: lineRepeater
+                            model: ListModel {
+                                id: lineModel
+                            }
+                            readonly property int wanted: root.lines.length
+                            onWantedChanged: {
+                                if (lineModel.count > wanted) {
+                                    lineModel.remove(wanted, lineModel.count - wanted);
+                                } else if (lineModel.count < wanted) {
+                                    lineModel.append(Array.from({ length: wanted - lineModel.count }, () => ({ made: true })));
                                 }
                             }
-                            Component {
-                                id: rowLine
-                                Row {
-                                    id: rowItem
-                                    readonly property int row: line.modelData.row
-                                    opacity: table.dragRow === rowItem.row ? 0.4 : 1
-                                    HoverHandler {
-                                        id: rowHover
-                                    }
-                                    // The row's handle: click for the row's actions, drag to reorder
-                                    // (when the rows are shown in the order of the table).
+                            delegate: NearbyRow {
+                                id: line
+                                readonly property var modelData: root.lines[line.index] ?? ({ kind: "", depth: 0, row: -1 })
+                                list: lineList
+                                held: line.modelData.kind === "row" && (line.modelData.row === table.dragRow || line.modelData.row === root.heldRow)
+                                content: line.modelData.kind === "group" ? groupLine : line.modelData.kind === "row" ? rowLine : line.modelData.kind === "add" ? addLine : null
+
+                                Component {
+                                    id: groupLine
                                     Item {
-                                        id: handle
-                                        width: table.gutter
-                                        height: root.rowHeight
-                                        Rectangle {
-                                            anchors.centerIn: parent
-                                            width: Math.min(parent.width, root.rowHeight) - 2
-                                            height: width
-                                            radius: Kirigami.Units.cornerRadius
-                                            color: handleArea.pressed || rowMenu.visible && rowMenu.row === rowItem.row ? Qt.alpha(Kirigami.Theme.textColor, 0.15)
-                                                : handleArea.containsMouse ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
-                                        }
-                                        Kirigami.Icon {
-                                            anchors.centerIn: parent
-                                            source: "drag-handle-symbolic"
-                                            implicitWidth: Kirigami.Units.iconSizes.small
-                                            implicitHeight: Kirigami.Units.iconSizes.small
-                                            opacity: rowHover.hovered || handleArea.containsMouse || rowMenu.visible && rowMenu.row === rowItem.row ? 0.9 : 0.35
-                                        }
-                                        MouseArea {
-                                            id: handleArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            preventStealing: true
-                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                            cursorShape: table.dragRow >= 0 ? Qt.ClosedHandCursor : (table.canDrag ? Qt.OpenHandCursor : Qt.PointingHandCursor)
-                                            property real pressY: 0
-                                            onPressed: (mouse) => {
-                                                pressY = mouse.y;
-                                                if (mouse.button === Qt.RightButton) {
-                                                    root.openRowMenu(rowItem.row, null, null);
-                                                }
-                                            }
-                                            onPositionChanged: (mouse) => {
-                                                if (!pressed || !(pressedButtons & Qt.LeftButton) || !table.canDrag) {
-                                                    return;
-                                                }
-                                                if (table.dragRow < 0 && Math.abs(mouse.y - pressY) > Qt.styleHints.startDragDistance) {
-                                                    table.dragRow = rowItem.row;
-                                                }
-                                                if (table.dragRow >= 0) {
-                                                    table.dropSlot = table.slotAt(mapToItem(table, mouse.x, mouse.y).y);
-                                                }
-                                            }
-                                            onReleased: (mouse) => {
-                                                if (mouse.button !== Qt.LeftButton) {
-                                                    return;
-                                                }
-                                                if (table.dragRow >= 0) {
-                                                    table.finishDrag();
-                                                } else {
-                                                    root.openRowMenu(rowItem.row, null, handle);
-                                                }
-                                            }
-                                            onCanceled: {
-                                                table.dragRow = -1;
-                                                table.dropSlot = -1;
-                                            }
-                                            QQC2.ToolTip.visible: containsMouse && !pressed && !rowMenu.visible
-                                            QQC2.ToolTip.text: table.canDrag ? i18nc("@info:tooltip", "Click for row actions, drag to move the row") : i18nc("@info:tooltip", "Row actions")
-                                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                                        }
-                                    }
-                                    Item {
-                                        width: cells.width
-                                        height: cells.height
-                                        // The hovered row: a light tint.
-                                        Rectangle {
-                                            anchors.fill: parent
-                                            color: rowHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.03) : "transparent"
-                                        }
-                                        Row {
-                                            id: cells
-                                            Repeater {
-                                                model: root.columns
-                                                delegate: Cell {
-                                                    required property var modelData
-                                                    row: line.modelData.row
-                                                    col: modelData
-                                                }
-                                            }
-                                        }
-                                        // A right click anywhere on the row: the row's actions (with
-                                        // Cut, Copy and Paste when in a text field being edited).
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            acceptedButtons: Qt.RightButton
-                                            onClicked: (mouse) => {
-                                                const c = cells.childAt(mouse.x, mouse.y);
-                                                root.openRowMenu(rowItem.row, c && c.textField ? c.textField : null, null);
+                                        implicitHeight: root.rowHeight
+                                        QQC2.ToolButton {
+                                            readonly property var col: root.column(line.modelData.col)
+                                            readonly property bool folded: !!root.collapsed[line.modelData.key]
+                                            x: line.modelData.depth * Kirigami.Units.gridUnit
+                                            height: root.rowHeight
+                                            flat: true
+                                            icon.name: folded ? "go-next" : "go-down"
+                                            font.pointSize: root.fontSize
+                                            text: i18nc("@title database group: %1 column, %2 value, %3 row count", "%1: %2 (%3)", line.modelData.col, root.displayValue(col, line.modelData.value), line.modelData.count)
+                                            onClicked: {
+                                                const c = Object.assign({}, root.collapsed);
+                                                c[line.modelData.key] = !folded;
+                                                root.collapsed = c;
                                             }
                                         }
                                     }
                                 }
-                            }
-                            Component {
-                                id: addLine
-                                QQC2.ToolButton {
-                                    x: table.gutter + Math.max(0, line.modelData.depth - 1) * Kirigami.Units.gridUnit
-                                    height: root.rowHeight * 0.9
-                                    flat: true
-                                    icon.name: "list-add"
-                                    font: Kirigami.Theme.smallFont
-                                    opacity: hovered ? 1 : 0.6
-                                    text: i18nc("@action:button", "New Row")
-                                    onClicked: root.commit(DatabaseHelper.addRow(root.dbMd, line.modelData.prefill))
+                                Component {
+                                    id: rowLine
+                                    Row {
+                                        id: rowItem
+                                        readonly property int row: line.modelData.row ?? -1
+                                        opacity: table.dragRow === rowItem.row ? 0.4 : 1
+                                        HoverHandler {
+                                            id: rowHover
+                                        }
+                                        // The row's handle: click for the row's actions, drag to reorder
+                                        // (when the rows are shown in the order of the table).
+                                        Item {
+                                            id: handle
+                                            width: table.gutter
+                                            height: root.rowHeight
+                                            Rectangle {
+                                                anchors.centerIn: parent
+                                                width: Math.min(parent.width, root.rowHeight) - 2
+                                                height: width
+                                                radius: Kirigami.Units.cornerRadius
+                                                color: handleArea.pressed || rowMenu.visible && rowMenu.row === rowItem.row ? Qt.alpha(Kirigami.Theme.textColor, 0.15)
+                                                    : handleArea.containsMouse ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
+                                            }
+                                            Kirigami.Icon {
+                                                anchors.centerIn: parent
+                                                source: "drag-handle-symbolic"
+                                                implicitWidth: Kirigami.Units.iconSizes.small
+                                                implicitHeight: Kirigami.Units.iconSizes.small
+                                                opacity: rowHover.hovered || handleArea.containsMouse || rowMenu.visible && rowMenu.row === rowItem.row ? 0.9 : 0.35
+                                            }
+                                            MouseArea {
+                                                id: handleArea
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                preventStealing: true
+                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                cursorShape: table.dragRow >= 0 ? Qt.ClosedHandCursor : (table.canDrag ? Qt.OpenHandCursor : Qt.PointingHandCursor)
+                                                property real pressY: 0
+                                                onPressed: (mouse) => {
+                                                    pressY = mouse.y;
+                                                    if (mouse.button === Qt.RightButton) {
+                                                        root.openRowMenu(rowItem.row, null, null);
+                                                    }
+                                                }
+                                                onPositionChanged: (mouse) => {
+                                                    if (!pressed || !(pressedButtons & Qt.LeftButton) || !table.canDrag) {
+                                                        return;
+                                                    }
+                                                    if (table.dragRow < 0 && Math.abs(mouse.y - pressY) > Qt.styleHints.startDragDistance) {
+                                                        table.dragRow = rowItem.row;
+                                                    }
+                                                    if (table.dragRow >= 0) {
+                                                        table.dropSlot = table.slotAt(mapToItem(table, mouse.x, mouse.y).y);
+                                                    }
+                                                }
+                                                onReleased: (mouse) => {
+                                                    if (mouse.button !== Qt.LeftButton) {
+                                                        return;
+                                                    }
+                                                    if (table.dragRow >= 0) {
+                                                        table.finishDrag();
+                                                    } else {
+                                                        root.openRowMenu(rowItem.row, null, handle);
+                                                    }
+                                                }
+                                                onCanceled: {
+                                                    table.dragRow = -1;
+                                                    table.dropSlot = -1;
+                                                }
+                                                QQC2.ToolTip.visible: containsMouse && !pressed && !rowMenu.visible
+                                                QQC2.ToolTip.text: table.canDrag ? i18nc("@info:tooltip", "Click for row actions, drag to move the row") : i18nc("@info:tooltip", "Row actions")
+                                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                                            }
+                                        }
+                                        Item {
+                                            width: cells.width
+                                            height: cells.height
+                                            // The hovered row: a light tint.
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                color: rowHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.03) : "transparent"
+                                            }
+                                            Row {
+                                                id: cells
+                                                Repeater {
+                                                    model: root.columns
+                                                    delegate: Cell {
+                                                        required property var modelData
+                                                        row: line.modelData.row ?? -1
+                                                        col: modelData
+                                                    }
+                                                }
+                                            }
+                                            // A right click anywhere on the row: the row's actions (with
+                                            // Cut, Copy and Paste when in a text field being edited).
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                acceptedButtons: Qt.RightButton
+                                                onClicked: (mouse) => {
+                                                    const c = cells.childAt(mouse.x, mouse.y);
+                                                    root.openRowMenu(rowItem.row, c && c.textField ? c.textField : null, null);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Component {
+                                    id: addLine
+                                    Item {
+                                        implicitHeight: root.rowHeight * 0.9
+                                        QQC2.ToolButton {
+                                            x: table.gutter + Math.max(0, line.modelData.depth - 1) * Kirigami.Units.gridUnit
+                                            height: root.rowHeight * 0.9
+                                            flat: true
+                                            icon.name: "list-add"
+                                            font: Kirigami.Theme.smallFont
+                                            opacity: hovered ? 1 : 0.6
+                                            text: i18nc("@action:button", "New Row")
+                                            onClicked: root.commit(DatabaseHelper.addRow(root.dbMd, line.modelData.prefill))
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -10,6 +10,7 @@ InsertItemsCommand::InsertItemsCommand(TreeItem *list, int row, const QList<Tree
     , m_row(row)
     , m_items(items)
 {
+    m_model->own(m_items);
     const auto like = list->childCount() > 0 ? list->child(0)->itemAs<MD::ListItem>() : nullptr;
     for (TreeItem *item : items) {
         // (A checkbox stays one.)

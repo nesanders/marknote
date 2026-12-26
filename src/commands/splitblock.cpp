@@ -28,6 +28,7 @@ SplitBlockCommand::SplitBlockCommand(TreeItem *block, const QString &text, int s
         m_rightBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }
 
+    m_model->own(m_leftBlocks + m_rightBlocks);
     m_ownsNewBlocks = true;
 }
 

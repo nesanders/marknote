@@ -2432,6 +2432,29 @@ async function demoBlockKeys(browser, errors) {
     await ctx.close();
 }
 
+// A note clicked as soon as its notebook is listed, before its text is here, opens (the page went round in circles).
+async function demoOpenAtOnce(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.waitForSelector('.tree .row');
+    for (const [notebook, note] of [['Projects', 'Long checklist'], ['Personal', 'Recipes'], ['Projects', 'Scratch']]) {
+        await page.evaluate(([nb, name]) => new Promise((resolve) => {
+            [...document.querySelectorAll('.notebooks *')].find((el) => !el.children.length && el.textContent === nb).click();
+            const look = () => {
+                const row = [...document.querySelectorAll('.tree .row-title')].find((el) => el.textContent.trim() === name);
+                if (!row) return setTimeout(look, 1);
+                row.click();
+                return resolve();
+            };
+            look();
+        }), [notebook, note]);
+        await page.waitForFunction((name) => document.querySelector('.note-title')?.textContent.trim() === name && !/^Loading/m.test(document.querySelector('.note-panel').innerText), note, { timeout: 5000 });
+    }
+    await ctx.close();
+}
+
 // Colored text and highlights: from the toolbar, the block menu and Ctrl+Shift+H, with their tags never in sight.
 async function demoColors(browser, errors) {
     const { ctx, page, now, put } = await noteWith(browser, errors, 'One two three\n\n- four **five**\n- six\n\nLast');
@@ -2558,6 +2581,19 @@ async function demoHandleMenu(browser, errors) {
     assert.equal((await top()).replace('|', ''), '## Alpha beta\n\n- one\n  - two\n- one\n  - two\n- three');
     await menu('one', 'Delete');
     assert.equal((await top()).replace('|', ''), '## Alpha beta\n\n- one\n  - two\n- three');
+    // A press elsewhere closes it, however soon.
+    await put('Alpha');
+    await page.waitForSelector('.cm-block-grip.visible');
+    assert.deepEqual(await page.evaluate(() => {
+        const press = (el, type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 }));
+        const grip = document.querySelector('.cm-block-grip');
+        grip.setPointerCapture = () => {};
+        press(grip, 'pointerdown');
+        press(grip, 'pointerup');
+        const open = !!document.querySelector('.cm-block-menu');
+        press(document.querySelector('.cm-content'), 'pointerdown');
+        return [open, !!document.querySelector('.cm-block-menu')];
+    }), [true, false]);
     await menu('Alpha');
     await shot(page, 'block-menu');
     await page.keyboard.press('Escape');
@@ -2641,6 +2677,33 @@ async function demoQuickOpen(browser, errors) {
 
 // The click that puts the focus in the text is the browser's: only then does Chromium
 // check the spelling of what is there already. The caret is where the click was.
+// A database in the editor: after an edit the caret goes on to the next cell, and the table is not made anew.
+async function demoDatabaseInEditor(browser, errors) {
+    const { ctx, page, now } = await noteWith(browser, errors, 'Text\n\n<!-- marknote-db {"columns":{"Name":{"type":"text"},"N":{"type":"number"}}} -->\n| Name | N |\n| --- | --- |\n| one | 1 |\n| two | 2 |');
+    const at = () => page.evaluate(() => `${document.activeElement.dataset.key} ${document.activeElement.value}`);
+    await page.evaluate(() => (window.table = document.querySelector('.cm-db .db-view')));
+    await page.click('.cm-db [data-key="0:0"]');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    await page.keyboard.press('Enter');
+    assert.equal(await at(), '1:0 two');
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.keyboard.press('Tab');
+    assert.equal(await at(), '1:1 2');
+    await page.keyboard.press('Enter'); // after the last row: a new one
+    assert.equal(await at(), '2:1 ');
+    // A change from elsewhere, above the table, while something is typed: that stays, and is saved.
+    await page.keyboard.type('30');
+    await page.evaluate(() => document.querySelector('.cm-content').cmTile.view.dispatch({ changes: { from: 0, insert: 'More\n\n' } }));
+    assert.equal(await at(), '2:1 30');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await at(), '2:0 ');
+    assert.match((await now()).replace(/ +\|/g, ' |'), /^\|?More\n\nText\n[^]*\| one more \| 1 \|\n\| two! \| 2 \|\n\|\s+\| 30 \|/);
+    assert.equal(await page.evaluate(() => window.table === document.querySelector('.cm-db .db-view')), true);
+    await ctx.close();
+}
+
 async function demoFocusClick(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
@@ -2681,6 +2744,16 @@ async function demoFocusClick(browser, errors) {
     await page.mouse.click(line.x + line.width - 20, line.y + 12);
     assert.equal(await state(), 'One two three\n\nFour five six[]');
     assert.equal((await page.evaluate(() => window.focusedByClick)).length, 3, 'the focus stays');
+    // A click and at once Ctrl+F, before any timer runs: what is typed next is for the find field.
+    await page.evaluate(() => {
+        document.activeElement.blur();
+        document.querySelector('.cm-content').addEventListener('focus', () => {
+            scheduler.postTask(() => document.querySelector('.filter-input input').focus(), { priority: 'user-blocking' });
+        }, { once: true });
+    });
+    await page.mouse.click(line.x + 20, line.y + 12);
+    await page.waitForTimeout(50);
+    assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.filter-input input')), true, 'the focus is not taken back');
     await ctx.close();
 }
 
@@ -3106,7 +3179,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

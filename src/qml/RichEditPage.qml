@@ -1192,7 +1192,7 @@ EditPage {
         }
 
         const txt = activeTextArea["text"];
-        if (txt == "") {
+        if (txt == "" || activeTextArea.isCode === true) {
             return [];
         }
 
@@ -1205,7 +1205,6 @@ EditPage {
         }
 
         let cursorPos = activeTextArea["cursorPosition"];
-        let obj = getCurrentWord(activeTextArea["text"], cursorPos);
 
         for (let span of textAreaSpans) {
             if (span.start <= cursorPos && cursorPos <= span.end) {

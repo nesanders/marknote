@@ -29,6 +29,7 @@ import { mergeNote } from './merge.js';
 import { PictureFiles } from './gdocs/picturefiles.js';
 
 // This device's history of a note (docs/sync.md).
+const SHOW_EVERY = 500; // ms between looks of the note list while many notes load
 const UPLOADS_KEPT = 50; // md5s of versions this device uploaded
 const SNAPSHOTS_KEPT = 50; // earlier texts
 const SNAPSHOT_DAYS = 30; // …dropped after this many days (the newest few stay)
@@ -296,8 +297,10 @@ export class Library extends EventTarget {
         this.notebooks = [];
         this.notebook = null;
         this.items = new Map();
+        this.index = null; // while withIndex() runs
         this.files = new Map(); // relative path -> image or attached file in this notebook
-        this.blobUrls = new Map(); // file id -> object URL
+        this.blobUrls = new Map(); // file id -> {md5, url (a promise of the object URL)}, of the open notebook
+        this.reading = new Map(); // id -> promise of the note text being fetched
         this.texts = new Map(); // id -> note text (this notebook), decrypted
         this.raws = new Map(); // id -> the file as stored (encrypted or not)
         this.vault = null; // { id, md5, data } when this notebook is encrypted
@@ -467,9 +470,9 @@ export class Library extends EventTarget {
         }
     }
 
+    /** Runs something that talks to Drive. ('status' says that it is busy, once for all that run at the same time.) */
     async guard(fn) {
-        ++this.busy;
-        this.emit('status');
+        if (++this.busy === 1) this.emit('status');
         try {
             const r = await fn();
             this.setOnline(true);
@@ -479,8 +482,7 @@ export class Library extends EventTarget {
             if (e instanceof AuthError) this.emit('auth-required');
             throw e;
         } finally {
-            --this.busy;
-            this.emit('status');
+            if (--this.busy === 0) this.emit('status');
         }
     }
 
@@ -550,6 +552,8 @@ export class Library extends EventTarget {
         this.files = new Map();
         this.texts = new Map();
         this.raws = new Map();
+        for (const entry of this.blobUrls.values()) this.dropUrl(entry);
+        this.blobUrls.clear();
         this.vault = null;
         await this.holdPage();
         await this.recoverDrafts();
@@ -827,8 +831,16 @@ export class Library extends EventTarget {
                 if (isRetryable(e)) throw e;
                 this.lastError = e.message;
             });
-            for (let i = 0; i < jobs.length; i += 6) {
-                await Promise.all(jobs.slice(i, i + 6).map(run));
+            // Shown as they come, but not after each few: with thousands of notes the page did nothing else.
+            let shown = Date.now();
+            try {
+                for (let i = 0; i < jobs.length; i += 6) {
+                    await Promise.all(jobs.slice(i, i + 6).map(run));
+                    if (Date.now() - shown < SHOW_EVERY) continue;
+                    this.emit('tree');
+                    shown = Date.now();
+                }
+            } finally {
                 this.emit('tree');
             }
         }
@@ -1004,7 +1016,31 @@ export class Library extends EventTarget {
     }
 
     children(parentId) {
+        if (this.index) return this.index.get(parentId)?.items ?? [];
         return [...this.items.values()].filter((i) => i.parentId === parentId);
+    }
+
+    /**
+     * Runs something that only looks, and at many items (the note list, its counts), with what each folder holds
+     * worked out once: looking through all notes for each of them took seconds with thousands. (Items change in
+     * place and in many ways, so this is not kept.)
+     */
+    withIndex(look) {
+        if (this.index) return look();
+        const index = new Map();
+        for (const item of this.items.values()) {
+            let place = index.get(item.parentId);
+            if (!place) index.set(item.parentId, (place = { items: [], folders: new Map(), notes: new Set() }));
+            place.items.push(item);
+            if (!item.isFolder) place.notes.add(noteName(item.name));
+            else if (!place.folders.has(item.name)) place.folders.set(item.name, item);
+        }
+        this.index = index;
+        try {
+            return look();
+        } finally {
+            this.index = null;
+        }
     }
 
     // ---- Sub-pages (docs/pages.md): a note's folder of the same name, next to it ----
@@ -1014,11 +1050,13 @@ export class Library extends EventTarget {
         const item = this.items.get(id);
         if (!item || item.isFolder) return null;
         const name = noteName(item.name);
+        if (this.index) return this.index.get(item.parentId)?.folders.get(name) ?? null;
         return this.children(item.parentId).find((c) => c.isFolder && c.name === name) ?? null;
     }
 
     /** Whether a folder is some note's sub-pages folder (the tree shows it under that note). */
     isSubpagesFolder(item) {
+        if (this.index) return Boolean(item?.isFolder && this.index.get(item.parentId)?.notes.has(item.name));
         return Boolean(item?.isFolder) && this.children(item.parentId).some((c) => !c.isFolder && noteName(c.name) === item.name);
     }
 
@@ -1074,15 +1112,19 @@ export class Library extends EventTarget {
         if (!item) throw new Error('Note not found');
         if (this.texts.has(id)) return this.texts.get(id);
         if (this.isLockedNote(id)) throw new LockedError();
-        return this.guard(async () => {
-            const { text: raw, ...v } = await this.fetchText(id, item.md5);
-            this.setVersion(item, v);
-            await this.store.set('content', id, { md5: v.md5, text: raw });
-            const text = await this.setRaw(id, raw);
-            if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lastError || 'This note could not be decrypted.');
-            this.applyMeta(item);
-            return text;
-        });
+        // (Asked for again while it is on its way: the same answer.)
+        if (!this.reading.has(id)) {
+            this.reading.set(id, Promise.resolve().then(() => this.guard(async () => {
+                const { text: raw, ...v } = await this.fetchText(id, item.md5);
+                this.setVersion(item, v);
+                await this.store.set('content', id, { md5: v.md5, text: raw });
+                const text = await this.setRaw(id, raw);
+                if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lastError || 'This note could not be decrypted.');
+                this.applyMeta(item);
+                return text;
+            })).finally(() => this.reading.delete(id)));
+        }
+        return this.reading.get(id);
     }
 
     // ---- Images --------------------------------------------------------------
@@ -1136,11 +1178,23 @@ export class Library extends EventTarget {
     }
 
     /** An object URL for an image file. */
-    async imageUrl(file) {
-        if (this.blobUrls.has(file.id)) return this.blobUrls.get(file.id);
-        const url = URL.createObjectURL(await this.imageBlob(file));
-        this.blobUrls.set(file.id, url);
-        return url;
+    imageUrl(file) {
+        return this.objectUrl(file.id, file.md5, () => this.imageBlob(file));
+    }
+
+    /** One object URL for a file, as long as it stays the same one and its notebook is open: they hold its content in memory. */
+    objectUrl(key, md5, blob) {
+        const known = this.blobUrls.get(key);
+        if (known && known.md5 === md5) return known.url;
+        if (known) this.dropUrl(known);
+        const entry = { md5, url: blob().then((b) => URL.createObjectURL(b)) };
+        this.blobUrls.set(key, entry);
+        entry.url.catch(() => this.blobUrls.get(key) === entry && this.blobUrls.delete(key));
+        return entry.url;
+    }
+
+    dropUrl(entry) {
+        entry.url.then((url) => URL.revokeObjectURL(url), () => {});
     }
 
     /** A note's pictures, for its Google Doc (docs/gdocs.md). */
@@ -1232,9 +1286,7 @@ export class Library extends EventTarget {
         const f = this.files.get(r.path);
         const info = { name: f.name, size: f.size, mimeType: f.mimeType };
         if (this.drive.fake) {
-            const key = `att:${f.id}`;
-            if (!this.blobUrls.has(key)) this.blobUrls.set(key, URL.createObjectURL(await this.drive.getBlob(f.id)));
-            info.downloadUrl = this.blobUrls.get(key);
+            info.downloadUrl = await this.objectUrl(`att:${f.id}`, f.md5, () => this.drive.getBlob(f.id));
         } else {
             info.driveUrl = `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`;
             info.downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(f.id)}`;

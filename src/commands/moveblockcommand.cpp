@@ -74,7 +74,8 @@ void MoveBlockCommand::redo()
 
         if (!m_wrappedListItem) {
             m_wrappedListItem = TreeItem::createTreeItem(MDOptions::ElementType::ListItem, m_doc);
-            m_wrappedListItem->removeChild(0);
+            m_model->own({m_wrappedListItem});
+            delete m_wrappedListItem->removeChild(0);
         }
 
         auto wrappedMdItem = m_wrappedListItem->item().dynamicCast<MD::ListItem>();
@@ -86,7 +87,8 @@ void MoveBlockCommand::redo()
     } else if (m_sourceBlock->type() == MDOptions::ElementType::ListItem && m_targetParent->type() != MDOptions::ElementType::List) {
         if (!m_wrappedList) {
             m_wrappedList = TreeItem::createTreeItem(MDOptions::ElementType::List, m_doc);
-            m_wrappedList->removeChild(0);
+            m_model->own({m_wrappedList});
+            delete m_wrappedList->removeChild(0);
             if (auto list = m_wrappedList->itemAs<MD::List>()) {
                 list->setLooseness(MD::ListLooseness::Tight); // a moved item: no blank lines added
             }

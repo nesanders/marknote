@@ -225,7 +225,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         return () => {
             alive = false;
         };
-    }, [item.id, revision]);
+    }, [item.id, revision, library.online]);
 
     const split = useMemo(() => FM.split(text ?? ''), [text]);
 
@@ -345,7 +345,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             pageChips(articleRef.current);
             colorCode(articleRef.current);
         }
-    }, [html, editing, revision]);
+    }, [html, editing, revision, library.online]);
 
     // Saves a body changed in the rendered view (ticks, to-do edits).
     const saveBody = (body) => saveFull(FM.join(split.raw, body), text).catch(() => {}); // (already toasted)

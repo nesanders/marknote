@@ -6,7 +6,11 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickTextDocument>
+#include <QSignalSpy>
 #include <QTest>
+#include <QTextBlock>
+#include <QTextDocument>
 
 using namespace Qt::StringLiterals;
 
@@ -16,6 +20,26 @@ class LineSpacingTest : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    /// A long text is laid out once for it, not once for each of its lines.
+    void aLongTextAtOnce()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nTextEdit { text: 'one line of it\\n'.repeat(3000) }", QUrl());
+        QScopedPointer<QObject> edit(component.create());
+        QVERIFY2(edit, qPrintable(component.errorString()));
+        auto *holder = edit->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(holder);
+        const QTextDocument &document = *holder->textDocument();
+        QSignalSpy changes(&document, &QTextDocument::contentsChanged);
+        LineSpacing spacing;
+        spacing.setPercent(150);
+        spacing.setTextDocument(holder);
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(document.lastBlock().blockFormat().lineHeight(), 150.0);
+        QCOMPARE(document.begin().blockFormat().lineHeight(), 150.0);
+    }
+
     void sameAsShown()
     {
         QQmlEngine engine;

@@ -35,22 +35,30 @@ QQC2.Pane {
     readonly property var openComments: overview.comments.filter((c) => c.status !== "resolved")
     /// Open threads plus suggestions: the count shown on the toolbar button.
     readonly property int count: openComments.length + overview.suggestions.length
-    readonly property var items: {
-        const list = [];
-        for (const c of overview.comments) {
-            if (root.showResolved || c.status !== "resolved") {
-                list.push(Object.assign({ kind: "comment" }, c));
-            }
-        }
-        for (const s of overview.suggestions) {
-            list.push(Object.assign({ kind: "suggestion" }, s));
-        }
-        list.sort((a, b) => a.start - b.start);
-        return list;
-    }
+    /// The same in note order, each with its kind.
+    property var ordered: []
+    property string orderedKey: "[]"
+    readonly property var items: root.ordered.filter((x) => x.kind === "suggestion" || root.showResolved || x.status !== "resolved")
+    /// Replies being typed, by comment: they stay when the list is made again.
+    property var drafts: ({})
 
+    // After an edit, a sync or an undo, which often say so more than once: looked at once, when they are done.
     function refresh(): void {
-        root.overview = root.treeModel ? ReviewHelper.overview(root.treeModel.toMarkdown()) : { comments: [], suggestions: [] };
+        Qt.callLater(root.refreshNow);
+    }
+    function refreshNow(): void {
+        const overview = root.treeModel ? ReviewHelper.overview(root.treeModel.toMarkdown()) : { comments: [], suggestions: [] };
+        const list = overview.comments.map((c) => Object.assign({ kind: "comment" }, c))
+            .concat(overview.suggestions.map((s) => Object.assign({ kind: "suggestion" }, s)));
+        list.sort((a, b) => a.start - b.start);
+        // Typing moves them all; nothing of that shows here, and the cards stay as they are.
+        const key = JSON.stringify(list, (name, value) => name === "start" ? undefined : value);
+        if (key === root.orderedKey) {
+            return;
+        }
+        root.orderedKey = key;
+        root.overview = overview;
+        root.ordered = list;
     }
 
     function compose(kind: string, quote: string): void {
@@ -435,7 +443,8 @@ QQC2.Pane {
 
             ListView {
                 id: list
-                model: root.items
+                // (Hidden, the list has no height of its own, and would make all of them.)
+                model: root.visible ? root.items.length : 0
                 spacing: Kirigami.Units.smallSpacing
                 topMargin: Kirigami.Units.smallSpacing
                 bottomMargin: Kirigami.Units.smallSpacing
@@ -452,7 +461,8 @@ QQC2.Pane {
 
                 delegate: Kirigami.AbstractCard {
                     id: card
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: root.items[card.index] ?? ({ kind: "", posts: [] })
                     readonly property bool isComment: modelData.kind === "comment"
                     readonly property bool resolved: isComment && modelData.status === "resolved"
 
@@ -528,7 +538,11 @@ QQC2.Pane {
                             Layout.fillWidth: true
                             visible: card.isComment && !!card.modelData.id && card.modelData.posts.length > 0 && !card.resolved
                             placeholderText: KI18n.i18nc("@info:placeholder", "Reply")
+                            readonly property string draftOf: card.isComment ? card.modelData.id ?? "" : ""
+                            onDraftOfChanged: text = root.drafts[draftOf] ?? ""
+                            onTextEdited: root.drafts[draftOf] = text
                             onAccepted: {
+                                delete root.drafts[draftOf];
                                 if (text.trim()) {
                                     root.act({ type: "reply", id: card.modelData.id, author: ReviewHelper.authorName(), time: ReviewHelper.now(), text: text.trim() });
                                     text = "";

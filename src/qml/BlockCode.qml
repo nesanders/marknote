@@ -124,8 +124,14 @@ BlockTemplate {
                 policy: ScrollBar.AsNeeded
             }
 
+            NestedView {
+                view: scrollView
+            }
+
             TextArea {
                 id: codeText
+                /// (No Markdown is looked for in it.)
+                readonly property bool isCode: true
                 text: blockData.text
                 DragOutOfText {}
                 // (Suggesting: there are no suggestions in code, and it is not changed without one.)

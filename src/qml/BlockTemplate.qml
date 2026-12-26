@@ -41,6 +41,9 @@ Rectangle {
     // valid), each list in it doing the same: switching from a note with a
     // list to a long note built the long note several times over.
     property bool modelResetting: false
+    /// The same for a block that was removed or moved elsewhere (its index is -1 then): until its item is
+    /// deleted, its children's view would show the note's top-level blocks, all of them.
+    readonly property bool isGone: root.modelResetting || root.index < 0
     Connections {
         target: root.cppModel
         function onModelAboutToBeReset() {
@@ -473,7 +476,7 @@ Rectangle {
             // Only once the block knows its view (a delegate created while the
             // model resets does not yet): whether it is a top-level block
             // decides whether its items are all created (see childArea).
-            active: !root.isFinalBlock && root.ListView.view !== null && !root.modelResetting
+            active: !root.isFinalBlock && root.ListView.view !== null && !root.isGone
             visible: active
 
             Layout.fillWidth: true
@@ -551,7 +554,7 @@ Rectangle {
 
                     model: DelegateModel {
                         id: childDelegateModel
-                        model: root.modelResetting ? null : root.cppModel
+                        model: root.isGone ? null : root.cppModel
                         rootIndex: root.nodeIndex
 
                         delegate: root.delegateModel ? root.delegateModel.delegate : null

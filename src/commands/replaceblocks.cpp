@@ -196,6 +196,7 @@ ReplaceBlocksCommand::ReplaceBlocksCommand(MDTreeModel *model, const QString &ma
                     delete fresh.first();
                 } else {
                     m_parts.append({root, row, {root->child(row)}, fresh});
+                    m_model->own(fresh);
                 }
                 return;
             }
@@ -204,6 +205,9 @@ ReplaceBlocksCommand::ReplaceBlocksCommand(MDTreeModel *model, const QString &ma
     }
 
     compare(root, first, parsed && !markdown.isEmpty() ? TreeItem::fromParsed(parsed, root->doc()) : TreeItem::fromMarkdown(markdown, root->doc()));
+    for (const Part &part : std::as_const(m_parts)) {
+        m_model->own(part.newBlocks);
+    }
 }
 
 /// The parts that make @p parent's rows from @p first on read as @p fresh (taken over here).

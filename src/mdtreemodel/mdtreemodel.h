@@ -73,6 +73,9 @@ public:
     void removeColFromTable(TreeItem *block, int col);
 
     void insertItem(TreeItem *parent, int row, TreeItem *child);
+    /// Blocks made for a step of the undo history, which may never be shown (a text that was only parsed,
+    /// a step that was not needed after all): they go with the note's blocks, instead of never.
+    void own(const QList<TreeItem *> &blocks);
     void insertItems(TreeItem *parent, int row, const QList<TreeItem *> &children);
     void removeItem(TreeItem *parent, int row);
     void removeItems(TreeItem *parent, int row, int count);

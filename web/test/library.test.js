@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeDrive, seedDemo } from '../src/fakedrive.js';
-import { OfflineError } from '../src/drive.js';
+import { FOLDER, OfflineError } from '../src/drive.js';
 import { Library, conflictName, editDirectory, parseDirectory } from '../src/library.js';
 import { MemoryStore } from '../src/store.js';
 import * as FM from '../src/frontmatter.js';
@@ -37,6 +37,51 @@ test('tree, metadata, folder emoji and tag counts', async () => {
     const tags = Object.fromEntries(lib.tagCounts().map((t) => [t.name, t.count]));
     assert.equal(tags.reference, 3);
     assert.ok(![...lib.items.values()].some((i) => i.name === '.directory'));
+});
+
+test('a note asked for again while it is on its way is fetched once, and says so once', async () => {
+    const { lib, drive, store } = await setup();
+    const { id } = byTitle(lib, 'Scratch');
+    lib.texts.delete(id);
+    await store.del('content', id);
+    let fetched = 0;
+    const getText = drive.getText.bind(drive);
+    drive.getText = (...a) => (++fetched, getText(...a));
+    drive.latency = 5;
+    let told = 0;
+    // (What draws the note asks for it at every change: this went round without an end.)
+    lib.addEventListener('status', () => ++told < 50 && lib.readNote(id).catch(() => {}));
+    const [a, b] = await Promise.all([lib.readNote(id), lib.readNote(id)]);
+    assert.equal(a, b);
+    assert.equal(fetched, 1);
+    assert.equal(told, 2); // busy, and not
+    // One that fails is asked for anew the next time.
+    lib.texts.delete(id);
+    drive.getText = () => Promise.reject(new Error('no'));
+    await assert.rejects(lib.readNote(id), /no/);
+    drive.getText = getText;
+    assert.equal(await lib.readNote(id), a);
+});
+
+test('the data of pictures is let go with their notebook, and when they change', async () => {
+    const { lib } = await setup();
+    const [create, revoke] = [URL.createObjectURL, URL.revokeObjectURL];
+    const live = new Set();
+    let n = 0;
+    URL.createObjectURL = () => (live.add(`blob:${++n}`), `blob:${n}`);
+    URL.revokeObjectURL = (url) => live.delete(url);
+    try {
+        lib.imageBlob = async () => new Blob(['x']);
+        const file = { id: 'f1', md5: 'a', name: 'a.png' };
+        const [one, two] = await Promise.all([lib.imageUrl(file), lib.imageUrl(file)]);
+        assert.equal(one, two);
+        assert.notEqual(await lib.imageUrl({ ...file, md5: 'b' }), one);
+        assert.deepEqual([...live], ['blob:2']);
+        await lib.openNotebook(lib.notebooks[0]);
+        assert.equal(live.size, 0);
+    } finally {
+        Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+    }
 });
 
 test('filter by name, tags (all/any) and contents', async () => {
@@ -259,4 +304,29 @@ test('moving a note takes its own attachments along, not shared ones', async () 
     await lib.move(trip.id, null);
     assert.equal(trip.movedFiles, 0);
     assert.deepEqual([...drive.nodes.values()].find((n) => n.name === 'Itinerary.pdf').parents, [overhaul.id]);
+});
+
+test('looking at many items at once gives the same answers', async () => {
+    const { lib } = await setup();
+    const weekly = byTitle(lib, 'Weekly sync');
+    await lib.moveUnder(byTitle(lib, 'Scratch').id, weekly.id); // a sub-page: a folder of the note's name
+    const look = () => [...lib.items.values()].map((i) => [i.name, lib.children(i.id).map((c) => c.id), lib.subpagesFolder(i.id)?.id ?? null, lib.isSubpagesFolder(i)]);
+    const plain = look();
+    assert.ok(plain.some(([name, , sub]) => name === 'Weekly sync.md' && sub));
+    assert.deepEqual(lib.withIndex(look), plain);
+    assert.deepEqual(lib.withIndex(() => lib.children(null)), lib.children(null));
+    assert.throws(() => lib.withIndex(() => { throw new Error('no'); }), /no/);
+    assert.equal(lib.index, null); // not kept: items change in place
+});
+
+test('many notes that load are shown now and then, not after each few', async () => {
+    const drive = new FakeDrive();
+    const nb = drive.add('root', 'Many', FOLDER);
+    for (let i = 0; i < 300; ++i) drive.add(nb.id, `Note ${i}.md`, 'text/markdown', `# Note ${i}\n`);
+    const lib = new Library({ drive, store: new MemoryStore() });
+    let told = 0;
+    lib.addEventListener('tree', () => { told += 1; });
+    await lib.openNotebook({ id: nb.id, name: 'Many' });
+    assert.equal(lib.texts.size, 300);
+    assert.ok(told >= 1 && told < 15, `${told} times`);
 });

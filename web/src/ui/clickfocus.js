@@ -29,13 +29,16 @@ export function focusByClick(view, e, then) {
     }
     window.addEventListener('mouseup', () => press.abort(), { capture: true, once: true });
     contentDOM.blur();
+    let focused = false;
     contentDOM.addEventListener('focus', () => {
+        focused = true;
         byUser.add(contentDOM);
         contentDOM.addEventListener('blur', () => byUser.delete(contentDOM), { once: true });
         queueMicrotask(then);
     }, { once: true });
-    // (Should the browser not do it.)
-    setTimeout(() => view.root.activeElement !== contentDOM && contentDOM.isConnected && view.focus());
+    // (Should the browser not do it. When it did, the focus may have moved on already, to the find
+    // field say, and is not to be taken back: what is typed there would go into the note.)
+    setTimeout(() => !focused && contentDOM.isConnected && view.focus());
     return true;
 }
 

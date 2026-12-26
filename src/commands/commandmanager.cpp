@@ -502,12 +502,8 @@ bool CommandManager::turnInto(TreeItem *block, const QString &kind)
     removeBlocks(gone);
     stack->endMacro();
     m_model->requestFocus(fresh, -1);
-    if (TreeItem *title = fresh; title && title->isCallout()) {
-        // (Its first text, not the last.)
-        while (title->childCount() > 0) {
-            title = title->child(0);
-        }
-        m_model->requestFocus(title, -1);
+    if (fresh && fresh->isCallout()) {
+        m_model->requestFocus(MDTreeModel::edgeTextOf(fresh, false), -1); // (its first text, not the last)
     }
     return true;
 }

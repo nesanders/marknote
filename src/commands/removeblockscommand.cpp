@@ -85,6 +85,7 @@ void RemoveBlocksCommand::redo()
     if (root && (m_emptyLine || m_model->isEmpty())) {
         if (!m_emptyLine) {
             m_emptyLine = TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, root->doc());
+            m_model->own({m_emptyLine});
         }
         m_model->insertItem(root, root->childCount(), m_emptyLine);
     }

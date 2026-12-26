@@ -22,6 +22,7 @@ IndentListItemCommand::IndentListItemCommand(TreeItem *block, MDTreeModel *model
             m_ownsTargetSubList = false;
         } else {
             m_targetSubList = TreeItem::createTreeItem(MDOptions::ElementType::List, block->doc());
+            m_model->own({m_targetSubList});
             delete m_targetSubList->removeChild(0);
             // As tight (or loose) as the list it comes from: no blank lines added.
             if (auto from = m_curList->itemAs<MD::List>(), to = m_targetSubList->itemAs<MD::List>(); from && to) {
