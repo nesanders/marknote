@@ -126,33 +126,37 @@ EditPage {
                 root.edited();
             }
 
+            // Files dropped here: as in the block editor, each a paragraph below the line it lands on.
             DropArea {
-                id: imageDropArea
                 anchors.fill: parent
-
-                onEntered: (drag) => {
-                    let compatible = false;
-                    for (let i = 0; i < drag.formats.length; i++) {
-                        const fmt = drag.formats[i].toString();
-                        // Allow text/uri-list as some file managers use this format
-                        if (fmt.indexOf("image/") === 0 || fmt === "text/uri-list") {
-                            compatible = true;
-                            break;
-                        }
-                    }
-
-                    if (compatible) {
-                        drag.acceptProposedAction()
-                    }
-                }
+                enabled: !textArea.readOnly
+                keys: ["text/uri-list", "application/vnd.portal.filetransfer"]
 
                 onDropped: (drop) => {
-                    if (drop.hasUrls) {
-                        for (let i = 0; i < drop.urls.length; i++) {
-                            const path = drop.urls[i].toString();
-                            textArea.insert(textArea.cursorPosition, "![](" + path + ")");
-                        }
+                    if (Vaults.isEncrypted(root.noteFullPath)) {
+                        applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Attachments are not encrypted. Leave the source mode to attach a file anyway."), "long");
+                        return;
                     }
+                    const sandbox = "application/vnd.portal.filetransfer";
+                    const files = AttachmentHelper.droppedFiles(drop.urls, drop.formats.includes(sandbox) ? drop.getDataAsString(sandbox) : "");
+                    const made = files.map(file => AttachmentHelper.attachDropped(root.noteFullPath, file)).filter(md => md.length > 0).join("\n\n");
+                    if (made.length === 0) {
+                        return;
+                    }
+                    const text = textArea.text;
+                    const properties = /^---\r?\n[\s\S]*?\n---[ \t]*(\r?\n|$)/.exec(text)?.[0].length ?? 0; // (not among them)
+                    const at = Math.max(properties, textArea.positionAt(drop.x, drop.y));
+                    const end = text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at);
+                    const isEmpty = text.slice(text.slice(0, at).lastIndexOf("\n") + 1, end).trim().length === 0;
+                    const next = text.slice(end + 1).split("\n", 1)[0].trim();
+                    textArea.insert(end, (isEmpty ? "" : "\n\n") + made + (next.length > 0 ? "\n" : ""));
+                    drop.accept(Qt.CopyAction);
+                }
+            }
+            Connections {
+                target: AttachmentHelper
+                function onStatusMessage(message: string): void {
+                    applicationWindow().showPassiveNotification(message, "long");
                 }
             }
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "../attachments.h"
 #include "../colors.h"
 #include "../commands/commandmanager.h"
 #include "../gdocs/gdocsfake.h"
@@ -1173,6 +1174,136 @@ ApplicationWindow {
         QTRY_VERIFY(item(u"pictureMissing"_s) && item(u"pictureMissing"_s)->property("text").toString().contains(u"Gone"_s));
         QVERIFY2(s_complaints.filter(QRegularExpression(u"^(?!.*(Cannot open|Error decoding))"_s)).isEmpty(), qPrintable(s_complaints.join(u'\n')));
         s_complaints.clear();
+    }
+
+    /// Files from a file manager: between two blocks, or in place of a new one with nothing in it (docs/attachments.md).
+    void droppedFiles_data()
+    {
+        QTest::addColumn<QString>("note");
+        QTest::addColumn<QString>("onto"); // a text, or "" for the block that is empty
+        QTest::addColumn<double>("height"); // in the line: 0 at its top, 1 at its bottom
+        QTest::addColumn<QString>("expected");
+        const auto row = [](const char *name, const QString &note, const QString &onto, double height, const QString &expected) {
+            QTest::newRow(name) << note << onto << height << expected;
+        };
+        row("lower half", u"# One\n\nTwo\n\nThr‸ee"_s, u"Two"_s, 0.9, u"# One\n\nTwo\n\nFILE\n\nThree"_s);
+        row("upper half", u"# One\n\nTwo\n\nThr‸ee"_s, u"Two"_s, 0.1, u"# One\n\nFILE\n\nTwo\n\nThree"_s);
+        row("above the title", u"# One\n\nTw‸o"_s, u"One"_s, 0.1, u"# One\n\nFILE\n\nTwo"_s);
+        row("the block being edited", u"One\n\nTw‸o"_s, u"Two"_s, 0.9, u"One\n\nTwo\n\nFILE"_s);
+        row("a new block at the end", u"One‸"_s, QString(), 0.5, u"One\n\nFILE"_s);
+        row("a new block between", u"One‸\n\nTwo"_s, QString(), 0.5, u"One\n\nFILE\n\nTwo"_s);
+        row("an empty attachment block", u"One\n\n[📎]()\n\nTw‸o"_s, u"📎"_s, 0.1, u"One\n\nFILE\n\nTwo"_s);
+        row("a list", u"One\n\n- a\n- b\n\nTw‸o"_s, u"b"_s, 0.9, u"One\n\n- a\n- b\n\nFILE\n\nTwo"_s);
+        row("a table", u"One\n\n| a | b |\n| :--- | :--- |\n| c | d |\n\nTw‸o"_s, u"d"_s, 0.9, u"One\n\n| a | b |\n| :--- | :--- |\n| c | d |\n\nFILE\n\nTwo"_s);
+        row("below everything", u"One\n\nTw‸o"_s, u"(below)"_s, 0, u"One\n\nTwo\n\nFILE"_s);
+    }
+    void droppedFiles()
+    {
+        QFETCH(QString, note);
+        QFETCH(QString, onto);
+        QFETCH(double, height);
+        QFETCH(QString, expected);
+        QTemporaryDir dir;
+        QFile file(dir.filePath(u"Trip.pdf"_s));
+        QVERIFY(file.open(QFile::WriteOnly) && file.write("%PDF") > 0);
+        file.close();
+        auto *helper = m_engine->singletonInstance<AttachmentHelper *>("org.kde.marknote", "AttachmentHelper");
+        QVERIFY(helper);
+        // (RichEditPage does this, after copying the file.)
+        const auto page = connect(helper, &AttachmentHelper::filesDropped, this, [this](QObject *block, const QList<QUrl> &urls, int place) {
+            m_manager.placeFiles(qobject_cast<TreeItem *>(block), u"[📎 %1](%1)"_s.arg(urls.first().fileName()), CommandManager::FilePlace(place));
+        });
+        const auto done = qScopeGuard([&] {
+            disconnect(page);
+        });
+        open(note);
+        if (onto.isEmpty()) {
+            press(u"Return"_s); // the new block
+        }
+        // The smallest block shown there.
+        const QPointF text = onto.isEmpty() ? field()->mapToScene(QPointF(5, field()->height() / 2)) : placeOf(onto);
+        QQuickItem *item = nullptr;
+        const std::function<void(QQuickItem *)> look = [&](QQuickItem *at) {
+            const bool here = onto == u"📎"_s ? at->property("isEmpty").toBool() : at->mapRectToScene(at->boundingRect()).contains(text);
+            if (at->isVisible() && at->property("dropBelow").isValid() && here && (!item || at->height() <= item->height())) {
+                item = at;
+            }
+            for (QQuickItem *child : at->childItems()) {
+                look(child);
+            }
+        };
+        look(m_window->contentItem());
+        QPointF at(m_window->width() / 2.0, m_window->height() - 60);
+        if (onto != u"(below)"_s) {
+            QVERIFY(item);
+            at = item->mapToScene(QPointF(item->width() / 2, item->height() * height));
+        }
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(file.fileName())});
+        QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, &data, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(m_window, &enter);
+        const auto over = qScopeGuard([&] {
+            QDragLeaveEvent leave;
+            QCoreApplication::sendEvent(m_window, &leave);
+        });
+        QVERIFY(enter.isAccepted());
+        QDragMoveEvent move(at.toPoint(), Qt::CopyAction, &data, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(m_window, &move);
+        settle();
+        const auto marks = [&] {
+            int n = 0;
+            const std::function<void(QQuickItem *)> count = [&](QQuickItem *i) {
+                n += i->isVisible() && (i->property("dropAbove").toBool() || i->property("dropBelow").toBool() || i->property("dropInto").toBool());
+                for (QQuickItem *child : i->childItems()) {
+                    count(child);
+                }
+            };
+            count(m_window->contentItem());
+            return n;
+        };
+        QCOMPARE(marks(), 1);
+        QDropEvent drop(at, Qt::CopyAction, &data, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(m_window, &drop);
+        QVERIFY(drop.isAccepted());
+        settle();
+        QCOMPARE(marks(), 0);
+        const QString file1 = u"[📎 Trip.pdf](Trip.pdf)"_s;
+        static const QRegularExpression caret(u"[‸‹›«»]|\\n\\(caret in: .*\\)"_s);
+        QCOMPARE(state().remove(caret).trimmed(), QString(expected).replace(u"FILE"_s, file1));
+        press(u"ctrl+Z"_s); // one step
+        QVERIFY(!state().contains(file1));
+        // Typing in another block at once: the keys do not wait for the card, which has no caret.
+        press(u"ctrl+shift+Z"_s);
+        QVERIFY(state().contains(file1));
+        press(u"click One"_s);
+        press(u"type x"_s);
+        QVERIFY2(state().contains(u'x'), qPrintable(state()));
+    }
+
+    /// A file with many rows, as a table or database in place of its card, is shown from its start.
+    void longTableInPlace()
+    {
+        QStringList rows{u"| A | B |"_s, u"| --- | --- |"_s};
+        for (int n = 0; n < 120; ++n) {
+            rows << u"| row %1 | x |"_s.arg(n);
+        }
+        const QString table = rows.join(u'\n');
+        for (const QString &made : QStringList{table, u"<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"},\"B\":{\"type\":\"text\"}},\"view\":{}} -->\n"_s + table}) {
+            open(u"# One\n\nTw‸o\n\n[📎 a.csv](a.csv)\n\nEnd"_s);
+            TreeItem *root = model()->rootItem();
+            TreeItem *card = nullptr;
+            for (int k = 0; k < root->childCount(); ++k) {
+                card = root->child(k)->type() == MDOptions::ElementType::Attachment ? root->child(k) : card;
+            }
+            QVERIFY(card);
+            m_manager.replaceBlock(card, made, true);
+            settle(300);
+            QVERIFY(!placeOf(u"Two"_s).isNull());
+            const QPointF at = placeOf(u"Two"_s);
+            QVERIFY2(at.y() > 0 && at.y() < 400, qPrintable(QString::number(at.y())));
+            press(u"ctrl+Z"_s);
+            QVERIFY(state().contains(u"[📎 a.csv](a.csv)"_s));
+        }
     }
 
     /// To look at one case: EDIT_NOTE="- one\\n\\n‹Two›" EDIT_STEPS="Backspace, click one" editortest tryOut

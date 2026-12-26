@@ -12,8 +12,12 @@ import { startTodoDrag } from './tododrag.js';
 import { mountDatabases, resetDatabaseState } from './DatabaseView.jsx';
 import { CASES } from './blockhandles.js';
 import { COLORS, colorsOf } from '../colors.js';
+import { doneWith, fillSpot } from './filedrop.js';
 import { blockTypes, currentBlockType, applyBlockType, insertBlockBelow, fillOrInsert } from './slash.js';
-import { attachmentMarkdown, isEmptyAttachment } from '../attachments.js';
+import { attachmentMarkdown, isEmptyAttachment, parseAttachment } from '../attachments.js';
+import { isCsvName } from '../csv.js';
+import { popupMenu } from './popup.js';
+import { isolateHistory } from '@codemirror/commands';
 import { enhance } from '../extras.js';
 import { Editor, actions, headingLevel, leaveImage } from './Editor.jsx';
 import { Icon, ItemIcon } from './icons.jsx';
@@ -27,7 +31,7 @@ import { WordCount } from './WordCount.jsx';
 import { findSlug } from '../turninto.js';
 import { goToPlaceInArticle, goToPlaceInEditor, placeInArticle, placeInEditor } from './place.js';
 import { colorCode } from './codecolors.js';
-import { LockedError } from '../library.js';
+import { LockedError, isImageName } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
 import { findRef } from './reviewedit.js';
@@ -124,22 +128,36 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         attachInput.current?.click();
     };
 
-    // Files attached (docs/attachments.md), in the order picked or dropped.
+    const imageLink = async (file) => {
+        const link = await library.addImage(item.id, file, file.name);
+        return `![${(file.name || 'Image').replace(/\.[^.]+$/, '').replace(/[[\]]/g, '')}](${link})`;
+    };
+
+    // Files attached (docs/attachments.md), in the order picked or dropped; dropped images go in as images.
     const addFiles = async (files, target = attachTarget.current) => {
         attachTarget.current = null;
         if (!files.length) return;
-        if (library.vault && !confirm('Attachments are not encrypted: the file is stored on Google Drive as it is. Attach anyway?')) return;
+        const view = viewRef.current;
+        const { spot } = target ?? {}; // where they were dropped in the editor
+        let line = target?.line ?? (spot ? view.state.doc.lineAt(spot.pos).number - 1 : null);
+        if (library.vault && !confirm('Attachments are not encrypted: the file is stored on Google Drive as it is. Attach anyway?')) return doneWith(view, spot);
         let after = null; // each one goes after the previous one
-        let line = target?.line ?? null;
         for (const file of files) {
             setUploading((n) => n + 1);
             try {
-                const { name, link } = await library.addAttachment(item.id, file);
-                const md = attachmentMarkdown(name, link);
-                if (viewRef.current) {
-                    after = after === null && target?.pos !== undefined && target?.pos !== null
-                        ? fillOrInsert(viewRef.current, md, target.pos)
-                        : insertBlockBelow(viewRef.current, md, after);
+                let md;
+                if (file.type.startsWith('image/') && isImageName(file.name) && (spot || target?.dropped)) md = await imageLink(file);
+                else {
+                    const { name, link } = await library.addAttachment(item.id, file);
+                    md = attachmentMarkdown(name, link);
+                }
+                if (viewRef.current && (!spot || viewRef.current === view)) {
+                    if (spot) fillSpot(view, spot, md);
+                    else {
+                        after = after === null && target?.pos !== undefined && target?.pos !== null
+                            ? fillOrInsert(viewRef.current, md, target.pos)
+                            : insertBlockBelow(viewRef.current, md, after);
+                    }
                 } else {
                     // The rendered view (or the editor closed during the upload):
                     // into the empty block it was dropped on, else at the end.
@@ -148,7 +166,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     if (line !== null && isEmptyAttachment(lines[line] ?? '')) {
                         lines[line] = md;
                     } else if (line !== null && line < lines.length) {
-                        lines.splice(line + 1, 0, '', md);
+                        lines.splice(line + 1, 0, '', md, ...(lines[line + 1]?.trim() ? [''] : []));
                         line += 2;
                     } else {
                         while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -164,7 +182,42 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                 setUploading((n) => n - 1);
             }
         }
+        doneWith(view, spot);
+        return undefined;
     };
+
+    /** Makes a table or a database block of a CSV attachment, in its place: at {pos} in the editor, or {line} of the note as shown. */
+    const convertCsv = async (kind, at) => {
+        const view = viewRef.current;
+        const lineAt = () => (view ? view.state.doc.lineAt(Math.min(at.pos, view.state.doc.length)).text : (bodyRef.current ?? '').split('\n')[at.line]);
+        const was = lineAt();
+        const att = parseAttachment(was ?? '');
+        if (!att || blocked()) return;
+        setUploading((n) => n + 1);
+        try {
+            const { name, bytes } = await library.readAttachment(item.id, att.href);
+            const { convert } = await import('../csv.js');
+            const made = convert(bytes, name, kind);
+            if ((view && viewRef.current !== view) || lineAt() !== was) throw new Error('the note was changed meanwhile. Try again.');
+            if (view) {
+                const line = view.state.doc.lineAt(at.pos);
+                view.dispatch({ changes: { from: line.from, to: line.to, insert: made.markdown }, selection: { anchor: line.from ? line.from - 1 : 0 }, annotations: isolateHistory.of('full') });
+            } else {
+                const lines = bodyRef.current.split('\n');
+                lines[at.line] = made.markdown;
+                await saveBody(lines.join('\n'));
+            }
+            toast(`${made.rows === 1 ? '1 row' : `${made.rows} rows`} of “${name}” ${made.rows === 1 ? 'is' : 'are'} in the note now. The file stays in the notebook’s folder.`);
+        } catch (e) {
+            toast(`Could not convert the file: ${e.message}`, 'error');
+        } finally {
+            setUploading((n) => n - 1);
+        }
+    };
+    const convertMenu = (button, at) => popupMenu(button, [
+        ['Convert to table', 'table', () => convertCsv('table', at)],
+        ['Convert to database', 'list', () => convertCsv('database', at)],
+    ]);
 
     const addImages = async (files) => {
         // The line it was pasted on, in case the editor is closed before the upload ends.
@@ -173,9 +226,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         for (const file of files) {
             setUploading((n) => n + 1);
             try {
-                const link = await library.addImage(item.id, file, file.name);
-                const alt = (file.name || 'Image').replace(/\.[^.]+$/, '').replace(/[[\]]/g, '');
-                const md = `![${alt}](${link})`;
+                const md = await imageLink(file);
                 if (viewRef.current) {
                     leaveImage(viewRef.current);
                     actions.insert(viewRef.current, md);
@@ -341,7 +392,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
     // Math, diagrams and images, once the HTML is in the page.
     useEffect(() => {
         if (!editing && articleRef.current) {
-            enhance(articleRef.current, { images: resolveImage, attachments: resolveAttachment }).catch(() => {});
+            enhance(articleRef.current, { images: resolveImage, attachments: resolveAttachment, convert: convertMenu }).catch(() => {});
             pageChips(articleRef.current);
             colorCode(articleRef.current);
         }
@@ -904,8 +955,15 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         viewRef.current?.dispatch({ changes: { from: at.from, to: at.to, insert: imageMarkdown({ ...at.image, ...to }) } });
     };
     const editCaption = (pos) => !blocked() && setCaptionOf(imageAt(viewRef.current.state, pos));
-    const imageItems = (view, src) => {
+    const moreItems = (view, src) => {
         const text = view.state.sliceDoc(src.from, src.to);
+        const file = parseAttachment(text);
+        if (file && isCsvName(file.href)) {
+            return [
+                ['Convert to table', 'table', () => convertCsv('table', { pos: src.from })],
+                ['Convert to database', 'list', () => convertCsv('database', { pos: src.from })],
+            ];
+        }
         const start = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?(?=!\[)/.exec(text);
         const at = start && imageAt(view.state, src.from + start[0].length);
         if (!at || at.to < src.to) return [];
@@ -914,7 +972,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
             at.image.width && ['Original size', 'image', () => !blocked() && changeImage(at, { width: 0 })],
         ].filter(Boolean);
     };
-    const blockEnv = { blocked, suggesting, openLink, editCaption, more: imageItems, changeCase: actions.changeCase, color: actions.color, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
+    const blockEnv = { blocked, suggesting, openLink, editCaption, more: moreItems, convertCsv: convertMenu, changeCase: actions.changeCase, color: actions.color, copyLink: onCopyLink && ((slug) => onCopyLink(item, slug)), pageLink: pageLink && ((url) => pageLink(url, item, viewRef.current.state.doc.toString())) };
     const run = (name, ...args) => () => {
         if (!viewRef.current || blocked()) return;
         actions[name](viewRef.current, ...args);
@@ -1042,7 +1100,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                     <Editor value={split.body} onChange={onChange} viewRef={viewRef} autoFocus={focusEditor.current || focusOnOpen || !split.body.trim()} live={live} suggesting={suggesting} author={reviewName} onCaret={() => setCaret((n) => n + 1)}
                         resolveImage={resolveImage} resolveAttachment={resolveAttachment} onImage={() => fileInput.current?.click()}
                         onFile={(pos) => chooseFile(typeof pos === 'number' ? { pos } : null)} onPage={() => setNotePicker(true)} onAction={() => setActionDialog(true)} actionEnv={actionEnv} onImageFiles={addImages}
-                        onAttachFiles={(files, pos) => addFiles(files, { pos })} folds={foldMemory} blockEnv={blockEnv} />
+                        onAttachFiles={(files, spot) => addFiles(files, { spot })} folds={foldMemory} blockEnv={blockEnv} />
                     <input ref={fileInput} type="file" accept="image/*" multiple hidden
                         onChange={(e) => {
                             addImages([...e.target.files]);
@@ -1175,7 +1233,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
                         e.preventDefault();
                         const empty = e.target.closest?.('.attachment-empty');
                         empty?.classList.remove('drop-target');
-                        addFiles(files, empty ? { line: Number(empty.dataset.line) } : null);
+                        addFiles(files, { dropped: true, ...(empty ? { line: Number(empty.dataset.line) } : {}) });
                     }} onToggleCapture={onToggleDetails}
                     onDblClick={(e) => !e.target.closest('a,input,button,summary') && chooseMode('editing')}
                     onMouseUp={onSelectEnd} onKeyUp={onSelectEnd}

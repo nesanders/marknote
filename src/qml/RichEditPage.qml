@@ -491,7 +491,7 @@ EditPage {
             if (root.pendingDrop) {
                 const drop = root.pendingDrop;
                 root.pendingDrop = null;
-                root.finishDrop(drop.block, drop.urls, drop.replace);
+                root.finishDrop(drop.block, drop.urls, drop.place);
                 return;
             }
             attachDialog.open();
@@ -513,20 +513,20 @@ EditPage {
         onRejected: root.attachTarget = null
     }
 
-    // Files dropped on the note (or on an empty attachment block): images go
-    // in as images, other files as attachments, one block each, one undo step.
-    property var pendingDrop: null // {block, urls, replace} while the encrypted-notebook question is open
+    // Files dropped on the note: images go in as images, other files as
+    // attachments, one block each, one undo step.
+    property var pendingDrop: null // {block, urls, place} while the encrypted-notebook question is open
 
-    function dropFiles(block, urls, replace: bool): void {
+    function dropFiles(block, urls, place: int): void {
         if (Vaults.isEncrypted(root.noteFullPath.toString())) {
-            root.pendingDrop = { block: block, urls: urls, replace: replace };
+            root.pendingDrop = { block: block, urls: urls, place: place };
             attachEncryptedDialog.open();
             return;
         }
-        root.finishDrop(block, urls, replace);
+        root.finishDrop(block, urls, place);
     }
 
-    function finishDrop(block, urls, replace: bool): void {
+    function finishDrop(block, urls, place: int): void {
         let parts = [];
         for (const url of urls) {
             const md = AttachmentHelper.attachDropped(root.noteFullPath, url);
@@ -534,15 +534,7 @@ EditPage {
                 parts.push(md);
             }
         }
-        if (!block || parts.length === 0) {
-            return;
-        }
-        const markdown = parts.join("\n\n");
-        if (replace) {
-            CommandManager.replaceBlock(block, markdown);
-        } else {
-            CommandManager.insertBlockBelow(block, markdown);
-        }
+        CommandManager.placeFiles(block, parts.join("\n\n"), place);
     }
 
     Connections {
@@ -550,8 +542,8 @@ EditPage {
         function onFileRequested(block): void {
             root.startAttach(block, true);
         }
-        function onFilesDropped(block, urls, replace: bool): void {
-            root.dropFiles(block, urls, replace);
+        function onFilesDropped(block, urls, place: int): void {
+            root.dropFiles(block, urls, place);
         }
         function onStatusMessage(message: string): void {
             const window = root.Window.window;

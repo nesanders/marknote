@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "commandmanager.h"
+#include "attachments.h"
 #include "colorhelper.h"
 #include "marknotesettings.h"
 
@@ -698,11 +699,13 @@ TreeItem *CommandManager::insertionTarget() const
     return root->child(last);
 }
 
-void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
+void CommandManager::replaceBlock(TreeItem *block, const QString &markdown, bool showStart)
 {
     if (!block || !block->parent() || !m_model || markdown.isEmpty()) {
         return;
     }
+    TreeItem *parent = block->parent();
+    const int row = block->row();
     if (auto stack = currentUndoStack()) {
         stack->beginMacro(u"Replace block"_s);
     }
@@ -711,6 +714,47 @@ void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
     if (auto stack = currentUndoStack()) {
         stack->endMacro();
     }
+    if (showStart && row < parent->childCount()) {
+        m_model->requestFocus(parent->child(row), 0);
+    }
+}
+
+CommandManager::FilePlace CommandManager::filePlace(TreeItem *block, bool upperHalf) const
+{
+    if (!isInNote(block)) {
+        return BelowBlock;
+    }
+    const auto type = block->type();
+    if ((type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Attachment)) {
+        const QString text = blocksToMarkdown({block}).trimmed();
+        if (text.isEmpty() || Attachments::isEmptyBlock(text)) {
+            return IntoBlock;
+        }
+    }
+    // (Not above the first: that is the title.)
+    TreeItem *above = upperHalf && block->row() > 0 ? block->parent()->child(block->row() - 1) : nullptr;
+    return above && above->type() != MDOptions::ElementType::Anchor ? AboveBlock : BelowBlock;
+}
+
+void CommandManager::placeFiles(TreeItem *block, const QString &markdown, FilePlace place)
+{
+    if (!m_model || markdown.isEmpty()) {
+        return;
+    }
+    m_model->flushEdits(); // (a block with text typed just now is not empty)
+    if (!isInNote(block)) {
+        block = insertionTarget();
+        place = BelowBlock;
+    }
+    if (place == IntoBlock && filePlace(block, false) != IntoBlock) {
+        place = BelowBlock;
+    }
+    if (place == IntoBlock) {
+        replaceBlock(block, markdown);
+        return;
+    }
+    TreeItem *above = place == AboveBlock ? block->parent()->child(block->row() - 1) : nullptr;
+    insertBlockBelow(above ? above : block, markdown);
 }
 
 void CommandManager::focusEndOfDocument()

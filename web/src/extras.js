@@ -82,7 +82,7 @@ async function renderMermaidNow(el, source) {
  * Fill in math, diagrams and images inside rendered HTML.
  * @param images (src) => Promise<{url}|{missing}> resolving an image link
  */
-export async function enhance(container, { images, attachments } = {}) {
+export async function enhance(container, { images, attachments, convert } = {}) {
     const jobs = [];
     for (const el of container.querySelectorAll('.math[data-tex]:not([data-done])')) {
         el.dataset.done = '1';
@@ -114,7 +114,7 @@ export async function enhance(container, { images, attachments } = {}) {
         el.dataset.done = '1';
         jobs.push((async () => {
             const info = attachments ? await attachments(el.dataset.attachment).catch((e) => ({ missing: e.message })) : null;
-            fillAttachmentCard(el, el.dataset.name, info ?? { missing: el.dataset.attachment });
+            fillAttachmentCard(el, el.dataset.name, info ?? { missing: el.dataset.attachment }, convert && ((button) => convert(button, { line: Number(el.dataset.line) })));
         })());
     }
     await Promise.all(jobs);

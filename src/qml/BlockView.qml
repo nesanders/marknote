@@ -649,24 +649,53 @@ Item {
         z: 99
     }
 
-    // Files dropped from a file manager anywhere on the note: one block each
-    // below the block they land on (images as images, other files as
-    // attachments; an empty attachment block takes them itself).
+    // Files dropped from a file manager anywhere on the note: one block each,
+    // where the mark shows it, between two blocks or in place of a new one with
+    // nothing in it (images as images, other files as attachments).
     DropArea {
+        id: fileDrop
         anchors.fill: parent
-        keys: ["text/uri-list"]
+        z: 100 // before the text fields, which would take the files' addresses as text
+        keys: ["text/uri-list", "application/vnd.portal.filetransfer"]
+
+        property Item target: null
+        function mark(item: Item, place: int): void {
+            if (fileDrop.target && fileDrop.target !== item) {
+                fileDrop.target.dropAbove = fileDrop.target.dropBelow = fileDrop.target.dropInto = false;
+            }
+            fileDrop.target = item;
+            if (item) {
+                item.dropSeen = true;
+                item.dropAbove = place === CommandManager.AboveBlock;
+                item.dropBelow = place === CommandManager.BelowBlock;
+                item.dropInto = place === CommandManager.IntoBlock;
+            }
+        }
+        /// The top-level block at a point of this area, and where in relation to it.
+        function aim(x: real, y: real): var {
+            const at = root.contentPoint(fileDrop.mapToItem(null, x, y)).y;
+            const item = root.delegateAt(blockListView, at);
+            return item ? { item: item, place: CommandManager.filePlace(item.block, at < item.y + item.height / 2) } : null;
+        }
+
+        onEntered: (drag) => {
+            if (EditorActions.viewing || drag.source !== null || !richDocumentHandler.treeModel) {
+                drag.accepted = false;
+            }
+        }
+        onPositionChanged: (drag) => {
+            const to = fileDrop.aim(drag.x, drag.y);
+            fileDrop.mark(to?.item ?? null, to?.place ?? 0);
+        }
+        onExited: fileDrop.mark(null, 0)
         onDropped: (drop) => {
-            if (!drop.hasUrls || !richDocumentHandler.treeModel) {
-                return;
-            }
-            let index = root.getIndexAtContentY(root.contentPoint(root.mapToItem(null, drop.x, drop.y)).y);
-            let item = index >= 0 ? blockListView.itemAtIndex(index) : null;
-            if (!item && blockListView.count > 0) {
-                item = blockListView.itemAtIndex(blockListView.count - 1);
-            }
-            const block = item ? item.block : CommandManager.insertionTarget();
+            fileDrop.mark(null, 0);
+            const sandbox = "application/vnd.portal.filetransfer";
+            const transfer = drop.formats.includes(sandbox) ? drop.getDataAsString(sandbox) : "";
+            const to = fileDrop.aim(drop.x, drop.y);
+            const block = to ? to.item.block : CommandManager.insertionTarget();
             if (block) {
-                AttachmentHelper.dropFiles(block, drop.urls, false);
+                AttachmentHelper.dropFiles(block, drop.urls, transfer, to ? to.place : CommandManager.BelowBlock);
                 drop.accept(Qt.CopyAction);
             }
         }

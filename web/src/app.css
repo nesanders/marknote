@@ -543,6 +543,12 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .cm-block-drop-line::before {
     content: ''; position: absolute; left: -4px; top: -2.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
 }
+.cm-file-drop {
+    position: absolute; z-index: 6; height: 3px; margin-top: -1.5px; border-radius: 2px; box-sizing: border-box;
+    background: var(--accent); opacity: 0; pointer-events: none;
+}
+.cm-file-drop.visible { opacity: 1; }
+.cm-file-drop.into { margin-top: 0; border: 2px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .cm-block-ghost {
     position: fixed; left: 0; top: 0; z-index: 1000; max-width: min(70vw, 22rem); padding: 0.55rem 0.8rem;
     border-radius: 10px; background: var(--view-bg); color: var(--text); font: inherit; font-size: 0.95rem;
@@ -679,6 +685,10 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
     flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; color: var(--muted); text-decoration: none;
 }
 .attachment-card .att-download:hover { background: var(--hover); color: var(--accent-strong); }
+.attachment-card .att-convert {
+    flex: none; padding: 0.35rem 0.7rem; border: 1px solid var(--border); border-radius: 6px; background: var(--view-bg); color: var(--text); font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.attachment-card .att-convert:hover { border-color: var(--accent); color: var(--accent-strong); }
 .attachment-card.missing { opacity: 0.65; border-style: dashed; }
 .cm-rendered-attachment { cursor: text; }
 
@@ -1090,6 +1100,7 @@ a.page-chip.missing { color: var(--muted); text-decoration: line-through; backgr
 .callout-arrow-right { right: calc(var(--box-right) + 0.6 * var(--em)); }
 .callout-placeholder { color: var(--muted); opacity: 0.75; pointer-events: none; }
 .callout-menu { position: fixed; z-index: 60; flex-direction: column; margin: 0; min-width: 11rem; }
+.popup-menu { position: fixed; z-index: 60; margin: 0; min-width: 11rem; }
 .callout-menu hr { width: 100%; border: none; border-top: 1px solid var(--border); margin: 0.2rem 0; }
 .callout-menu button svg { width: 1.15rem; height: 1.15rem; }
 .callout-menu button[class^="callout-"] svg { color: var(--callout); }

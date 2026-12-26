@@ -47,22 +47,17 @@ BlockTemplate {
         }
     }
 
+    /// A CSV file becomes what is in it, in place of the card (one step to undo).
+    readonly property bool canConvert: (root.info.csv ?? false) && !EditorActions.viewing && !EditorActions.suggesting
+    function convert(database: bool): void {
+        const made = AttachmentHelper.fromCsv(NavigationController.noteFullPath, root.attachmentMd, database);
+        if (made.length > 0) {
+            CommandManager.replaceBlock(root.block, made, true);
+        }
+    }
+
     blockComponent: Item {
         implicitHeight: root.isEmpty ? emptyCard.implicitHeight : card.implicitHeight
-
-        // Files dropped on a card go below it; on an empty block, in its place.
-        DropArea {
-            id: dropArea
-            anchors.fill: parent
-            z: 10
-            keys: ["text/uri-list"]
-            onDropped: (drop) => {
-                if (drop.hasUrls) {
-                    AttachmentHelper.dropFiles(root.block, drop.urls, root.isEmpty);
-                    drop.accept(Qt.CopyAction);
-                }
-            }
-        }
 
         QQC2.Control {
             id: emptyCard
@@ -77,9 +72,9 @@ BlockTemplate {
 
             background: Rectangle {
                 radius: Kirigami.Units.cornerRadius * 2
-                color: dropArea.containsDrag || emptyCard.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.10) : "transparent"
-                border.width: root.isSelected || dropArea.containsDrag ? 2 : 1
-                border.color: root.isSelected || dropArea.containsDrag ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.25)
+                color: root.dropInto || emptyCard.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.10) : "transparent"
+                border.width: root.isSelected || root.dropInto ? 2 : 1
+                border.color: root.isSelected || root.dropInto ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.25)
 
                 TapHandler {
                     acceptedButtons: Qt.LeftButton
@@ -197,6 +192,19 @@ BlockTemplate {
                 }
 
                 QQC2.ToolButton {
+                    id: convertButton
+                    text: i18nc("@action:button a CSV file, to a table", "Convert")
+                    icon.name: "insert-table"
+                    display: card.width > Kirigami.Units.gridUnit * 24 ? QQC2.AbstractButton.TextBesideIcon : QQC2.AbstractButton.IconOnly
+                    visible: root.canConvert
+                    onClicked: convertMenu.popup(convertButton, 0, convertButton.height)
+
+                    QQC2.ToolTip.visible: hovered && !convertMenu.visible
+                    QQC2.ToolTip.text: i18nc("@info:tooltip", "Make a table or a database of this file")
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                }
+
+                QQC2.ToolButton {
                     text: i18nc("@action:button", "Show in Google Drive")
                     icon.name: "folder-gdrive"
                     display: QQC2.AbstractButton.IconOnly
@@ -231,6 +239,21 @@ BlockTemplate {
                     QQC2.ToolTip.text: text
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                 }
+            }
+        }
+
+        QQC2.Menu {
+            id: convertMenu
+
+            QQC2.MenuItem {
+                text: i18nc("@action:inmenu a CSV file", "Convert to Table")
+                icon.name: "insert-table"
+                onTriggered: root.convert(false)
+            }
+            QQC2.MenuItem {
+                text: i18nc("@action:inmenu a CSV file", "Convert to Database")
+                icon.name: "view-table-of-contents-ltr"
+                onTriggered: root.convert(true)
             }
         }
 

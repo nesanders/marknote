@@ -6,8 +6,10 @@
 #include "../mdtreemodel/mdtreemodel.h"
 #include <marknotesettings.h>
 
+#include <QDBusConnection>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest/QtTest>
 
 #include <md4qt/parser.h>
@@ -15,6 +17,24 @@
 using namespace Qt::Literals::StringLiterals;
 
 /// File attachments (docs/attachments.md).
+/// What gives apps in a sandbox the files that are dropped on them.
+class FakePortal : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.FileTransfer")
+
+public:
+    QStringList files;
+    QString asked;
+
+public Q_SLOTS:
+    Q_SCRIPTABLE QStringList RetrieveFiles(const QString &key, const QVariantMap &)
+    {
+        asked = key;
+        return files;
+    }
+};
+
 class AttachmentTest : public QObject
 {
     Q_OBJECT
@@ -282,6 +302,56 @@ private Q_SLOTS:
         QCOMPARE(model.toMarkdown().trimmed(), markdown.trimmed());
     }
 
+    /// From a file manager into the sandbox of a Flatpak: files that are not there come from the desktop.
+    /// (With a session bus only: dbus-run-session attachmenttest filesFromOutsideTheSandbox)
+    void filesFromOutsideTheSandbox()
+    {
+        QTemporaryDir dir;
+        QFile here(dir.filePath(u"here.pdf"_s));
+        QVERIFY(here.open(QFile::WriteOnly));
+        const QUrl url = QUrl::fromLocalFile(here.fileName());
+        const QUrl away = QUrl::fromLocalFile(u"/home/someone/Downloads/away.pdf"_s);
+        QStringList unseen;
+        QCOMPARE(AttachmentHelper::readableFiles({url, QUrl::fromLocalFile(dir.path()), QUrl(u"https://example.com/a.pdf"_s)}, {}, &unseen), QList<QUrl>{url});
+        QVERIFY(unseen.isEmpty()); // (folders and web addresses are no files to attach)
+        QCOMPARE(AttachmentHelper::readableFiles({away, url}, {}, &unseen), QList<QUrl>{url});
+        QCOMPARE(unseen, QStringList{u"away.pdf"_s});
+
+        AttachmentHelper helper;
+        QSignalSpy said(&helper, &AttachmentHelper::statusMessage);
+        QVERIFY(helper.droppedFiles({away}, {}).isEmpty());
+        QCOMPARE(said.count(), 1);
+        QVERIFY(said.first().first().toString().contains(u"away.pdf"_s));
+        QVERIFY(helper.droppedFiles({QUrl::fromLocalFile(dir.path())}, {}).isEmpty());
+        QCOMPARE(said.count(), 2);
+        QVERIFY(QFile::copy(here.fileName(), dir.filePath(u"Idea.md"_s)));
+        QVERIFY(QDir(dir.path()).mkpath(u"Notes"_s));
+        QVERIFY(helper.attachDropped(QUrl::fromLocalFile(dir.filePath(u"Notes/A.md"_s)), QUrl::fromLocalFile(dir.filePath(u"Idea.md"_s))).isEmpty()); // a note of its own there
+        QCOMPARE(said.count(), 3);
+        QVERIFY(!QFile::exists(dir.filePath(u"Notes/Idea.md"_s)));
+
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"portal"_s);
+        if (!bus.isConnected()) {
+            QSKIP("no session bus");
+        }
+        FakePortal portal;
+        portal.files = {here.fileName()};
+        QThread thread;
+        portal.moveToThread(&thread);
+        thread.start();
+        const auto over = qScopeGuard([&] {
+            thread.quit();
+            thread.wait();
+        });
+        QVERIFY(bus.registerObject(u"/org/freedesktop/portal/documents"_s, &portal, QDBusConnection::ExportScriptableSlots));
+        QVERIFY(bus.registerService(u"org.freedesktop.portal.Documents"_s));
+        unseen.clear();
+        QCOMPARE(AttachmentHelper::readableFiles({away}, u"key1"_s, &unseen), QList<QUrl>{url});
+        QVERIFY(unseen.isEmpty());
+        QCOMPARE(portal.asked, u"key1"_s);
+        QDBusConnection::disconnectFromBus(u"portal"_s);
+    }
+
     /// A note can come from someone else: what is not a web page opens only when the user says so.
     void linksThatAskFirst()
     {
@@ -310,6 +380,39 @@ private Q_SLOTS:
         QVERIFY(CommandManager::opensWithoutAsking(QUrl(u"zotero://select/1"_s)));
         QVERIFY(!CommandManager::opensWithoutAsking(QUrl(u"smb://server/share"_s)));
         Config::self()->setLinkSchemes({});
+    }
+
+    /// A CSV attachment becomes a table or a database in its place, in one step; the file stays.
+    void convertingCsv()
+    {
+        QTemporaryDir dir;
+        const QUrl note = QUrl::fromLocalFile(dir.filePath(u"Note.md"_s));
+        QFile file(dir.filePath(u"My list.csv"_s));
+        QVERIFY(file.open(QFile::WriteOnly) && file.write("Name,Qty\nTea,2\nMilk,1\n") > 0);
+        file.close();
+        const QString card = u"[📎 My list.csv](My%20list.csv)"_s;
+        AttachmentHelper helper;
+        QSignalSpy said(&helper, &AttachmentHelper::statusMessage);
+        QVERIFY(helper.info(note, card).value(u"csv"_s).toBool());
+        QVERIFY(!helper.info(note, u"[📎 a](a.csv)"_s).value(u"csv"_s).toBool()); // (not there)
+        for (const bool database : {false, true}) {
+            MDTreeModel model;
+            const QString before = u"# Trip\n\n%1\n\nLast"_s.arg(card);
+            roundTrip(before + u'\n', model);
+            CommandManager manager;
+            manager.setModel(&model);
+            manager.replaceBlock(blocks(model).at(1), helper.fromCsv(note, card, database));
+            QCOMPARE(blocks(model).size(), 3);
+            QCOMPARE(blocks(model).at(1)->type(), database ? MDOptions::ElementType::Database : MDOptions::ElementType::Table);
+            QVERIFY(model.toMarkdown().contains(u"| Milk | 1"_s));
+            manager.undo();
+            QCOMPARE(model.toMarkdown().trimmed(), before);
+        }
+        QCOMPARE(said.count(), 2);
+        QVERIFY(said.first().first().toString().contains(u"My list.csv"_s));
+        QVERIFY(file.exists());
+        QVERIFY(helper.fromCsv(note, u"[📎 a](a.csv)"_s, false).isEmpty());
+        QCOMPARE(said.count(), 3);
     }
 
     void backspaceAfterCardSelectsThenRemovesIt()

@@ -14,6 +14,9 @@ types and the view. The desktop app and the web app share the format exactly.
 | Fix \| pipe bug | To do | 2026-11-20 | 5 | [ ] |
 ```
 
+A CSV file attached to a note can be converted to one, see
+[File attachments](attachments.md#csv-files).
+
 ## Structure
 
 1. **Marker**: a line `<!-- marknote-db {…} -->` whose `{…}` is a JSON object.

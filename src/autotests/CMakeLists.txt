@@ -117,6 +117,13 @@ ecm_add_test(actiontest.cpp
 )
 target_compile_definitions(actiontest PRIVATE ACTION_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/action.json")
 
+ecm_add_test(csvtest.cpp
+    TEST_NAME csvtest
+    LINK_LIBRARIES marknote_static Qt::Test
+    NAME_PREFIX "marknote-"
+)
+target_compile_definitions(csvtest PRIVATE CSV_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/data/csv.json")
+
 ecm_add_test(databasetest.cpp
     TEST_NAME databasetest
     LINK_LIBRARIES marknote_static Qt::Test

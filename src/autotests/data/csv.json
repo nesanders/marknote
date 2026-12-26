@@ -1,0 +1,203 @@
+{
+  "about": "Shared cases of CSV files as tables and databases (docs/attachments.md), run by web/test/csv.test.js and src/autotests/csvtest.cpp. The file is \"text\" (then \"repeat\" times), or \"base64\". \"table\" and \"database\": the Markdown made of it, or why not.",
+  "cases": [
+    {
+      "name": "comma, header, types",
+      "file": "sales.csv",
+      "text": "Item,Qty,Price,Sold,Paid\nTea,3,2.50,2026-12-01,yes\nCoffee,10,\"1,234.5\",2026-12-02,no\nMilk,,1,,yes\n",
+      "table": "| Item | Qty | Price | Sold | Paid |\n| --- | ---: | ---: | --- | --- |\n| Tea | 3 | 2.50 | 2026-12-01 | yes |\n| Coffee | 10 | 1,234.5 | 2026-12-02 | no |\n| Milk |  | 1 |  | yes |",
+      "database": "<!-- marknote-db {\"columns\":{\"Item\":{\"type\":\"text\"},\"Paid\":{\"type\":\"checkbox\"},\"Price\":{\"type\":\"number\"},\"Qty\":{\"type\":\"number\"},\"Sold\":{\"type\":\"date\"}},\"view\":{}} -->\n| Item | Qty | Price | Sold | Paid |\n| --- | ---: | ---: | --- | --- |\n| Tea | 3 | 2.50 | 2026-12-01 | [x] |\n| Coffee | 10 | 1234.5 | 2026-12-02 | [ ] |\n| Milk |  | 1 |  | [x] |"
+    },
+    {
+      "name": "quotes: delimiter, line end and quotes in a field",
+      "file": "a.csv",
+      "text": "Name,Note\r\n\"Doe, Jane\",\"said \"\"hi\"\"\r\nand left\"\r\n\"Bob\",x\"y\r\n",
+      "table": "| Name | Note |\n| --- | --- |\n| Doe, Jane | said \"hi\" and left |\n| Bob | x\"y |",
+      "database": "<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\"},\"Note\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | Note |\n| --- | --- |\n| Doe, Jane | said \"hi\" and left |\n| Bob | x\"y |"
+    },
+    {
+      "name": "a quote that is not closed is text",
+      "file": "a.csv",
+      "text": "Size,Name\n5\" tall,\"A\nb,c\n",
+      "table": "| Size | Name |\n| --- | --- |\n| 5\" tall | \"A |\n| b | c |",
+      "database": "<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\"},\"Size\":{\"type\":\"text\"}},\"view\":{}} -->\n| Size | Name |\n| --- | --- |\n| 5\" tall | \"A |\n| b | c |"
+    },
+    {
+      "name": "semicolons and decimal commas",
+      "file": "a.csv",
+      "text": "Ort;Preis;Menge\nBonn;1,50;1.200\nKöln;12;3.400\n",
+      "table": "| Ort | Preis | Menge |\n| --- | ---: | --- |\n| Bonn | 1,50 | 1.200 |\n| Köln | 12 | 3.400 |",
+      "database": "<!-- marknote-db {\"columns\":{\"Menge\":{\"type\":\"text\"},\"Ort\":{\"type\":\"text\"},\"Preis\":{\"type\":\"number\"}},\"view\":{}} -->\n| Ort | Preis | Menge |\n| --- | ---: | --- |\n| Bonn | 1.50 | 1.200 |\n| Köln | 12 | 3.400 |"
+    },
+    {
+      "name": "one column of thousands with commas in a semicolon file",
+      "file": "a.csv",
+      "text": "A;B\nx;1.234,50\ny;2.000\nz;-3,5\n",
+      "table": "| A | B |\n| --- | ---: |\n| x | 1.234,50 |\n| y | 2.000 |\n| z | -3,5 |",
+      "database": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"},\"B\":{\"type\":\"number\"}},\"view\":{}} -->\n| A | B |\n| --- | ---: |\n| x | 1234.50 |\n| y | 2000 |\n| z | -3.5 |"
+    },
+    {
+      "name": "tabs",
+      "file": "a.tsv",
+      "text": "A\tB\n1, 2\tx\n3, 4\ty\n",
+      "table": "| A | B |\n| --- | --- |\n| 1, 2 | x |\n| 3, 4 | y |",
+      "database": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"},\"B\":{\"type\":\"text\"}},\"view\":{}} -->\n| A | B |\n| --- | --- |\n| 1, 2 | x |\n| 3, 4 | y |"
+    },
+    {
+      "name": "pipes",
+      "file": "a.csv",
+      "text": "a|b\nc|d\n",
+      "table": "| a | b |\n| --- | --- |\n| c | d |",
+      "database": "<!-- marknote-db {\"columns\":{\"a\":{\"type\":\"text\"},\"b\":{\"type\":\"text\"}},\"view\":{}} -->\n| a | b |\n| --- | --- |\n| c | d |"
+    },
+    {
+      "name": "Excel says what is between",
+      "file": "a.csv",
+      "text": "sep=;\r\na,b;c\r\n1;2\r\n",
+      "table": "| a,b | c |\n| ---: | ---: |\n| 1 | 2 |",
+      "database": "<!-- marknote-db {\"columns\":{\"a,b\":{\"type\":\"number\"},\"c\":{\"type\":\"number\"}},\"view\":{}} -->\n| a,b | c |\n| ---: | ---: |\n| 1 | 2 |"
+    },
+    {
+      "name": "a byte order mark, one column",
+      "file": "list.csv",
+      "text": "﻿Name\nTea, black\nMilk\n",
+      "table": "| Name |\n| --- |\n| Tea, black |\n| Milk |",
+      "database": "<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name |\n| --- |\n| Tea, black |\n| Milk |"
+    },
+    {
+      "name": "UTF-16",
+      "file": "a.csv",
+      "base64": "//7pACwAYgAKADEALAAyAAoA",
+      "table": "| é | b |\n| ---: | ---: |\n| 1 | 2 |",
+      "database": "<!-- marknote-db {\"columns\":{\"b\":{\"type\":\"number\"},\"é\":{\"type\":\"number\"}},\"view\":{}} -->\n| é | b |\n| ---: | ---: |\n| 1 | 2 |"
+    },
+    {
+      "name": "Windows-1252",
+      "file": "a.csv",
+      "base64": "TmFtZSyACkpvc+kskzGUCg==",
+      "table": "| Name | € |\n| --- | --- |\n| José | “1” |",
+      "database": "<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\"},\"€\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | € |\n| --- | --- |\n| José | “1” |"
+    },
+    {
+      "name": "rows of other lengths, empty rows and columns",
+      "file": "a.csv",
+      "text": "a,,b,\n1,,2,\n,,,\n\n3,,\n4,,5,,6\n",
+      "table": "| a | b |  |\n| ---: | ---: | ---: |\n| 1 | 2 |  |\n| 3 |  |  |\n| 4 | 5 | 6 |",
+      "database": "<!-- marknote-db {\"columns\":{\"Column 3\":{\"type\":\"number\"},\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"view\":{}} -->\n| a | b | Column 3 |\n| ---: | ---: | ---: |\n| 1 | 2 |  |\n| 3 |  |  |\n| 4 | 5 | 6 |"
+    },
+    {
+      "name": "no header: numbers and dates only",
+      "file": "a.csv",
+      "text": "2026-01-01,5\n2026-01-02,6\n",
+      "table": "| Column 1 | Column 2 |\n| --- | ---: |\n| 2026-01-01 | 5 |\n| 2026-01-02 | 6 |",
+      "database": "<!-- marknote-db {\"columns\":{\"Column 1\":{\"type\":\"date\"},\"Column 2\":{\"type\":\"number\"}},\"view\":{}} -->\n| Column 1 | Column 2 |\n| --- | ---: |\n| 2026-01-01 | 5 |\n| 2026-01-02 | 6 |"
+    },
+    {
+      "name": "header names: missing and twice",
+      "file": "a.csv",
+      "text": "x,,x,Column 2\na,b,c,d\n",
+      "table": "| x |  | x | Column 2 |\n| --- | --- | --- | --- |\n| a | b | c | d |",
+      "database": "<!-- marknote-db {\"columns\":{\"Column 2\":{\"type\":\"text\"},\"Column 2 2\":{\"type\":\"text\"},\"x\":{\"type\":\"text\"},\"x 2\":{\"type\":\"text\"}},\"view\":{}} -->\n| x | Column 2 | x 2 | Column 2 2 |\n| --- | --- | --- | --- |\n| a | b | c | d |"
+    },
+    {
+      "name": "only a header",
+      "file": "a.csv",
+      "text": "a,b\n",
+      "table": "| a | b |\n| --- | --- |",
+      "database": "<!-- marknote-db {\"columns\":{\"a\":{\"type\":\"text\"},\"b\":{\"type\":\"text\"}},\"view\":{}} -->\n| a | b |\n| --- | --- |"
+    },
+    {
+      "name": "only numbers in one line",
+      "file": "a.csv",
+      "text": "1,2\n",
+      "table": "| 1 | 2 |\n| --- | --- |",
+      "database": "<!-- marknote-db {\"columns\":{\"1\":{\"type\":\"text\"},\"2\":{\"type\":\"text\"}},\"view\":{}} -->\n| 1 | 2 |\n| --- | --- |"
+    },
+    {
+      "name": "Markdown in the text",
+      "file": "a.csv",
+      "text": "Text,Code\n*not* bold_ and snake_case,`x`\n[a](b) <b> ~~c~~,$1 to $2\nC:\\dir\\*|pipe,~5 < 6 $7\n",
+      "table": "| Text | Code |\n| --- | --- |\n| \\*not\\* bold\\_ and snake_case | \\`x\\` |\n| \\[a\\](b) \\<b> \\~\\~c\\~\\~ | \\$1 to \\$2 |\n| C:\\dir\\\\\\*\\|pipe | ~5 < 6 $7 |",
+      "database": "<!-- marknote-db {\"columns\":{\"Code\":{\"type\":\"text\"},\"Text\":{\"type\":\"text\"}},\"view\":{}} -->\n| Text | Code |\n| --- | --- |\n| *not* bold_ and snake_case | `x` |\n| [a](b) <b> ~~c~~ | $1 to $2 |\n| C:\\dir\\*\\|pipe | ~5 < 6 $7 |"
+    },
+    {
+      "name": "what only looks like numbers",
+      "file": "a.csv",
+      "text": "Zip,Phone,Card,Version,Exp\n01234,+4912345,1234567890123456,1.2.3,1e5\n98765,+4967890,2234567890123456,1.3,-2.5E-3\n",
+      "table": "| Zip | Phone | Card | Version | Exp |\n| --- | --- | --- | --- | ---: |\n| 01234 | +4912345 | 1234567890123456 | 1.2.3 | 1e5 |\n| 98765 | +4967890 | 2234567890123456 | 1.3 | -2.5E-3 |",
+      "database": "<!-- marknote-db {\"columns\":{\"Card\":{\"type\":\"text\"},\"Exp\":{\"type\":\"number\"},\"Phone\":{\"type\":\"text\"},\"Version\":{\"type\":\"text\"},\"Zip\":{\"type\":\"text\"}},\"view\":{}} -->\n| Zip | Phone | Card | Version | Exp |\n| --- | --- | --- | --- | ---: |\n| 01234 | +4912345 | 1234567890123456 | 1.2.3 | 1e5 |\n| 98765 | +4967890 | 2234567890123456 | 1.3 | -2.5E-3 |"
+    },
+    {
+      "name": "dates: day first, month first, not known, in words",
+      "file": "a.csv",
+      "text": "A,B,C,D,E\n31/12/2026,12/31/2026,1/2/2026,Dec 1 2026,1.2.2026\n1/2/2026,1/2/2026,3/4/2026,\"January 5, 2026\",28.2.2026\n",
+      "table": "| A | B | C | D | E |\n| --- | --- | --- | --- | --- |\n| 31/12/2026 | 12/31/2026 | 1/2/2026 | Dec 1 2026 | 1.2.2026 |\n| 1/2/2026 | 1/2/2026 | 3/4/2026 | January 5, 2026 | 28.2.2026 |",
+      "database": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"date\"},\"B\":{\"type\":\"date\"},\"C\":{\"type\":\"text\"},\"D\":{\"type\":\"date\"},\"E\":{\"type\":\"date\"}},\"view\":{}} -->\n| A | B | C | D | E |\n| --- | --- | --- | --- | --- |\n| 2026-12-31 | 2026-12-31 | 1/2/2026 | 2026-12-01 | 2026-02-01 |\n| 2026-02-01 | 2026-01-02 | 3/4/2026 | 2026-01-05 | 2026-02-28 |"
+    },
+    {
+      "name": "dates that are none",
+      "file": "a.csv",
+      "text": "A,B\n2026-02-30,2026-12-01 14:30\n2026-02-28,2026-12-02 00:00\n",
+      "table": "| A | B |\n| --- | --- |\n| 2026-02-30 | 2026-12-01 14:30 |\n| 2026-02-28 | 2026-12-02 00:00 |",
+      "database": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"text\"},\"B\":{\"type\":\"text\"}},\"view\":{}} -->\n| A | B |\n| --- | --- |\n| 2026-02-30 | 2026-12-01 14:30 |\n| 2026-02-28 | 2026-12-02 00:00 |"
+    },
+    {
+      "name": "ticks",
+      "file": "a.csv",
+      "text": "A,B,C,D\nTRUE,x,yes,[x]\nfalse,,maybe,[ ]\n",
+      "table": "| A | B | C | D |\n| --- | --- | --- | --- |\n| TRUE | x | yes | \\[x\\] |\n| false |  | maybe | \\[ \\] |",
+      "database": "<!-- marknote-db {\"columns\":{\"A\":{\"type\":\"checkbox\"},\"B\":{\"type\":\"checkbox\"},\"C\":{\"type\":\"text\"},\"D\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| A | B | C | D |\n| --- | --- | --- | --- |\n| [x] | [x] | yes | [x] |\n| [ ] | [ ] | maybe | [ ] |"
+    },
+    {
+      "name": "the same few words: choices",
+      "file": "a.csv",
+      "text": "Task,Status\na,Open\nb,Done\nc,Open\nd,Done\ne,\nf,\"In | work\"\ng,Open\n",
+      "table": "| Task | Status |\n| --- | --- |\n| a | Open |\n| b | Done |\n| c | Open |\n| d | Done |\n| e |  |\n| f | In \\| work |\n| g | Open |",
+      "database": "<!-- marknote-db {\"columns\":{\"Status\":{\"options\":[\"Open\",\"Done\",\"In | work\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"}},\"view\":{}} -->\n| Task | Status |\n| --- | --- |\n| a | Open |\n| b | Done |\n| c | Open |\n| d | Done |\n| e |  |\n| f | In \\| work |\n| g | Open |"
+    },
+    {
+      "name": "a comment that could end early",
+      "file": "a.csv",
+      "text": "a-->,b\n<!--,x\n",
+      "table": "| a--> | b |\n| --- | --- |\n| \\<!-- | x |",
+      "database": "<!-- marknote-db {\"columns\":{\"a--\\u003e\":{\"type\":\"text\"},\"b\":{\"type\":\"text\"}},\"view\":{}} -->\n| a--> | b |\n| --- | --- |\n| <!-- | x |"
+    },
+    {
+      "name": "empty",
+      "file": "empty.csv",
+      "text": "\n , \n",
+      "table": {
+        "error": "“empty.csv” is empty."
+      },
+      "database": {
+        "error": "“empty.csv” is empty."
+      }
+    },
+    {
+      "name": "too many columns",
+      "file": "wide.csv",
+      "text": "a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,a,",
+      "table": {
+        "error": "“wide.csv” has 201 columns, which is more than a note can hold (200)."
+      },
+      "database": {
+        "error": "“wide.csv” has 201 columns, which is more than a note can hold (200)."
+      }
+    },
+    {
+      "name": "too many rows",
+      "file": "big.csv",
+      "text": "a,b\n",
+      "repeat": [
+        "x,y\n",
+        2001
+      ],
+      "table": {
+        "error": "“big.csv” has 2001 rows, which is more than a note can hold (2000 with 2 columns)."
+      },
+      "database": {
+        "error": "“big.csv” has 2001 rows, which is more than a note can hold (2000 with 2 columns)."
+      }
+    }
+  ]
+}

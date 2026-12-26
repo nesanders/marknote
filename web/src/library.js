@@ -1350,6 +1350,14 @@ export class Library extends EventTarget {
         return info;
     }
 
+    /** What is in an attached file, as bytes. */
+    async readAttachment(noteId, src) {
+        const r = resolveAssetPath(src, this.pathOf(noteId), this.notebook?.name ?? '', this.files);
+        if (!r.path) throw new Error('the file is not in this notebook.');
+        const blob = await this.guard(() => this.drive.getBlob(this.files.get(r.path).id));
+        return { name: this.files.get(r.path).name, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    }
+
     // ---- Writing -----------------------------------------------------------
 
     /**

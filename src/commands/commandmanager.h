@@ -202,7 +202,8 @@ public:
 
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.
-    Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown);
+    /// @p showStart: the caret at its start, so that a long one is not shown from its end.
+    Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown, bool showStart = false);
     Q_INVOKABLE QString blocksToMarkdown(const QList<TreeItem *> &blocks) const;
     /// The Markdown of blocks to copy; pasted again (isCopiedBlocks) they are blocks, not text.
     Q_INVOKABLE QString copyBlocks(const QList<TreeItem *> &blocks);
@@ -225,6 +226,16 @@ public:
 
     Q_INVOKABLE int getCursorInMdString(const QString &rawString, const QString &mdString, int index);
 
+    /// Where files dropped at a block go: a new one with nothing in it becomes them.
+    enum FilePlace {
+        AboveBlock,
+        BelowBlock,
+        IntoBlock,
+    };
+    Q_ENUM(FilePlace)
+    Q_INVOKABLE FilePlace filePlace(TreeItem *block, bool upperHalf) const;
+    /// Blocks for the files dropped there, as one step to undo.
+    Q_INVOKABLE void placeFiles(TreeItem *block, const QString &markdown, FilePlace place);
     Q_INVOKABLE void handleLink(const QString &linkString);
     /// Whether a link opens without asking: web and mail addresses, the kinds the user allowed, and files that
     /// are not programs. A note can come from someone else, and any app can have its own kind of address.

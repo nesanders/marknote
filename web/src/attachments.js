@@ -6,6 +6,8 @@
 
 const LINE_RE = /^\s*\[📎\s?([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)\s*\)\s*$/u;
 
+import { isCsvName } from './csv.js';
+
 /** Whether a link target can be an attachment: a relative path to a file that is not a note. */
 export function isAttachmentTarget(href) {
     if (!href || href.startsWith('#') || href.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(href)) return false;
@@ -106,8 +108,9 @@ export function formatSize(bytes) {
 /**
  * Fills `el` with the card for an attachment. `info` comes from
  * Library.resolveAttachment: {name, size, driveUrl, downloadUrl} or {missing}.
+ * `convert`: makes a table or database of a CSV file, given the button for it.
  */
-export function fillAttachmentCard(el, name, info) {
+export function fillAttachmentCard(el, name, info, convert = null) {
     const [emoji, kind] = fileKind(info?.name ?? name);
     el.textContent = '';
     el.classList.add('attachment-card');
@@ -132,6 +135,15 @@ export function fillAttachmentCard(el, name, info) {
         : [kind, formatSize(info?.size), info?.driveUrl ? 'Google Drive' : ''].filter(Boolean).join(' · ');
     body.append(title, meta);
     el.append(icon, body);
+    if (convert && info?.name && isCsvName(info.name)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'att-convert';
+        button.title = 'Make a table or a database of this file';
+        button.textContent = 'Convert';
+        button.addEventListener('click', () => convert(button));
+        el.appendChild(button);
+    }
     if (info?.downloadUrl) {
         const dl = document.createElement('a');
         dl.className = 'att-download';
