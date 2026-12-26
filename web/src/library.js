@@ -43,6 +43,8 @@ export class LockedError extends Error {
     }
 }
 
+const NO_VAULT = 'The notebook’s key file (.marknote/vault.json) is missing on Google Drive, so its encrypted notes cannot be read or changed. Restore it from the trash of Google Drive.';
+
 export const NOTE_SUFFIX = '.md';
 export const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp' };
 
@@ -155,6 +157,8 @@ export function isRetryable(e) {
 
 // Drafts and uploaded offline notes, among the listings on this device.
 const DRAFT_KEY = 'draft:'; // + session + ':' + note id
+const VAULT_KEY = 'vault:'; // + a notebook's id -> {text: of its vault file, missing: when it was first not on Drive}
+const RESTORE_AFTER = 5 * 60000; // ms before a missing vault file is put back
 const RENAMED_KEY = 'renamed:'; // + the id a note had before it was on Drive -> {id, md5, at}
 const PAGE_LOCK = 'marknote-page-'; // + session: held while that page is open
 const LINEAGE_KEPT = 300;
@@ -371,10 +375,18 @@ export class Library extends EventTarget {
 
     /** What to store for a note's text: encrypted in an encrypted notebook. */
     async encode(text, id = null) {
-        if (!this.vault) return text;
+        if (!this.vault) {
+            if (this.lacksVault(id)) throw new Error(NO_VAULT);
+            return text;
+        }
         const key = this.key();
         if (!key) throw new LockedError();
         return Vault.encryptNote(text, key, id ? Vault.envelopeTitle(this.raws.get(id)) : '');
+    }
+
+    /** An encrypted note whose notebook has no vault file (any more): saving it would make it readable on Drive. */
+    lacksVault(id) {
+        return !this.vault && Boolean(id) && Vault.isEncryptedNote(this.raws.get(id));
     }
 
     async setRaw(id, raw) {
@@ -436,15 +448,30 @@ export class Library extends EventTarget {
         const nb = this.notebook;
         const dot = (await this.drive.listChildren(nb.id)).find((f) => f.name === '.marknote' && f.mimeType.endsWith('.folder'));
         const file = dot ? (await this.drive.listChildren(dot.id)).find((f) => f.name === 'vault.json') : null;
-        if (this.notebook === nb && file) await this.loadVault(file, true);
+        if (this.notebook === nb && (file || !this.vault)) await this.loadVault(file, true);
+    }
+
+    /** The vault from a copy of its file; one that cannot be read keeps the notebook locked. */
+    vaultFrom(id, md5, text) {
+        try {
+            return { id, md5, data: Vault.parseVault(text) };
+        } catch (e) {
+            this.lastError = e.message;
+            return { id, md5, data: null };
+        }
     }
 
     async loadVault(file, fetchMissing) {
+        const nb = this.notebook;
+        const copy = nb && (await this.store.get('listings', VAULT_KEY + nb.id));
+        if (this.notebook !== nb) return;
         if (!file) {
-            this.vault = null;
+            // Not on Drive (any more). Until it is clear that the encryption was removed, the notebook is
+            // encrypted: what is typed next must not go up as readable text (settleVault()).
+            if (!copy) this.vault = null;
+            else this.vault = { ...(this.vault ?? this.vaultFrom('', '', copy.text)), missing: true };
             return;
         }
-        const nb = this.notebook;
         const md5 = file.md5Checksum ?? '';
         let text;
         const cached = await this.store.get('content', file.id);
@@ -454,13 +481,41 @@ export class Library extends EventTarget {
             await this.store.set('content', file.id, { md5, text });
         }
         if (text === undefined || this.notebook !== nb) return; // (another notebook was opened meanwhile)
-        try {
-            this.vault = { id: file.id, md5, data: Vault.parseVault(text) };
-        } catch (e) {
-            this.lastError = e.message;
-            this.vault = { id: file.id, md5, data: null };
+        this.vault = this.vaultFrom(file.id, md5, text);
+        if (!nb) return;
+        nb.encrypted = true;
+        if (this.vault.data && (copy?.text !== text || copy.missing)) await this.store.set('listings', VAULT_KEY + nb.id, { text });
+    }
+
+    /**
+     * The vault file is not on Drive, and all notes are as they are there. The
+     * desktop app removes it when it removes the encryption, after it made
+     * every note readable. While a note is still encrypted it was a mistake,
+     * or someone who wants to read what comes next: put it back (not at once,
+     * another device may be in the middle of removing the encryption).
+     */
+    async settleVault() {
+        const nb = this.notebook;
+        const key = VAULT_KEY + nb.id;
+        const copy = await this.store.get('listings', key);
+        const raws = [...this.items.values()].filter((i) => !i.isFolder).map((i) => this.raws.get(i.id));
+        if (!copy || this.notebook !== nb || !this.vault?.missing || raws.includes(undefined)) return;
+        if (!raws.some((raw) => Vault.isEncryptedNote(raw))) {
+            await this.store.del('listings', key);
+            this.keys.delete(nb.id);
+            this.vault = null;
+            nb.encrypted = false;
+            this.emit('vault');
+            this.emit('notice', { text: `“${nb.name}” is no longer encrypted: its encryption was removed on another device.` });
+            return;
         }
-        if (this.notebook) this.notebook.encrypted = true;
+        if (!copy.missing) {
+            await this.store.set('listings', key, { ...copy, missing: Date.now() });
+        } else if (Date.now() - copy.missing > RESTORE_AFTER) {
+            const dot = (await this.drive.listChildren(nb.id)).find((f) => f.name === '.marknote' && f.mimeType.endsWith('.folder')) ?? (await this.drive.createFolder(nb.id, '.marknote'));
+            const file = (await this.drive.listChildren(dot.id)).find((f) => f.name === 'vault.json') ?? (await this.drive.createFile(dot.id, 'vault.json', copy.text, 'application/json'));
+            if (this.notebook === nb) await this.loadVault(file, true);
+        }
     }
 
     setOnline(online) {
@@ -844,6 +899,7 @@ export class Library extends EventTarget {
                 this.emit('tree');
             }
         }
+        if (fetchMissing && this.notebook === nb && this.vault?.missing) await this.settleVault();
     }
 
     /**
@@ -1119,7 +1175,7 @@ export class Library extends EventTarget {
                 this.setVersion(item, v);
                 await this.store.set('content', id, { md5: v.md5, text: raw });
                 const text = await this.setRaw(id, raw);
-                if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lastError || 'This note could not be decrypted.');
+                if (text === undefined) throw this.locked ? new LockedError() : new Error(this.lacksVault(id) ? NO_VAULT : this.lastError || 'This note could not be decrypted.');
                 this.applyMeta(item);
                 return text;
             })).finally(() => this.reading.delete(id)));
@@ -1294,6 +1350,14 @@ export class Library extends EventTarget {
         return info;
     }
 
+    /** What is in an attached file, as bytes. */
+    async readAttachment(noteId, src) {
+        const r = resolveAssetPath(src, this.pathOf(noteId), this.notebook?.name ?? '', this.files);
+        if (!r.path) throw new Error('the file is not in this notebook.');
+        const blob = await this.guard(() => this.drive.getBlob(this.files.get(r.path).id));
+        return { name: this.files.get(r.path).name, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    }
+
     // ---- Writing -----------------------------------------------------------
 
     /**
@@ -1328,6 +1392,7 @@ export class Library extends EventTarget {
             return joined ? saved.then((r) => ({ ...r, merged: true })) : saved;
         }
         if (this.vault && !this.key()) return Promise.reject(new LockedError());
+        if (this.lacksVault(id)) return Promise.reject(new Error(NO_VAULT));
         // Encrypt with the key as it is now, so locking right after still saves.
         const encoded = this.encode(text, id);
         encoded.catch(() => {});
@@ -1528,6 +1593,7 @@ export class Library extends EventTarget {
     /** Whether a notebook that is not open is encrypted, as Drive has it now. */
     async hasVault(notebookId) {
         return this.guard(async () => {
+            if (await this.store.get('listings', VAULT_KEY + notebookId)) return true; // (also when the file is missing: settleVault())
             const dot = (await this.drive.listChildren(notebookId)).find((f) => f.name === '.marknote' && f.mimeType.endsWith('.folder'));
             return Boolean(dot && (await this.drive.listChildren(dot.id)).some((f) => f.name === 'vault.json'));
         });

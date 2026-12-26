@@ -42,6 +42,7 @@ Kirigami.Dialog {
             enabled: root.ready && !root.running
             onTriggered: {
                 root.save();
+                SyncManager.allowFolder(root.notebookPath); // (seen in this dialog)
                 SyncManager.syncNow(root.notebookPath);
             }
         }

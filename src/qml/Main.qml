@@ -1038,6 +1038,7 @@ StatetfulApp.StatefulWindow {
                                 }
                                 Controls.Label {
                                     text: tagDelegate.modelData.name
+                                    textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
@@ -1088,7 +1089,7 @@ StatetfulApp.StatefulWindow {
                             source: iconName
                             implicitHeight: Kirigami.Units.gridUnit * 1.2
                         }
-                        Controls.Label { text: name }
+                        Controls.Label { text: name; textFormat: Text.PlainText }
                         Item { Layout.fillWidth: true }
                         Controls.ToolButton {
                             display: Controls.AbstractButton.IconOnly

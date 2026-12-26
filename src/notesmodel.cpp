@@ -851,17 +851,15 @@ void NotesModel::duplicateNote(const QUrl &path)
         Q_EMIT errorOccurred(tr("Failed to copy the note file."));
     } else {
         // A duplicate is a new note: give it its own id and creation time, keep icon and tags.
-        QFile copy(finalFilePath);
-        if (copy.open(QFile::ReadOnly)) {
-            FrontMatter::Split parts = FrontMatter::split(QString::fromUtf8(copy.readAll()));
-            copy.close();
+        // (Not when it is encrypted and locked: outside of the encrypted text they would be readable.)
+        QString text;
+        if (NoteIO::read(finalFilePath, &text) == NoteIO::Status::Ok) {
+            FrontMatter::Split parts = FrontMatter::split(text);
             QString raw = FrontMatter::setValue(parts.raw, u"id"_s, FrontMatter::newId());
             QDateTime now = QDateTime::currentDateTime();
             now.setTime(QTime(now.time().hour(), now.time().minute(), now.time().second()));
             raw = FrontMatter::setValue(raw, u"created"_s, QVariant(now));
-            if (copy.open(QFile::WriteOnly | QFile::Truncate)) {
-                copy.write(FrontMatter::join(raw, parts.body).toUtf8());
-            }
+            NoteIO::write(finalFilePath, FrontMatter::join(raw, parts.body));
         }
     }
 

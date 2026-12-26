@@ -932,6 +932,7 @@ BlockTemplate {
                             QQC2.Label {
                                 Layout.fillWidth: true
                                 text: doneRow.itemText
+                                textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 font.strikeout: true
                                 font.pointSize: root.fontSize

@@ -436,7 +436,7 @@ void NoteBooksModel::moveNote(const QString &noteUri, const QString &notebookPat
     }
     if (reencrypt) {
         QString error;
-        if (!NoteIO::write(newPath, plaintext, &error)) {
+        if (!NoteIO::write(newPath, plaintext, &error, NoteIO::OverEncrypted::Replace)) {
             qWarning() << "Failed to re-encrypt moved note" << newPath << error;
         }
     }
@@ -450,7 +450,7 @@ void NoteBooksModel::moveNote(const QString &noteUri, const QString &notebookPat
         if (QFile::rename(subPages, newSubPages)) {
             for (auto it = subPageTexts.cbegin(); it != subPageTexts.cend(); ++it) {
                 QString error;
-                if (!NoteIO::write(newSubPages + u'/' + it.key(), it.value(), &error)) {
+                if (!NoteIO::write(newSubPages + u'/' + it.key(), it.value(), &error, NoteIO::OverEncrypted::Replace)) {
                     qWarning() << "Failed to re-encrypt moved sub-page" << it.key() << error;
                 }
             }

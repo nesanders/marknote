@@ -216,6 +216,7 @@ ecm_add_qml_module(marknote_static
         gdocs/gdocssync.h gdocs/gdocssync.cpp
         gdocs/gdocslink.h gdocs/gdocslink.cpp
         attachments.h attachments.cpp
+        csv.h csv.cpp
         commands/editcelltext.h commands/editcelltext.cpp
         commands/editcode.h commands/editcode.cpp
         commands/parseblock.h commands/parseblock.cpp

@@ -56,6 +56,8 @@ public:
     Q_INVOKABLE bool changePassword(const QString &notebook, const QString &currentPassword, const QString &newPassword);
     /// Decrypt every note and delete the vault.
     Q_INVOKABLE bool removeEncryption(const QString &notebook, const QString &password);
+    /// The sync took over that another device removed the encryption: forget the key, and tell the user.
+    void encryptionGone(const QString &notebook);
 
     QString lastError() const;
     int revision() const;
@@ -108,6 +110,12 @@ enum class Status {
 Status read(const QString &path, QString *text, QString *error = nullptr);
 /// Convenience: the text, or an empty string if it cannot be read now.
 QString readText(const QString &path);
+/// An encrypted note in a notebook that is not encrypted: its key file is missing, so it does not become readable
+/// by saving it. Unless that is wanted: it was just moved there out of its notebook.
+enum class OverEncrypted {
+    Refuse,
+    Replace,
+};
 /// Write a note: encrypted if its notebook is encrypted (refuses while locked).
-bool write(const QString &path, const QString &text, QString *error = nullptr);
+bool write(const QString &path, const QString &text, QString *error = nullptr, OverEncrypted over = OverEncrypted::Refuse);
 }

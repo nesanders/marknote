@@ -6,6 +6,7 @@
 #include "databaseblock.h"
 #include "crypto/vaults.h"
 #include "gdocs/gdocssync.h"
+#include "recent.h"
 
 #include <marknotesettings.h>
 
@@ -93,7 +94,8 @@ int codeSpanEnd(const QString &s, int i)
 
 Mark finish(const QString &s, Mark m, int after)
 {
-    const auto id = idRe().match(s.mid(after));
+    // (Up to its end only: a match looks at all it is given.)
+    const auto id = QStringView(s).mid(after).startsWith(u"{#") ? idRe().match(s.mid(after, 67)) : QRegularExpressionMatch();
     if (id.hasMatch()) {
         m.id = id.captured(1);
         m.end = after + id.capturedLength(0);
@@ -104,13 +106,31 @@ Mark finish(const QString &s, Mark m, int after)
     return m;
 }
 
-std::optional<Mark> suggestionAt(const QString &s, int i)
+/// From where on in a line they are known not to be closed any more: then no further one is.
+/// (Else each of many looks through the rest of the line: a text of them stopped the window.)
+struct Open {
+    int inserts = INT_MAX;
+    int deletions = INT_MAX;
+    int comments = INT_MAX;
+};
+
+std::optional<Mark> suggestionAt(const QString &s, int i, Open &open)
 {
+    if (s.at(i) != u'{') {
+        return std::nullopt;
+    }
     const auto [type, closer] = kind(QStringView(s).mid(i, 3));
     if (type.isEmpty() || type == u"comment"_s) {
         return std::nullopt;
     }
+    int &unclosed = type == u"insert"_s ? open.inserts : open.deletions;
+    if (i >= unclosed) {
+        return std::nullopt;
+    }
     const int close = s.indexOf(closer, i + 3);
+    if (close < 0) {
+        unclosed = i;
+    }
     if (close < 0 || close == i + 3) {
         return std::nullopt;
     }
@@ -122,9 +142,9 @@ std::optional<Mark> suggestionAt(const QString &s, int i)
     return finish(s, m, close + 3);
 }
 
-std::optional<Mark> commentAt(const QString &s, int i)
+std::optional<Mark> commentAt(const QString &s, int i, Open &open)
 {
-    if (QStringView(s).mid(i, 3) != u"{==") {
+    if (i >= open.comments || QStringView(s).mid(i, 3) != u"{==") {
         return std::nullopt;
     }
     QList<Mark> children;
@@ -148,13 +168,14 @@ std::optional<Mark> commentAt(const QString &s, int i)
             k = e < 0 ? k + runLength(s, k) : e;
             continue;
         }
-        if (const auto sm = suggestionAt(s, k)) {
+        if (const auto sm = suggestionAt(s, k, open)) {
             children << *sm;
             k = sm->end;
             continue;
         }
         ++k;
     }
+    open.comments = i;
     return std::nullopt;
 }
 
@@ -184,6 +205,7 @@ struct Scan {
 Scan scanLine(const QString &s)
 {
     Scan out;
+    Open open;
     int i = 0;
     while (i < s.size()) {
         if (s.at(i) == u'`') {
@@ -197,9 +219,9 @@ Scan scanLine(const QString &s)
             continue;
         }
         if (s.at(i) == u'{') {
-            auto m = commentAt(s, i);
+            auto m = commentAt(s, i, open);
             if (!m) {
-                m = suggestionAt(s, i);
+                m = suggestionAt(s, i, open);
             }
             if (m) {
                 out.marks << *m;
@@ -578,12 +600,14 @@ QList<Line> lines(const QString &text)
     return out;
 }
 
-QList<Mark> parseMarks(const QString &text)
+namespace
+{
+Recent<QList<Mark>> s_marks;
+Recent<QList<Mark>> s_editMarks;
+
+QList<Mark> findMarks(const QString &text)
 {
     QList<Mark> out;
-    if (!text.contains(u'{')) {
-        return out; // (most notes: this is looked for after every edit)
-    }
     for (const Line &l : lines(text)) {
         if (l.code || !l.text.contains(u'{')) {
             continue;
@@ -597,7 +621,7 @@ QList<Mark> parseMarks(const QString &text)
     return out;
 }
 
-QList<Mark> editMarks(const QString &text)
+QList<Mark> findEditMarks(const QString &text)
 {
     QList<Mark> out = parseMarks(text);
     const QList<Colors::Span> colors = Colors::spans(text);
@@ -618,6 +642,30 @@ QList<Mark> editMarks(const QString &text)
         return a.start != b.start ? a.start < b.start : a.end > b.end;
     });
     return out;
+}
+}
+
+QList<Mark> parseMarks(const QString &text)
+{
+    if (!text.contains(u'{')) {
+        return {}; // (most notes: this is looked for after every edit)
+    }
+    return s_marks.get(text, [&text] {
+        return findMarks(text);
+    });
+}
+
+QList<Mark> editMarks(const QString &text)
+{
+    return s_editMarks.get(text, [&text] {
+        return findEditMarks(text);
+    });
+}
+
+void forget()
+{
+    s_marks.clear();
+    s_editMarks.clear();
 }
 
 QString plain(const QString &text)

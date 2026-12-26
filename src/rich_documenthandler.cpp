@@ -325,11 +325,11 @@ void RichDocumentHandler::collectMatches(TreeItem *item, int topLevelIndex, cons
     };
 
     if (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading) {
-        find(item->data().value(u"md"_s).toString(), true, -1, -1);
+        find(item->outline().value(u"md"_s).toString(), true, -1, -1);
     } else if (type == MDOptions::ElementType::Code) {
-        find(item->data().value(u"text"_s).toString(), false, -1, -1);
+        find(item->outline().value(u"text"_s).toString(), false, -1, -1);
     } else if (type == MDOptions::ElementType::Table) {
-        const QVariantMap map = item->data();
+        const QVariantMap map = item->outline();
         if (map.contains(u"mdData"_s)) {
             const QList<QVariantList> mdData = map[u"mdData"_s].value<QList<QVariantList>>();
             for (int r = 0; r < mdData.size(); ++r) {

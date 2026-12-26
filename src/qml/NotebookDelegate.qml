@@ -104,6 +104,7 @@ Delegates.RoundedItemDelegate {
         Controls.Label {
             id: label
             text: root.name
+            textFormat: Text.PlainText
             width: Config.expandedSidebar
             ? parent.width - x - (menuButton.width + countLabel.implicitWidth + (lockIcon.visible ? lockIcon.width + Kirigami.Units.smallSpacing : 0) + (unseenBadge.visible ? unseenBadge.width + Kirigami.Units.smallSpacing : 0) + Kirigami.Units.largeSpacing * 2)
             : Math.min(parent.width, implicitWidth)

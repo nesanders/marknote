@@ -371,9 +371,32 @@ SyncResult SyncEngine::run(const Progress &progress)
     QStringList ordered(paths.cbegin(), paths.cend());
     ordered.sort();
 
+    const QString vaultPath = u".marknote/vault.json"_s;
+    // Notes here that cannot be read without the vault file.
+    auto encryptedNotesLeft = [&]() {
+        QDirIterator notes(m_root, {u"*.md"_s}, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (notes.hasNext()) {
+            QFile f(notes.next());
+            if (!isExcluded(QDir(m_root).relativeFilePath(f.fileName())) && f.open(QFile::ReadOnly) && VaultCrypto::isEncryptedNote(QString::fromUtf8(f.readAll()))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // The vault file is gone on one side. Removing the encryption of a notebook
+    // does that, after it made every note readable. While a note is still
+    // encrypted it is a mistake, or someone else's doing: without the file the
+    // notes are lost, and what is typed next would be sent readable. So look at
+    // it last, when all notes are as on the other side, and then put it back.
+    const bool vaultGone = base.files.contains(vaultPath) && localFiles.contains(vaultPath) != remoteFiles.contains(vaultPath);
+    const bool vaultLostHere = vaultGone && !localFiles.contains(vaultPath) && encryptedNotesLeft();
+    if (vaultGone) {
+        ordered.removeOne(vaultPath);
+        ordered.append(vaultPath);
+    }
     // Encrypted notebook (its vault may arrive during this very sync).
-    auto isEncryptedNotebook = [this]() {
-        return QFile::exists(absolute(u".marknote/vault.json"_s));
+    auto isEncryptedNotebook = [&]() {
+        return vaultLostHere || QFile::exists(absolute(vaultPath));
     };
     // A plain note in an encrypted notebook: must be encrypted before it leaves.
     auto isPlainNoteInVault = [&](const QString &path, const QByteArray &data) {
@@ -580,6 +603,7 @@ SyncResult SyncEngine::run(const Progress &progress)
         const QByteArray b = base.files.value(path);
         const RemoteFile rf = remoteFiles.value(path);
         const QByteArray r = rf.md5;
+        const bool keep = vaultGone && path == vaultPath && encryptedNotesLeft();
 
         if (hasLocal && hasRemote) {
             if (l == r) {
@@ -637,7 +661,7 @@ SyncResult SyncEngine::run(const Progress &progress)
             if (hasBase && l == b && staleListing(path, {}, false)) {
                 // Just sent, and not listed yet: not deleted there.
                 next.sent.insert(path, base.sent.value(path));
-            } else if (hasBase && l == b) {
+            } else if (hasBase && l == b && !keep) {
                 // Deleted on the destination, unchanged here: delete here too (recoverably).
                 if (!unchangedSinceScan(path, l)) {
                     continue; // edited meanwhile: the next sync sends it
@@ -645,6 +669,7 @@ SyncResult SyncEngine::run(const Progress &progress)
                 QString err;
                 if (trashLocal(path, &err)) {
                     next.files.remove(path);
+                    result.encryptionRemoved = result.encryptionRemoved || path == vaultPath;
                     result.changedLocalPaths << path;
                     ++result.deletedLocal;
                     result.log.append({SyncChange::DeletedHere, path, {}});
@@ -656,7 +681,7 @@ SyncResult SyncEngine::run(const Progress &progress)
                 upload(path, nullptr);
             }
         } else if (hasRemote) {
-            if (hasBase && r == b) {
+            if (hasBase && r == b && !keep) {
                 // Deleted here, unchanged there: delete there (destination trash).
                 QString err;
                 if (m_backend->remove(rf, &err)) {

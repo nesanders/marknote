@@ -61,18 +61,23 @@ function runLength(s, i) {
     return n;
 }
 
+// `open`: from where on in the line s a '{++', '{--' or '{==' is known not to be closed any more:
+// then no further one is. (Else each of many looks through the rest of the line: a text of them stopped the page.)
+
 /** A suggestion marker (insert/delete) starting at i of s, or null. */
-function suggestionAt(s, i) {
-    const k = KINDS[s.slice(i, i + 3)];
-    if (!k || k[0] === 'comment') return null;
+function suggestionAt(s, i, open) {
+    const start = s.slice(i, i + 3);
+    const k = KINDS[start];
+    if (!k || k[0] === 'comment' || i >= open[start]) return null;
     const close = s.indexOf(k[1], i + 3);
+    if (close < 0) open[start] = i;
     if (close < 0 || close === i + 3) return null;
     return finish(s, { type: k[0], start: i, from: i + 3, to: close }, close + 3);
 }
 
 /** A comment anchor starting at i of s (it may hold whole suggestion markers), or null. */
-function commentAt(s, i) {
-    if (s.slice(i, i + 3) !== '{==') return null;
+function commentAt(s, i, open) {
+    if (i >= open['{=='] || s.slice(i, i + 3) !== '{==') return null;
     const children = [];
     let k = i + 3;
     while (k < s.length) {
@@ -87,7 +92,7 @@ function commentAt(s, i) {
             k = e < 0 ? k + runLength(s, k) : e;
             continue;
         }
-        const sm = suggestionAt(s, k);
+        const sm = suggestionAt(s, k, open);
         if (sm) {
             children.push(sm);
             k = sm.end;
@@ -95,6 +100,7 @@ function commentAt(s, i) {
         }
         ++k;
     }
+    open['{=='] = i;
     return null;
 }
 
@@ -116,6 +122,7 @@ function shift(m, by) {
 function scanLine(s) {
     const marks = [];
     const code = [];
+    const open = { '{++': Infinity, '{--': Infinity, '{==': Infinity };
     let i = 0;
     while (i < s.length) {
         if (s[i] === '`') {
@@ -128,7 +135,7 @@ function scanLine(s) {
             continue;
         }
         if (s[i] === '{') {
-            const m = commentAt(s, i) ?? suggestionAt(s, i);
+            const m = commentAt(s, i, open) ?? suggestionAt(s, i, open);
             if (m) {
                 marks.push(m);
                 i = m.end;

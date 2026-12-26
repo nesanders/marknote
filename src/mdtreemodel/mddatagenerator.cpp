@@ -236,7 +236,7 @@ QString headingMd(const QString &md, int level)
     return QString(level, u'#') + u' ' + lines.join(u' ');
 }
 
-QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc)
+QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, const QString &typed)
 {
     QVariantMap map;
 
@@ -244,18 +244,16 @@ QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, QSharedPointer<MD:
 
     map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Heading);
     map[u"level"_s] = heading->level();
-    map[u"html"_s] = toHtml(item, fullDoc);
-    map[u"md"_s] = headingMd(toMd(item), heading->level());
+    map[u"md"_s] = typed.isNull() ? headingMd(toMd(item), heading->level()) : typed;
 
     return map;
 }
 
-QVariantMap fromParagraph(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc)
+QVariantMap fromParagraph(const QSharedPointer<MD::Item> &item, const QString &typed)
 {
     QVariantMap map;
     map[u"type"_s] = QVariant::fromValue(MDOptions::ElementType::Paragraph);
-    map[u"html"_s] = toHtml(item, fullDoc);
-    map[u"md"_s] = toMd(item);
+    map[u"md"_s] = typed.isNull() ? toMd(item) : typed;
 
     return map;
 }

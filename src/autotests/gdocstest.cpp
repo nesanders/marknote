@@ -989,6 +989,16 @@ private Q_SLOTS:
         for (const QString &none : {u"missing.png"_s, u"data:image/png;base64,AAAA"_s, u"mailto:x"_s, u"../"_s}) {
             QVERIFY2(!files.info(none), qPrintable(none));
         }
+        // Others can write in the Doc, also the address of a picture that is not in the notebook.
+        QVERIFY(QDir(dir.path()).mkpath(u"Book/Sub"_s));
+        QVERIFY(QFile::copy(dir.filePath(u"a b.png"_s), dir.filePath(u"Book/in.png"_s)));
+        QVERIFY(QFile::link(dir.filePath(u"photo.jpg"_s), dir.filePath(u"Book/link.jpg"_s)));
+        PictureFiles inBook(api, dir.filePath(u"Book/Sub"_s), {}, dir.filePath(u"Book"_s));
+        QVERIFY(inBook.info(u"../in.png"_s));
+        QVERIFY(inBook.info(dir.filePath(u"Book/in.png"_s)));
+        for (const QString &outside : {u"../../photo.jpg"_s, dir.filePath(u"photo.jpg"_s), QString(u"file://"_s + dir.filePath(u"photo.jpg"_s)), u"../link.jpg"_s}) {
+            QVERIFY2(!inBook.info(outside), qPrintable(outside));
+        }
         QHash<QString, PictureAddress> uris;
         ApiError error;
         const QStringList srcs{u"a%20b.png"_s, u"broken.png"_s, u"https://example.com/a.png?x=1&y=2"_s, u"drawing.svg"_s};

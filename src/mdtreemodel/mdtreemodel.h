@@ -8,9 +8,11 @@
 #include "mdoptions/mdoptions.h"
 #include "treeitem.h"
 #include <QAbstractItemModel>
+#include <QPointer>
 #include <QtQmlIntegration/qqmlintegration.h>
 #include <md4qt/doc.h>
 #include <memory>
+#include <optional>
 
 class MDTreeModel : public QAbstractItemModel
 {
@@ -160,8 +162,10 @@ public:
     /// Remembers a selection (@p start to @p end in @p text, the markdown of
     /// @p block as typed) as offsets into the whole note. False when it cannot be placed.
     Q_INVOKABLE bool setReviewSelection(TreeItem *block, const QString &text, int start, int end);
+    /// The same later, when it is asked for (reviewSelection): it writes out the note twice, and the caret moves often.
+    Q_INVOKABLE void holdReviewSelection(TreeItem *block, const QString &text, int start, int end);
     Q_INVOKABLE void clearReviewSelection();
-    QVariantMap reviewSelection() const;
+    QVariantMap reviewSelection();
     /// Asks the block being edited to report its selection now (before a review action).
     Q_INVOKABLE void flushReviewSelection();
     /// Text typed in the last moments, not in the model yet, goes in (editsFlushRequested).
@@ -214,6 +218,13 @@ private:
     QVariantMap m_searchMatch;
     QList<TreeItem *> m_selectedBlocksList;
     QVariantMap m_reviewSelection;
+    struct HeldSelection {
+        QPointer<TreeItem> block;
+        QString text;
+        int start = 0;
+        int end = 0;
+    };
+    std::optional<HeldSelection> m_heldSelection;
     QStringList m_resolvedComments;
 
     /// Settles what is folded of @p items (all of the note's when it is shown): as remembered, or as the file says.

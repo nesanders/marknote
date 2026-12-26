@@ -30,6 +30,7 @@ import { enterKeys } from './enterkey.js';
 import { typeOver } from './typeover.js';
 import { databaseBlocks } from './databaseedit.jsx';
 import { actionCards } from './actionedit.js';
+import { fileDrops, takeSpot } from './filedrop.js';
 import { joinKeys, tabKey } from './joinkeys.js';
 import { calloutAt, calloutBlocks, calloutKeys, isRoomOnly, textStart } from './calloutedit.js';
 import { pastHidden, reviewMarks, suggestingMode } from './reviewedit.js';
@@ -400,7 +401,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
     const authorRef = useRef(author);
     authorRef.current = author;
     const suggestExt = () => (suggesting ? [suggestingMode(() => authorRef.current), EditorView.editorAttributes.of({ class: 'cm-suggesting' })] : []);
-    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos), { blocked: () => blockEnvRef.current.blocked?.(), editCaption: (pos) => blockEnvRef.current.editCaption?.(pos) }), calloutBlocks(memoryRef.current), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
+    const preview = () => (live ? [livePreview((src) => resolveRef.current?.(src) ?? Promise.resolve({ missing: src }), (src) => attachRef.current?.(src) ?? Promise.resolve({ missing: src }), (pos) => fileRef.current?.(pos), { blocked: () => blockEnvRef.current.blocked?.(), editCaption: (pos) => blockEnvRef.current.editCaption?.(pos), convertCsv: (...at) => blockEnvRef.current.convertCsv?.(...at) }), calloutBlocks(memoryRef.current), blockGaps(), todoBlocks(), databaseBlocks(), actionCards(() => envRef.current), reviewMarks(true), EditorView.editorAttributes.of({ class: 'cm-live' })] : [reviewMarks(false), EditorView.editorAttributes.of({ class: 'cm-source' })]);
 
     useEffect(() => {
         const slashData = [{ autocomplete: slashSource(() => imageRef.current?.(), () => fileRef.current?.(), () => pageRef.current?.(), () => actionRef.current?.()) }, { autocomplete: emojiSource }];
@@ -488,22 +489,10 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                             filesRef.current(files);
                             return true;
                         },
-                        drop(e, view) {
-                            // Images go in as images; other files as attachments where dropped.
-                            const all = [...(e.dataTransfer?.files ?? [])];
-                            const images = all.filter((f) => f.type.startsWith('image/'));
-                            const others = all.filter((f) => !f.type.startsWith('image/'));
-                            if (!all.length) return false;
-                            e.preventDefault();
-                            const pos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? view.state.doc.length;
-                            if (images.length && filesRef.current) {
-                                view.dispatch({ selection: { anchor: pos } });
-                                filesRef.current(images);
-                            }
-                            if (others.length) attachFilesRef.current?.(others, pos);
-                            return true;
-                        },
+                        // (Files are taken below, also where there is no text.)
+                        drop: (e) => Boolean(e.dataTransfer?.files?.length),
                     }),
+                    fileDrops(),
                     syntaxHighlighting(markdownStyle, { fallback: false }),
                     EditorView.lineWrapping,
                     placeholder('Write in Markdown…'),
@@ -515,6 +504,12 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                     }),
                 ],
             }),
+        });
+        view.scrollDOM.addEventListener('drop', (e) => {
+            const files = [...(e.dataTransfer?.files ?? [])];
+            if (!files.length || view.state.readOnly) return;
+            e.preventDefault();
+            attachFilesRef.current?.(files, takeSpot(view, e));
         });
         if (viewRef) viewRef.current = view;
        

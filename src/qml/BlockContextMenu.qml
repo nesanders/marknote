@@ -264,6 +264,33 @@ QQC2.Menu {
         onTriggered: CommandManager.setPicture(root.currentBlock, 0, root.picture.caption)
     }
 
+    readonly property string csv: {
+        const md = root.several ? "" : root.currentBlock?.data?.attachment ?? "";
+        return md.length > 0 && (AttachmentHelper.info(NavigationController.noteFullPath, md).csv ?? false) ? md : "";
+    }
+    function convertCsv(database: bool): void {
+        const made = AttachmentHelper.fromCsv(NavigationController.noteFullPath, root.csv, database);
+        if (made.length > 0) {
+            CommandManager.replaceBlock(root.currentBlock, made, true);
+        }
+    }
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu a CSV file", "Convert to Table")
+        icon.name: "insert-table"
+        visible: root.csv.length > 0
+        height: visible ? implicitHeight : 0
+        enabled: root.canEdit
+        onTriggered: root.convertCsv(false)
+    }
+    QQC2.MenuItem {
+        text: i18nc("@action:inmenu a CSV file", "Convert to Database")
+        icon.name: "view-table-of-contents-ltr"
+        visible: root.csv.length > 0
+        height: visible ? implicitHeight : 0
+        enabled: root.canEdit
+        onTriggered: root.convertCsv(true)
+    }
+
     BlockMenuItem {
         text: i18nc("@action:inmenu a block", "Move Up")
         icon.name: "go-up"

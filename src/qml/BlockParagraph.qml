@@ -18,7 +18,8 @@ BlockTemplate {
     readonly property var blockData: root.block.data
 
     blockComponent: BlockText {
-        html: root.blockData.html
+        id: blockText
+        html: blockText.editing ? blockText.lastHtml : root.block.html // (it is not seen while the text is edited)
         md: root.blockData.md
         blockType: root.blockData.blockType
         delegateModel: root.delegateModel

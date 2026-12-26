@@ -42,6 +42,8 @@ struct Span {
 };
 /// All coloured spans of a text, as they begin.
 QList<Span> spans(const QString &text);
+/// Forgets the texts looked at last (an encrypted notebook was locked).
+void forget();
 /// The text without the tags of its colours.
 QString withoutColors(const QString &text);
 /// The text without the coloured spans that have nothing in them (anymore).

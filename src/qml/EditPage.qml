@@ -356,6 +356,7 @@ Kirigami.Page {
 
             Kirigami.Heading {
                 text: root.noteName
+                textFormat: Text.PlainText
                 elide: Text.ElideRight
                 wrapMode: Text.NoWrap
                 horizontalAlignment: Text.AlignHCenter
@@ -1121,6 +1122,45 @@ Kirigami.Page {
                 root.syncBannerText = KI18n.i18nc("@info %1 a note", "This note was also changed on another device while you were typing. Your version stays here; the other one was saved as “%1”.", name);
             } else {
                 applicationWindow().showPassiveNotification(KI18n.i18nc("@info", "Changes from another device were merged into this note."));
+            }
+        }
+    }
+
+    // A link to something else than a web page (CommandManager::opensWithoutAsking).
+    Connections {
+        target: CommandManager
+        function onLinkNeedsConfirmation(address: string, scheme: string): void {
+            linkDialog.address = address;
+            linkDialog.scheme = scheme;
+            alwaysOpen.checked = false;
+            linkDialog.open();
+        }
+    }
+    Kirigami.PromptDialog {
+        id: linkDialog
+        property string address: ""
+        property string scheme: ""
+        title: KI18n.i18nc("@title:dialog", "Open This Link?")
+        subtitle: scheme.length > 0 ? KI18n.i18nc("@info", "It is not a web page: another app on this computer opens it. Only open it if you know where it comes from.")
+                                    : KI18n.i18nc("@info", "It is a program, or a file that Marknote cannot look at. Only open it if you know where it comes from.")
+        standardButtons: Kirigami.Dialog.Open | Kirigami.Dialog.Cancel
+        onAccepted: CommandManager.openLink(address, alwaysOpen.checked && scheme.length > 0)
+        ColumnLayout {
+            spacing: Kirigami.Units.largeSpacing
+            Label {
+                Layout.fillWidth: true
+                text: linkDialog.address
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                maximumLineCount: 6
+                elide: Text.ElideRight
+                font.family: "monospace"
+            }
+            CheckBox {
+                id: alwaysOpen
+                Layout.fillWidth: true
+                visible: linkDialog.scheme.length > 0
+                text: KI18n.i18nc("@option:check %1 the kind of a link, such as zotero", "Open “%1” links without asking", linkDialog.scheme)
             }
         }
     }

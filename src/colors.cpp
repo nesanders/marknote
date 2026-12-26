@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "colors.h"
+#include "recent.h"
 #include "reviewblock.h"
 
 #include <QHash>
@@ -76,12 +77,31 @@ bool hasSpan(QStringView s)
     return s.contains(u"<span", Qt::CaseInsensitive);
 }
 
+/// The tag that begins at i ("<…>"), or nothing. Only that is matched against a pattern: a match looks at all of
+/// the text it is given first (whether it is valid), which for each tag of a long paragraph was most of a key.
+QStringView tagText(const QString &s, int i)
+{
+    for (qsizetype j = i + 1; j < s.size(); ++j) {
+        if (s.at(j) == u'>') {
+            return QStringView(s).mid(i, j - i + 1);
+        }
+        if (s.at(j) == u'<') {
+            break;
+        }
+    }
+    return {};
+}
+
 /// The length of a tag <span …> or </span> at i, or 0.
 int spanTag(const QString &s, int i, bool closing)
 {
     static const QRegularExpression open(u"<span(?:[ \\t][^<>]*)?>"_s, QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression close(u"</span[ \\t]*>"_s, QRegularExpression::CaseInsensitiveOption);
-    const auto m = at(closing ? close : open, s, i);
+    const QStringView tag = tagText(s, i);
+    if (!tag.startsWith(closing ? u"</span"_s : u"<span"_s, Qt::CaseInsensitive)) {
+        return 0;
+    }
+    const auto m = (closing ? close : open).matchView(tag, 0, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
     return m.hasMatch() ? int(m.capturedLength()) : 0;
 }
 
@@ -678,7 +698,11 @@ Tag tagAt(const QString &s, int i)
     if (i < 0 || i >= s.size() || s.at(i) != u'<') {
         return {};
     }
-    const auto m = at(open, s, i);
+    const QStringView tag = tagText(s, i);
+    if (!tag.startsWith(u"<span"_s, Qt::CaseInsensitive)) {
+        return {};
+    }
+    const auto m = open.matchView(tag, 0, QRegularExpression::NormalMatch, QRegularExpression::AnchorAtOffsetMatchOption);
     if (!m.hasMatch()) {
         return {};
     }
@@ -701,7 +725,11 @@ Tag tagAt(const QString &s, int i)
     return found;
 }
 
-QList<Span> spans(const QString &text)
+namespace
+{
+Recent<QList<Span>> s_spans;
+
+QList<Span> findSpans(const QString &text)
 {
     QList<Span> out;
     if (!hasSpan(text)) {
@@ -717,6 +745,22 @@ QList<Span> spans(const QString &text)
         }
     }
     return out;
+}
+}
+
+QList<Span> spans(const QString &text)
+{
+    if (!hasSpan(text)) {
+        return {};
+    }
+    return s_spans.get(text, [&text] {
+        return findSpans(text);
+    });
+}
+
+void forget()
+{
+    s_spans.clear();
 }
 
 QString withoutColors(const QString &text)

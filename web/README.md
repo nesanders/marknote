@@ -63,7 +63,8 @@ nothing is saved).
   working when the note is renamed or moved, and says nothing about its title. A note
   without one gets it the first time it is opened. Opening a link needs the same
   Google account; a note in an encrypted notebook opens after you unlock it.
-- **File attachments** (`/` › *File…*, or the + menu): any file is uploaded next to the
+- **File attachments** (`/` › *File…*, the + menu, or files dropped on the note or on a
+  new block; a CSV file can be converted to a table or a database): any file is uploaded next to the
   note and shown as a card with its type and size; tap it to open the file on Google
   Drive (preview, download, share), or use the download button. The note holds a plain
   link, `[📎 Report.pdf](Report.pdf)` ([docs/attachments.md](../docs/attachments.md)).
@@ -125,7 +126,8 @@ site contains none either (CI checks both). You enter your client ID on each dev
 - in the app's first screen, or
 - by opening a **setup link** (`…/marknote/#setup=<client id>`, shown in Settings). The
   part after `#` is never sent to the web server; the app stores it in the browser and
-  removes it from the address bar.
+  removes it from the address bar. When another client ID is in use already, it asks
+  first: signing in gives the owner of that client access to the notes.
 
 The client ID is kept in that browser's `localStorage`; sign-in tokens only in
 `sessionStorage` (they expire within an hour). A web client needs no client secret.

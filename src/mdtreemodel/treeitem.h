@@ -14,7 +14,10 @@ class TreeItem : public QObject
 {
     Q_OBJECT
 
-    Q_PROPERTY(QVariantMap data READ data NOTIFY dataChanged)
+    /// What the block holds, as its kind of block needs it; without html.
+    Q_PROPERTY(QVariantMap data READ outline NOTIFY dataChanged)
+    /// The text of a paragraph or heading as it is shown: made when it is read, so not while it is being edited.
+    Q_PROPERTY(QString html READ html NOTIFY dataChanged)
     /// What kind of block it is, without rendering it (data does, each time it is read).
     Q_PROPERTY(MDOptions::ElementType type READ type NOTIFY dataChanged)
     /// A toggle, or a callout that can be folded: only its title is shown (docs/callouts.md).
@@ -44,7 +47,10 @@ public:
     const TreeItem *topmost() const;
     int row() const;
 
+    /// outline(), and "html".
     QVariantMap data() const;
+    QVariantMap outline() const;
+    QString html() const;
     MDOptions::ElementType type() const;
 
     QSharedPointer<MD::Item> item() const;
@@ -162,6 +168,10 @@ private:
 
     QString m_unparsedMd;
     mutable QString m_unparsedHtml; ///< of m_unparsedMd, made when it is asked for
+    /// m_unparsedMd parsed (as the title of a callout, or not): each look at the note's text needs it.
+    QList<QSharedPointer<MD::Item>> unparsedItems() const;
+    mutable QList<QSharedPointer<MD::Item>> m_unparsedItems;
+    mutable bool m_unparsedAsTitle = false;
     std::unique_ptr<QList<QList<QString>>> m_unparsedTableMd;
     int m_fold = -1;
 

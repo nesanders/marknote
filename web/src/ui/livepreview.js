@@ -198,7 +198,7 @@ class RenderedWidget extends WidgetType {
             const resolve = this.extra.resolve;
             Promise.resolve(resolve ? resolve(this.source) : { missing: this.source })
                 .then((info) => {
-                    fillAttachmentCard(card, this.extra.name, info);
+                    fillAttachmentCard(card, this.extra.name, info, this.extra.convert && ((button) => this.extra.convert(button, { pos: view.posAtDOM(el) })));
                     after();
                 }).catch(() => {});
         } else if (this.kind === 'image') {
@@ -221,7 +221,7 @@ class RenderedWidget extends WidgetType {
             }).catch(() => {});
         }
         el.addEventListener('mousedown', (e) => {
-            if (e.target.closest?.('a')) return; // an attachment's Drive or download link
+            if (e.target.closest?.('a, .att-convert')) return; // an attachment's Drive or download link
             if (this.kind === 'attachment-empty') {
                 e.preventDefault();
                 this.extra.choose?.(view.posAtDOM(el)); // choose a file for this block
@@ -236,7 +236,7 @@ class RenderedWidget extends WidgetType {
         return el;
     }
     ignoreEvent(event) {
-        return !!event.target.closest?.('a, .image-resize, .image-caption'); // links in an attachment card work as links
+        return !!event.target.closest?.('a, .att-convert, .image-resize, .image-caption'); // links in an attachment card work as links
     }
 }
 
@@ -390,7 +390,7 @@ function build(state, resolveImage, resolveAttachment, chooseFile, imageEnv) {
                 const prev = ln.number > 1 ? state.doc.line(ln.number - 1).text : '';
                 const next = ln.number < state.doc.lines ? state.doc.line(ln.number + 1).text : '';
                 if (att && /^\[📎/u.test(ln.text) && !prev.trim() && (!next.trim() || /^\s{0,3}(#|>|[-*+]\s|\d+[.)]\s|```|~~~|<)/.test(next))) {
-                    add(ln.from, ln.to, Decoration.replace({ widget: new RenderedWidget('attachment', att.href, { name: att.name, resolve: resolveAttachment }), block: true }));
+                    add(ln.from, ln.to, Decoration.replace({ widget: new RenderedWidget('attachment', att.href, { name: att.name, resolve: resolveAttachment, convert: imageEnv.convertCsv }), block: true }));
                     return false;
                 }
                 const marks = [];

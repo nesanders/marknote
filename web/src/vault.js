@@ -40,6 +40,10 @@ export function parseVault(json) {
     if (o.format !== 'marknote-vault') throw new Error('This is not a Marknote vault file.');
     if (o.version !== 1) throw new Error('This notebook was encrypted by a newer version of Marknote.');
     if (o.kdf?.alg !== 'argon2id13') throw new Error('Unsupported key derivation in the vault file.');
+    // The file comes with the synced notebook: no password check that takes all memory, or forever
+    // (docs/encryption.md, as in src/crypto/vaultcrypto.cpp).
+    const within = (n, min, max) => typeof n === 'number' && n >= min && n <= max;
+    if (!within(o.kdf.opslimit, 1, 16) || !within(o.kdf.memlimit, 8192, 1024 ** 3)) throw new Error('The vault file is damaged.');
     return o;
 }
 

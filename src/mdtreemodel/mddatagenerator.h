@@ -13,8 +13,9 @@ namespace MDDataGenerator
 {
 void applyIntermediateData(QSharedPointer<MD::Document> to, QSharedPointer<MD::Document> from);
 
-QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc);
-QVariantMap fromParagraph(const QSharedPointer<MD::Item> &item, QSharedPointer<MD::Document> fullDoc);
+/// @p typed: its Markdown as it is being edited, or null: the item's.
+QVariantMap fromHeading(const QSharedPointer<MD::Item> &item, const QString &typed);
+QVariantMap fromParagraph(const QSharedPointer<MD::Item> &item, const QString &typed);
 QVariantMap fromList(const QSharedPointer<MD::Item> &item);
 QVariantMap fromListItem(const QSharedPointer<MD::Item> &item);
 QVariantMap fromCodeBlock(const QSharedPointer<MD::Item> &item);

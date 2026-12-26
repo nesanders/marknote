@@ -60,7 +60,7 @@ public:
     explicit AttachmentHelper(QObject *parent = nullptr);
 
     /// For the card of the attachment @p markdown in the note @p note:
-    /// {valid, name, href, path, url, folderUrl, exists, size, sizeText,
+    /// {valid, name, href, path, url, folderUrl, exists, size, sizeText, csv,
     ///  iconName, kind, driveId, driveUrl, downloadUrl, syncsToGoogle}
     Q_INVOKABLE QVariantMap info(const QUrl &note, const QString &markdown) const;
 
@@ -71,16 +71,25 @@ public:
     /// links ("![name](file)") rather than attachment cards.
     Q_INVOKABLE QString attachDropped(const QUrl &note, const QUrl &file);
 
+    /// The CSV file of the attachment @p markdown as a table or a database block, or "" (see statusMessage).
+    Q_INVOKABLE QString fromCsv(const QUrl &note, const QString &markdown, bool database);
+
     /// The markdown of an empty attachment block.
     Q_INVOKABLE QString emptyBlock() const;
 
     /// From an empty attachment block: ask the page to choose a file for @p block.
     Q_INVOKABLE void requestFile(QObject *block);
-    /// Files dropped on the note: below @p block, or replacing it (an empty attachment block).
-    Q_INVOKABLE void dropFiles(QObject *block, const QList<QUrl> &urls, bool replace);
+    /// Files dropped on the note, at @p block (CommandManager::filePlace). @p transfer: the key a file manager
+    /// gives with them for apps in a sandbox ("application/vnd.portal.filetransfer").
+    Q_INVOKABLE void dropFiles(QObject *block, const QList<QUrl> &urls, const QString &transfer, int place);
+    /// The files among those dropped, as readableFiles(); says so when there are some it cannot get.
+    Q_INVOKABLE QList<QUrl> droppedFiles(const QList<QUrl> &urls, const QString &transfer);
+    /// The files among @p urls. Those that this app cannot see from its sandbox it gets with @p transfer from the
+    /// desktop; @p unseen: the names of those it does not get.
+    static QList<QUrl> readableFiles(const QList<QUrl> &urls, const QString &transfer, QStringList *unseen = nullptr);
 
 Q_SIGNALS:
     void statusMessage(const QString &message);
     void fileRequested(QObject *block);
-    void filesDropped(QObject *block, const QList<QUrl> &urls, bool replace);
+    void filesDropped(QObject *block, const QList<QUrl> &urls, int place);
 };

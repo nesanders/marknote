@@ -28,7 +28,9 @@ public:
     };
 
     /// @p noteName: pictures from the Doc are called after it (empty: they stay there).
-    PictureFiles(Api &api, const QString &noteFolder, const QString &noteName = {}, Prepare prepare = &PictureFiles::prepared);
+    /// @p notebook: only pictures in this folder go to Google (empty: the note's folder). Others can write in
+    /// the Doc, also "![](/home/…)": that must not bring them a picture from elsewhere on this computer.
+    PictureFiles(Api &api, const QString &noteFolder, const QString &noteName = {}, const QString &notebook = {}, Prepare prepare = &PictureFiles::prepared);
     ~PictureFiles() override;
 
     std::optional<QString> info(const QString &src) override;
@@ -63,6 +65,7 @@ private:
     Api &m_api;
     QString m_folder;
     QString m_noteName;
+    QString m_notebook; ///< without symbolic links
     QString m_read; ///< the Doc and revision m_pictures are of
     QHash<QString, Picture> m_pictures;
     Prepare m_prepare;

@@ -6,6 +6,8 @@
 // SPDX-License-Identifier: BSD-3-Clause AND LGPL-2.0-or-later
 
 #include "documenthandler.h"
+#include "colors.h"
+#include "reviewblock.h"
 #include "vaults.h"
 #include "notemetadata/frontmatter.h"
 #include "sync/syncengine.h"
@@ -60,6 +62,9 @@ void DocumentHandler::dropNotebook(const QString &notebook)
     if (!inside.isEmpty()) {
         reloadFiles(inside);
     }
+    // What was worked out for the texts looked at last holds their words.
+    Colors::forget();
+    Review::forget();
 }
 
 QQuickTextDocument *DocumentHandler::document() const

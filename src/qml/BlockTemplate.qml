@@ -152,6 +152,7 @@ Rectangle {
     property bool dropSeen: false
     property bool dropAbove: false
     property bool dropBelow: false
+    property bool dropInto: false // files, which this new block becomes
 
     // Where the item lands, shifted by the level it would get.
     component DropIndicator: Rectangle {
@@ -191,6 +192,14 @@ Rectangle {
                 shown: root.dropBelow
                 levelStep: root.levelStep
             }
+            Rectangle {
+                anchors.fill: parent
+                visible: root.dropInto
+                color: Qt.alpha(Kirigami.Theme.highlightColor, 0.10)
+                border.color: Kirigami.Theme.highlightColor
+                border.width: 2
+                radius: Kirigami.Units.cornerRadius
+            }
         }
     }
 
@@ -198,7 +207,13 @@ Rectangle {
         id: dropArea
         anchors.fill: parent
 
-        onEntered: root.dropSeen = true
+        onEntered: (drag) => {
+            if (drag.source === null) {
+                drag.accepted = false; // files from another app: the note takes them (BlockView)
+                return;
+            }
+            root.dropSeen = true;
+        }
 
         onPositionChanged: (drag) => {
             let isTopHalf = drag.y < (height / 2.0)

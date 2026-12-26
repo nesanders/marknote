@@ -214,6 +214,9 @@ starts with what the Doc has at that place counts as sent.
 
 ## Limits
 
+- Only pictures inside the notebook's folder reach the Doc. Others can write in the
+  Doc too, and an address like `![](/home/…)` must not bring them a file from
+  elsewhere on the computer.
 - A break suggested in the middle of a paragraph in the Doc is shown in the note
   as a space. Whole suggested paragraphs are shown as they are.
 - A comment on text the note shows differently, such as across a table row or

@@ -171,6 +171,51 @@ private Q_SLOTS:
         QVERIFY(raw(nb + u"/Deep/Plans.md"_s).startsWith(u"---\nmarknote-encrypted: 1\n"_s));
     }
 
+    void testKeyFileMissing()
+    {
+        auto *v = Vaults::instance();
+        const QString nb = freshNotebook();
+        QVERIFY(!v->encryptNotebook(nb, u"pw-long-enough"_s).isEmpty());
+        QVERIFY(QFile::rename(nb + u"/.marknote/vault.json"_s, nb + u"/vault.json"_s));
+        const QString before = raw(nb + u"/Plans.md"_s);
+        QString error;
+        QVERIFY(!NoteIO::write(nb + u"/Plans.md"_s, u"# Plans\n\nSecret island\n"_s, &error)); // not as readable text
+        QVERIFY2(error.contains(u"vault.json"_s), qPrintable(error));
+        QCOMPARE(raw(nb + u"/Plans.md"_s), before);
+        QString text;
+        error.clear();
+        QCOMPARE(NoteIO::read(nb + u"/Plans.md"_s, &text, &error), NoteIO::Status::Locked);
+        QVERIFY(error.contains(u"vault.json"_s));
+        QVERIFY(QFile::rename(nb + u"/vault.json"_s, nb + u"/.marknote/vault.json"_s));
+        QVERIFY(NoteIO::write(nb + u"/Plans.md"_s, u"# Plans\n"_s));
+
+        // Its encryption was removed on another device (SyncResult::encryptionRemoved).
+        QSignalSpy notice(v, &Vaults::notice);
+        QVERIFY(v->isUnlocked(nb));
+        QVERIFY(QFile::remove(nb + u"/.marknote/vault.json"_s));
+        v->encryptionGone(nb);
+        QCOMPARE(notice.count(), 1);
+        QVERIFY(!v->peekKey(nb));
+        v->lockAll();
+    }
+
+    void testDuplicateOfAnEncryptedNote()
+    {
+        auto *v = Vaults::instance();
+        const QString nb = freshNotebook();
+        write(nb + u"/Idea.md"_s, "---\nid: OLD\ntags: [private]\n---\n\n# Idea\n");
+        QVERIFY(!v->encryptNotebook(nb, u"pw-long-enough"_s).isEmpty());
+        NotesModel model;
+        model.setPath(nb);
+        model.duplicateNote(QUrl::fromLocalFile(nb + u"/Idea.md"_s));
+        const QString copy = NoteIO::readText(nb + u"/Idea Copy.md"_s);
+        QVERIFY(copy.contains(u"tags: [private]"_s) && copy.contains(u"# Idea"_s) && !copy.contains(u"OLD"_s));
+        QVERIFY(!raw(nb + u"/Idea Copy.md"_s).contains(u"id:"_s));
+        v->lock(nb);
+        model.duplicateNote(QUrl::fromLocalFile(nb + u"/Idea.md"_s)); // (as it is)
+        QCOMPARE(raw(nb + u"/Idea Copy 1.md"_s), raw(nb + u"/Idea.md"_s));
+    }
+
     // docs/pages.md: file and folder names are not encrypted, so sub-pages pair up as usual.
     void testSubPagesInAnEncryptedNotebook()
     {

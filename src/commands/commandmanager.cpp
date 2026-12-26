@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 #include "commandmanager.h"
+#include "attachments.h"
 #include "colorhelper.h"
+#include "marknotesettings.h"
 
 #include <KLocalizedString>
 #include <QScopedValueRollback>
@@ -697,11 +699,13 @@ TreeItem *CommandManager::insertionTarget() const
     return root->child(last);
 }
 
-void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
+void CommandManager::replaceBlock(TreeItem *block, const QString &markdown, bool showStart)
 {
     if (!block || !block->parent() || !m_model || markdown.isEmpty()) {
         return;
     }
+    TreeItem *parent = block->parent();
+    const int row = block->row();
     if (auto stack = currentUndoStack()) {
         stack->beginMacro(u"Replace block"_s);
     }
@@ -710,6 +714,47 @@ void CommandManager::replaceBlock(TreeItem *block, const QString &markdown)
     if (auto stack = currentUndoStack()) {
         stack->endMacro();
     }
+    if (showStart && row < parent->childCount()) {
+        m_model->requestFocus(parent->child(row), 0);
+    }
+}
+
+CommandManager::FilePlace CommandManager::filePlace(TreeItem *block, bool upperHalf) const
+{
+    if (!isInNote(block)) {
+        return BelowBlock;
+    }
+    const auto type = block->type();
+    if ((type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Attachment)) {
+        const QString text = blocksToMarkdown({block}).trimmed();
+        if (text.isEmpty() || Attachments::isEmptyBlock(text)) {
+            return IntoBlock;
+        }
+    }
+    // (Not above the first: that is the title.)
+    TreeItem *above = upperHalf && block->row() > 0 ? block->parent()->child(block->row() - 1) : nullptr;
+    return above && above->type() != MDOptions::ElementType::Anchor ? AboveBlock : BelowBlock;
+}
+
+void CommandManager::placeFiles(TreeItem *block, const QString &markdown, FilePlace place)
+{
+    if (!m_model || markdown.isEmpty()) {
+        return;
+    }
+    m_model->flushEdits(); // (a block with text typed just now is not empty)
+    if (!isInNote(block)) {
+        block = insertionTarget();
+        place = BelowBlock;
+    }
+    if (place == IntoBlock && filePlace(block, false) != IntoBlock) {
+        place = BelowBlock;
+    }
+    if (place == IntoBlock) {
+        replaceBlock(block, markdown);
+        return;
+    }
+    TreeItem *above = place == AboveBlock ? block->parent()->child(block->row() - 1) : nullptr;
+    insertBlockBelow(above ? above : block, markdown);
 }
 
 void CommandManager::focusEndOfDocument()
@@ -2200,6 +2245,42 @@ void CommandManager::handleLink(const QString &linkString)
                 Q_EMIT internalLinkActivated(noteName);
                 return;
             }
+        }
+    }
+    if (!opensWithoutAsking(url)) {
+        Q_EMIT linkNeedsConfirmation(url.toDisplayString(), url.isLocalFile() ? QString() : url.scheme());
+        return;
+    }
+    QDesktopServices::openUrl(url);
+}
+
+bool CommandManager::opensWithoutAsking(const QUrl &url)
+{
+    static const QStringList harmless{u"http"_s, u"https"_s, u"mailto"_s, u"tel"_s, u"marknote"_s};
+    const QString scheme = url.scheme().toLower();
+    if (scheme.isEmpty()) {
+        return true; // (no app opens these)
+    }
+    if (scheme != u"file"_s) {
+        return harmless.contains(scheme) || Config::self()->linkSchemes().contains(scheme);
+    }
+    // Not on another computer ("file://server/share"), and nothing that runs.
+    static const QStringList programs{u"desktop"_s, u"sh"_s,  u"bash"_s, u"run"_s, u"bin"_s, u"appimage"_s, u"jar"_s,  u"py"_s,         u"pl"_s,          u"rb"_s,  u"js"_s,
+                                      u"exe"_s,     u"msi"_s, u"bat"_s,  u"cmd"_s, u"com"_s, u"scr"_s,      u"ps1"_s,  u"vbs"_s,        u"lnk"_s,         u"reg"_s, u"deb"_s,
+                                      u"rpm"_s,     u"apk"_s, u"flatpak"_s, u"flatpakref"_s, u"flatpakrepo"_s, u"kwinscript"_s, u"plasmoid"_s};
+    const QFileInfo file(url.toLocalFile());
+    return url.host().isEmpty() && file.exists() && (file.isDir() || (!file.isExecutable() && !programs.contains(file.suffix().toLower())));
+}
+
+void CommandManager::openLink(const QString &address, bool always)
+{
+    const QUrl url(address);
+    const QString scheme = url.scheme().toLower();
+    if (always && !scheme.isEmpty() && scheme != u"file"_s) {
+        QStringList schemes = Config::self()->linkSchemes();
+        if (!schemes.contains(scheme)) {
+            Config::self()->setLinkSchemes(schemes << scheme);
+            Config::self()->save();
         }
     }
     QDesktopServices::openUrl(url);

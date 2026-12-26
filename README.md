@@ -83,7 +83,8 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   same as in the web app and with no TeX installed ([src/math](src/math/README.md)).
 - **Autosave after every edit**, including the paragraph you are still typing in
   (upstream only saved after the first change, or when you left the block).
-- **File attachments** (`/` › *File…*, *Insert › File…*): the file is stored next to the
+- **File attachments** (`/` › *File…*, *Insert › File…*, or files dropped on the note or
+  on a new block; a CSV file can be converted to a table or a database): the file is stored next to the
   note and shown as a card (type, size); open it, or open/download it on Google Drive when
   the notebook syncs there. Same format on desktop and web: [docs/attachments.md](docs/attachments.md).
 - **Database blocks** (`/` › *Database*, *Insert › Database*): a Notion-style table with

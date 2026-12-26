@@ -144,3 +144,75 @@ test('an edit queued offline before the notebook was encrypted elsewhere is neve
         if (!f.isFolder && f.name.endsWith('.md')) assert.ok(!(await drive.getText(f.id)).includes('Offline secret'), f.name);
     }
 });
+
+const vaultOf = async (drive, id) => (await drive.listTree(id)).find((f) => f.path === V.VAULT_PATH);
+const readable = async (drive, id) => {
+    const out = [];
+    for (const f of await drive.listTree(id)) if (f.name.endsWith('.md') && !V.isEncryptedNote(await drive.getText(f.id))) out.push(f.name);
+    return out;
+};
+
+test('the vault file deleted on Drive: nothing readable goes up, and it is put back', async () => {
+    const { drive, store, lib, personal } = await setup();
+    const before = await drive.getText((await vaultOf(drive, personal.id)).id);
+    assert.ok(await lib.unlock(PASSWORD));
+    const recipes = notes(lib).find((n) => n.title === 'Recipes');
+    await drive.trash((await vaultOf(drive, personal.id)).id);
+    await lib.refresh();
+    assert.ok(lib.encrypted && !lib.locked);
+    await lib.saveNote(recipes.id, '# Recipes\n\nStill secret\n');
+    await lib.createNote(null, 'New while missing');
+    assert.deepEqual(await readable(drive, personal.id), []);
+    // Not at once: another device could be removing the encryption.
+    assert.equal(await vaultOf(drive, personal.id), undefined);
+
+    // The same for a page opened now, which finds it missing; locked, with the password as before.
+    const later = new Library({ drive, store });
+    await later.loadNotebooks();
+    await later.openNotebook(later.notebooks.find((n) => n.name === 'Personal'));
+    assert.ok(later.locked);
+    await assert.rejects(later.createNote(null, 'New'), LockedError);
+    assert.ok(await later.unlock(PASSWORD));
+    assert.match(await later.readNote(recipes.id), /Still secret/);
+
+    const [{ key, value }] = (await store.all('listings')).filter((x) => x.key.startsWith('vault:'));
+    await store.set('listings', key, { ...value, missing: Date.now() - 6 * 60000 });
+    await later.refresh();
+    assert.equal(await drive.getText((await vaultOf(drive, personal.id)).id), before);
+    await later.refresh();
+    assert.ok(later.encrypted && !later.vault.missing);
+    assert.equal((await store.get('listings', key)).missing, undefined);
+});
+
+test('the encryption removed on another device: the notebook is a plain one again', async () => {
+    const { drive, store, lib, personal } = await setup();
+    assert.ok(await lib.unlock(PASSWORD));
+    const key = lib.key();
+    const told = [];
+    lib.addEventListener('notice', (e) => told.push(e.detail.text));
+    for (const f of await drive.listTree(personal.id)) {
+        if (f.name.endsWith('.md')) await drive.updateFile(f.id, await V.decryptNote(await drive.getText(f.id), key));
+    }
+    await drive.trash((await vaultOf(drive, personal.id)).id);
+    await lib.refresh();
+    assert.ok(!lib.encrypted && !lib.locked && !personal.encrypted);
+    assert.equal(told.length, 1);
+    assert.equal((await store.all('listings')).filter((x) => x.key.startsWith('vault:')).length, 0);
+    const recipes = notes(lib).find((n) => n.title === 'Recipes');
+    await lib.saveNote(recipes.id, '# Recipes\n\nReadable\n');
+    assert.equal(await drive.getText(recipes.id), '# Recipes\n\nReadable\n');
+    await lib.refresh();
+    assert.equal(told.length, 1);
+});
+
+test('a device that never saw the vault file does not write readable text over an encrypted note', async () => {
+    const { drive, personal } = await setup();
+    await drive.trash((await vaultOf(drive, personal.id)).id);
+    const lib = new Library({ drive, store: new MemoryStore() });
+    await lib.loadNotebooks();
+    await lib.openNotebook(lib.notebooks.find((n) => n.name === 'Personal'));
+    const recipes = notes(lib).find((n) => n.title === 'Recipes');
+    await assert.rejects(lib.readNote(recipes.id), /key file .* is missing/);
+    await assert.rejects(lib.saveNote(recipes.id, 'readable'), /key file .* is missing/);
+    assert.ok(V.isEncryptedNote(await drive.getText(recipes.id)));
+});

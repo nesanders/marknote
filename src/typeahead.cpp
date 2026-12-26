@@ -108,6 +108,10 @@ void TypeAhead::sendNext()
 
 bool TypeAhead::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress && watched == m_window && m_keys.isEmpty() && !m_sending) {
+        m_holding = false; // what is typed next goes where the user clicks, not to the block that was to have the caret (a file's card has none)
+        m_giveUp.stop();
+    }
     if (!m_holding || m_sending || watched != m_window || event->type() != QEvent::KeyPress) {
         return QObject::eventFilter(watched, event);
     }

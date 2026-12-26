@@ -202,7 +202,8 @@ public:
 
     Q_INVOKABLE void removeBlocks(const QList<TreeItem *> &blocks);
     /// Replace @p block with @p markdown (parsed into blocks), as one undo step.
-    Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown);
+    /// @p showStart: the caret at its start, so that a long one is not shown from its end.
+    Q_INVOKABLE void replaceBlock(TreeItem *block, const QString &markdown, bool showStart = false);
     Q_INVOKABLE QString blocksToMarkdown(const QList<TreeItem *> &blocks) const;
     /// The Markdown of blocks to copy; pasted again (isCopiedBlocks) they are blocks, not text.
     Q_INVOKABLE QString copyBlocks(const QList<TreeItem *> &blocks);
@@ -225,7 +226,22 @@ public:
 
     Q_INVOKABLE int getCursorInMdString(const QString &rawString, const QString &mdString, int index);
 
+    /// Where files dropped at a block go: a new one with nothing in it becomes them.
+    enum FilePlace {
+        AboveBlock,
+        BelowBlock,
+        IntoBlock,
+    };
+    Q_ENUM(FilePlace)
+    Q_INVOKABLE FilePlace filePlace(TreeItem *block, bool upperHalf) const;
+    /// Blocks for the files dropped there, as one step to undo.
+    Q_INVOKABLE void placeFiles(TreeItem *block, const QString &markdown, FilePlace place);
     Q_INVOKABLE void handleLink(const QString &linkString);
+    /// Whether a link opens without asking: web and mail addresses, the kinds the user allowed, and files that
+    /// are not programs. A note can come from someone else, and any app can have its own kind of address.
+    static bool opensWithoutAsking(const QUrl &url);
+    /// Open a link the user was asked about; @p always: its kind from now on without asking.
+    Q_INVOKABLE void openLink(const QString &address, bool always = false);
 
 Q_SIGNALS:
     void modelChanged();
@@ -235,6 +251,8 @@ Q_SIGNALS:
     /// The note was edited (or an edit undone/redone): time to save.
     void contentChanged();
     void internalLinkActivated(const QString &noteName);
+    /// @p scheme: the kind of address, empty when only this one can be allowed (a file).
+    void linkNeedsConfirmation(const QString &address, const QString &scheme);
 
 private:
     // With @p orTodo, a to-do block is a stop too (the caret moves into its items).

@@ -2854,6 +2854,71 @@ async function demoAttachments(browser, errors) {
     await ctx.close();
 }
 
+/** A CSV file becomes a table or a database block, from its card or the block's menu, in the editor and in the note as shown. */
+async function demoCsv(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Scratch")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    const drop = async (name, text) => {
+        const t = await page.evaluateHandle(([n, s]) => {
+            const d = new DataTransfer();
+            d.items.add(new File([s], n, { type: 'text/csv' }));
+            return d;
+        }, [name, text]);
+        const box = await page.locator('.cm-scroller').boundingBox();
+        await page.dispatchEvent('.cm-scroller', 'drop', { dataTransfer: t, clientX: box.x + 200, clientY: box.y + box.height - 5 });
+        await page.waitForSelector(`.cm-rendered-attachment .att-name:has-text("${name}")`);
+    };
+    const source = async () => {
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const text = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-live');
+        return text;
+    };
+    // From the card, to a table.
+    await drop('Prices.csv', 'Item;Price\nTea;1,50\nCoffee | black;2\n');
+    await page.click('.cm-rendered-attachment .att-convert');
+    await shot(page, 'csv-convert');
+    await page.click('.popup-menu button:has-text("Convert to table")');
+    await page.waitForSelector('.toast:has-text("2 rows of “Prices.csv”")');
+    await page.waitForSelector('.cm-live table td:has-text("Coffee | black")');
+    assert.match(await source(), /matter\.\n\n\| Item \| Price \|\n\| --- \| ---: \|\n\| Tea \| 1,50 \|\n\| Coffee \\\| black \| 2 \|/);
+    // One step to undo.
+    await page.click('.cm-content h1, .cm-line:has-text("Scratch")');
+    await page.keyboard.press('Control+z');
+    await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Prices.csv")');
+    await page.keyboard.press('Control+y');
+    await page.waitForSelector('.cm-live table td:has-text("Tea")');
+    // From the block's menu, to a database with types.
+    await drop('Tasks.csv', 'Task,Due,Done\nCall,2026-12-31,yes\nWrite,2027-01-02,no\n');
+    await page.locator('.cm-rendered-attachment').hover();
+    await page.locator('.cm-block-grip').click();
+    await page.click('.cm-block-menu button:has-text("Convert to database")');
+    await page.waitForSelector('.cm-live .database, .cm-live [class*="db-"]');
+    assert.match(await source(), /<!-- marknote-db \{"columns":\{"Done":\{"type":"checkbox"\},"Due":\{"type":"date"\},"Task":\{"type":"text"\}\},"view":\{\}\} -->\n\| Task \| Due \| Done \|\n\| --- \| --- \| --- \|\n\| Call \| 2026-12-31 \| \[x\] \|/);
+    await shot(page, 'csv-database');
+    // In the note as shown; and a file that is empty says so.
+    await drop('More.tsv', 'a\tb\n1\t2\n');
+    await drop('None.csv', '\n');
+    await setMode(page, 'Viewing');
+    const card = (name) => page.locator(`.rendered .attachment-card:has-text("${name}") .att-convert`);
+    await card('None.csv').click();
+    await page.click('.popup-menu button:has-text("Convert to table")');
+    await page.waitForSelector('.toast.error:has-text("“None.csv” is empty")');
+    await card('More.tsv').click();
+    await page.click('.popup-menu button:has-text("Convert to table")');
+    await page.waitForSelector('.rendered table th:text-is("a")');
+    assert.equal(await page.locator('.rendered .attachment-card').count(), 1);
+    await ctx.close();
+}
+
 async function demoAttachmentDrops(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await ctx.newPage();
@@ -2890,9 +2955,43 @@ async function demoAttachmentDrops(browser, errors) {
         t.items.add(new File(['%PDF'], 'Dropped.pdf', { type: 'application/pdf' }));
         return t;
     });
-    await page.dispatchEvent('.cm-content', 'drop', { dataTransfer: dt, clientX: target.x + 20, clientY: target.y + 5 });
+    await page.dispatchEvent('.cm-content', 'drop', { dataTransfer: dt, clientX: target.x + 20, clientY: target.y + target.height - 4 });
     await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Dropped.pdf")');
     assert.match(await source(), /A plain note without front matter\.\n\n\[📎 Dropped\.pdf\]\(Dropped\.pdf\)/);
+    // A new block becomes the files dropped on it, without making an attachment block first; a mark shows it.
+    const files = (list) => page.evaluateHandle((names) => {
+        const t = new DataTransfer();
+        for (const [name, type, data] of names) t.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type }));
+        return t;
+    }, list);
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await page.locator('.cm-line', { hasText: 'A plain note' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    const fresh = await page.locator('.cm-activeLine').boundingBox();
+    const over = { clientX: fresh.x + 30, clientY: fresh.y + fresh.height / 2 };
+    const two = await files([['Plan (1).pdf', 'application/pdf', 'eA=='], ['dot.png', 'image/png', dot]]);
+    await page.dispatchEvent('.cm-content', 'dragover', { dataTransfer: two, ...over });
+    await page.waitForSelector('.cm-file-drop.visible.into');
+    await shot(page, 'attachment-drop-into');
+    await page.dispatchEvent('.cm-content', 'drop', { dataTransfer: two, ...over });
+    await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Plan (1).pdf")');
+    await page.waitForSelector('.cm-live img[src^="blob:"]');
+    assert.equal(await page.locator('.cm-file-drop.visible').count(), 0);
+    await page.keyboard.type('Go on'); // in a new block below them
+    assert.match(await source(), /A plain note without front matter\.\n\n\[📎 Plan \(1\)\.pdf\]\(Plan%20%281%29\.pdf\)\n\n!\[dot\]\([^)\n]+\.png\)\n\nGo on\n\n\[📎 Dropped\.pdf\]/);
+    // Below the text of the note: at its end. And beside the note a file does not take the app's place.
+    const view = await page.locator('.cm-scroller').boundingBox();
+    const last = await files([['Last.txt', 'text/plain', 'eA==']]);
+    await page.dispatchEvent('.cm-scroller', 'drop', { dataTransfer: last, clientX: view.x + 200, clientY: view.y + view.height - 5 });
+    await page.waitForSelector('.cm-rendered-attachment .att-name:has-text("Last.txt")');
+    assert.match((await source()).trim(), /\[📎 Last\.txt\]\(Last\.txt\)$/);
+    const kept = await page.evaluate((dataTransfer) => {
+        const e = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer });
+        document.querySelector('.tree').dispatchEvent(e);
+        return e.defaultPrevented;
+    }, last);
+    assert.ok(kept);
     // In the rendered view, an empty block is filled by choosing a file too.
     await page.locator('.cm-line', { hasText: 'A plain note' }).click();
     await page.getByRole('button', { name: 'Block type' }).click();
@@ -3075,6 +3174,31 @@ async function realMode(browser, errors) {
     assert.ok(!served.some((u) => u.includes(CLIENT)), 'client ID never sent to the web server');
     assert.equal(await page.evaluate(() => localStorage.getItem('marknote.clientId')), CLIENT);
 
+    // Another one's link does not take its place unasked: signing in would give them the notes.
+    const asked = [];
+    for (const use of [false, true]) {
+        page.once('dialog', (d) => {
+            asked.push(d.message());
+            return use ? d.accept() : d.dismiss();
+        });
+        await page.goto(BASE + '#setup=' + CLIENT.replace('1234', '6666'));
+        await page.waitForSelector('button:has-text("Sign in with Google")');
+        await page.waitForFunction(() => !location.hash);
+        assert.equal(await page.evaluate(() => localStorage.getItem('marknote.clientId')), use ? CLIENT.replace('1234', '6666') : CLIENT);
+    }
+    assert.ok(asked.length === 2 && asked[0].includes(CLIENT.replace('1234', '6666')), asked.join());
+    page.once('dialog', (d) => d.accept());
+    await page.goto(BASE + '#setup=' + CLIENT);
+    await page.waitForFunction((id) => localStorage.getItem('marknote.clientId') === id, CLIENT);
+
+    // Inside another page it does not run.
+    const outer = await ctx.newPage();
+    await outer.route('https://other.example/', (r) => r.fulfill({ contentType: 'text/html', body: `<iframe src="${BASE}" width="800" height="600"></iframe>` }));
+    await outer.goto('https://other.example/');
+    await outer.frameLocator('iframe').locator('a:has-text("Open Marknote in a tab of its own")').waitFor();
+    assert.equal(await outer.frameLocator('iframe').locator('button').count(), 0);
+    await outer.close();
+
     await page.click('button:has-text("Sign in with Google")');
     await page.waitForSelector('.notebook:has-text("Work")', { timeout: 10000 });
     assert.equal(authUrl.searchParams.get('client_id'), CLIENT);
@@ -3179,7 +3303,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo csv', demoCsv], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

@@ -3,13 +3,16 @@
 
 #include "attachments.h"
 
+#include "csv.h"
 #include "sync/syncmanager.h"
 
 #include <KFormat>
 #include <KLocalizedString>
+#include <KUrlMimeData>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QMimeData>
 #include <QMimeDatabase>
 #include <QRegularExpression>
 
@@ -138,6 +141,12 @@ QString attach(const QString &notePath, const QString &source, QString *error)
         }
         return {};
     }
+    if (src.suffix().compare(u"md", Qt::CaseInsensitive) == 0) {
+        if (error) {
+            *error = i18n("“%1” is a Markdown file: it would show up as a note, not as an attachment.", src.fileName());
+        }
+        return {};
+    }
     const QString dir = QFileInfo(notePath).absolutePath();
     QString name = src.fileName();
     if (QDir::cleanPath(src.absolutePath()) != QDir::cleanPath(dir)) {
@@ -220,6 +229,7 @@ QVariantMap AttachmentHelper::info(const QUrl &note, const QString &markdown) co
         {u"iconName"_s, icon},
         {u"genericIconName"_s, mime.genericIconName()},
         {u"kind"_s, kindOf(mime, path)},
+        {u"csv"_s, exists && Csv::isCsvName(path)},
     };
 
     auto *sync = Sync::SyncManager::instance();
@@ -258,6 +268,30 @@ QString AttachmentHelper::attachDropped(const QUrl &note, const QUrl &file)
     return u"![%1](%2)"_s.arg(alt, md.mid(md.indexOf(u"]("_s) + 2).chopped(1));
 }
 
+QString AttachmentHelper::fromCsv(const QUrl &note, const QString &markdown, bool database)
+{
+    const auto att = Attachments::parse(markdown);
+    if (!att) {
+        return {};
+    }
+    QFile file(QDir(QFileInfo(localPath(note)).absolutePath()).filePath(att->path));
+    if (!file.open(QFile::ReadOnly)) {
+        Q_EMIT statusMessage(i18n("Could not read “%1”: %2", att->name, file.errorString()));
+        return {};
+    }
+    QString error;
+    const auto made = Csv::convert(file.read(Csv::MaxBytes + 1), QFileInfo(att->path).fileName(), database ? Csv::Kind::Database : Csv::Kind::Table, &error);
+    if (!made) {
+        Q_EMIT statusMessage(error);
+        return {};
+    }
+    Q_EMIT statusMessage(i18np("1 row of “%2” is in the note now. The file stays in the notebook's folder.",
+                               "%1 rows of “%2” are in the note now. The file stays in the notebook's folder.",
+                               made->rows,
+                               att->name));
+    return made->markdown;
+}
+
 QString AttachmentHelper::emptyBlock() const
 {
     return Attachments::emptyBlock.toString();
@@ -268,15 +302,48 @@ void AttachmentHelper::requestFile(QObject *block)
     Q_EMIT fileRequested(block);
 }
 
-void AttachmentHelper::dropFiles(QObject *block, const QList<QUrl> &urls, bool replace)
+QList<QUrl> AttachmentHelper::readableFiles(const QList<QUrl> &urls, const QString &transfer, QStringList *unseen)
 {
+    const auto isThere = [](const QUrl &url) {
+        return url.isLocalFile() && QFileInfo::exists(url.toLocalFile());
+    };
+    QList<QUrl> all = urls;
+    if (!transfer.isEmpty() && (urls.isEmpty() || !std::all_of(urls.begin(), urls.end(), isThere))) {
+        QMimeData data;
+        data.setUrls(urls);
+        data.setData(u"application/vnd.portal.filetransfer"_s, transfer.toUtf8());
+        all = KUrlMimeData::urlsFromMimeData(&data, KUrlMimeData::PreferLocalUrls);
+    }
     QList<QUrl> files;
-    for (const QUrl &url : urls) {
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
-            files << url;
+    for (const QUrl &url : std::as_const(all)) {
+        if (isThere(url)) {
+            if (QFileInfo(url.toLocalFile()).isFile()) {
+                files << url;
+            }
+        } else if (unseen && url.isLocalFile()) {
+            *unseen << url.fileName();
         }
     }
+    return files;
+}
+
+QList<QUrl> AttachmentHelper::droppedFiles(const QList<QUrl> &urls, const QString &transfer)
+{
+    QStringList unseen;
+    const QList<QUrl> files = readableFiles(urls, transfer, &unseen);
+    if (files.isEmpty() && unseen.isEmpty() && !urls.isEmpty()) {
+        Q_EMIT statusMessage(i18n("Only files can be attached, not folders or web addresses."));
+    }
+    if (!unseen.isEmpty()) {
+        Q_EMIT statusMessage(i18n("Marknote has no access to “%1”. Choose it with Insert › File… instead.", unseen.join(u"”, “"_s)));
+    }
+    return files;
+}
+
+void AttachmentHelper::dropFiles(QObject *block, const QList<QUrl> &urls, const QString &transfer, int place)
+{
+    const QList<QUrl> files = droppedFiles(urls, transfer);
     if (!files.isEmpty()) {
-        Q_EMIT filesDropped(block, files, replace);
+        Q_EMIT filesDropped(block, files, place);
     }
 }

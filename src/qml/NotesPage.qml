@@ -1541,6 +1541,7 @@ Kirigami.ScrollablePage {
                             verticalAlignment: Text.AlignVCenter
 
                             text: delegateItem.name
+                            textFormat: Text.PlainText
                             elide: Qt.ElideRight
                             visible: !delegateItem.editingName
                             color: root.rowTextColor
