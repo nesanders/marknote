@@ -3,6 +3,7 @@
 
 #include "commandmanager.h"
 #include "colorhelper.h"
+#include "marknotesettings.h"
 
 #include <KLocalizedString>
 #include <QScopedValueRollback>
@@ -2200,6 +2201,42 @@ void CommandManager::handleLink(const QString &linkString)
                 Q_EMIT internalLinkActivated(noteName);
                 return;
             }
+        }
+    }
+    if (!opensWithoutAsking(url)) {
+        Q_EMIT linkNeedsConfirmation(url.toDisplayString(), url.isLocalFile() ? QString() : url.scheme());
+        return;
+    }
+    QDesktopServices::openUrl(url);
+}
+
+bool CommandManager::opensWithoutAsking(const QUrl &url)
+{
+    static const QStringList harmless{u"http"_s, u"https"_s, u"mailto"_s, u"tel"_s, u"marknote"_s};
+    const QString scheme = url.scheme().toLower();
+    if (scheme.isEmpty()) {
+        return true; // (no app opens these)
+    }
+    if (scheme != u"file"_s) {
+        return harmless.contains(scheme) || Config::self()->linkSchemes().contains(scheme);
+    }
+    // Not on another computer ("file://server/share"), and nothing that runs.
+    static const QStringList programs{u"desktop"_s, u"sh"_s,  u"bash"_s, u"run"_s, u"bin"_s, u"appimage"_s, u"jar"_s,  u"py"_s,         u"pl"_s,          u"rb"_s,  u"js"_s,
+                                      u"exe"_s,     u"msi"_s, u"bat"_s,  u"cmd"_s, u"com"_s, u"scr"_s,      u"ps1"_s,  u"vbs"_s,        u"lnk"_s,         u"reg"_s, u"deb"_s,
+                                      u"rpm"_s,     u"apk"_s, u"flatpak"_s, u"flatpakref"_s, u"flatpakrepo"_s, u"kwinscript"_s, u"plasmoid"_s};
+    const QFileInfo file(url.toLocalFile());
+    return url.host().isEmpty() && file.exists() && (file.isDir() || (!file.isExecutable() && !programs.contains(file.suffix().toLower())));
+}
+
+void CommandManager::openLink(const QString &address, bool always)
+{
+    const QUrl url(address);
+    const QString scheme = url.scheme().toLower();
+    if (always && !scheme.isEmpty() && scheme != u"file"_s) {
+        QStringList schemes = Config::self()->linkSchemes();
+        if (!schemes.contains(scheme)) {
+            Config::self()->setLinkSchemes(schemes << scheme);
+            Config::self()->save();
         }
     }
     QDesktopServices::openUrl(url);

@@ -135,6 +135,13 @@ follows the same rules:
 - A sync replaces or trashes a local file only if it still has the content the
   sync read when it started. A note saved during a sync keeps its text; the
   next sync sends or merges it.
+- The sync settings are in the notebook's folder (`.marknote/sync/config.json`,
+  never synced), so they can come with a notebook from someone else. A sync with
+  another folder therefore runs only if that folder was chosen on this computer
+  (`syncFolders` in the app's settings), or the user presses Sync Now in the
+  notebook's sync settings.
+- The vault file of an encrypted notebook is not deleted while a note is still
+  encrypted, but copied back (docs/encryption.md).
 - For an hour after this device sends a file, a listing that still shows the
   version it replaced (or does not show a new file yet) is checked against the
   file itself on Drive. A lagging listing is not taken for a change or deletion

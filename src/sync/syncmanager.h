@@ -55,6 +55,10 @@ public:
     ///  lastSync (date), lastOk, lastSummary, lastErrors}
     Q_INVOKABLE QVariantMap settings(const QString &notebookPath) const;
     Q_INVOKABLE bool saveSettings(const QString &notebookPath, const QVariantMap &settings);
+    /// The other folder that a notebook syncs with was chosen on this computer. The setting lies in the
+    /// notebook's folder, so it can also come with a notebook from someone else.
+    Q_INVOKABLE bool folderAllowed(const QString &notebookPath) const;
+    Q_INVOKABLE void allowFolder(const QString &notebookPath);
     Q_INVOKABLE QString defaultRemoteFolder(const QString &notebookPath) const;
 
     Q_INVOKABLE void setGoogleClient(const QString &clientId, const QString &clientSecret);

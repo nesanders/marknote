@@ -10,6 +10,8 @@ let katexPromise = null;
 let mermaidPromise = null;
 let mermaidTheme = '';
 let counter = 0;
+// What a diagram's own settings ("%%{init: …}%%") cannot change: Mermaid's list, and styles (they would reach the whole page).
+const NOT_FROM_A_NOTE = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges', 'themeCSS', 'fontFamily', 'altFontFamily', 'dompurifyConfig'];
 
 export function loadKatex() {
     if (!katexPromise) {
@@ -32,7 +34,7 @@ export async function loadMermaid() {
     const mermaid = await mermaidPromise;
     const theme = isDark() ? 'dark' : 'default';
     if (theme !== mermaidTheme) {
-        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme, fontFamily: 'inherit' });
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', secure: NOT_FROM_A_NOTE, theme, fontFamily: 'inherit' });
         mermaidTheme = theme;
     }
     return mermaid;

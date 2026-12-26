@@ -125,7 +125,8 @@ site contains none either (CI checks both). You enter your client ID on each dev
 - in the app's first screen, or
 - by opening a **setup link** (`…/marknote/#setup=<client id>`, shown in Settings). The
   part after `#` is never sent to the web server; the app stores it in the browser and
-  removes it from the address bar.
+  removes it from the address bar. When another client ID is in use already, it asks
+  first: signing in gives the owner of that client access to the notes.
 
 The client ID is kept in that browser's `localStorage`; sign-in tokens only in
 `sessionStorage` (they expire within an hour). A web client needs no client secret.

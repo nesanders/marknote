@@ -568,6 +568,70 @@ private Q_SLOTS:
         QCOMPARE(*NoteHistory::read(versions.first(), std::nullopt), u"---\nid: 01JTESTHISTORY0000000000001\n---\nfirst\n"_s);
     }
 
+    /// Without its key file an encrypted notebook cannot be read, and would be written as readable text.
+    void testLostKeyFileIsPutBack()
+    {
+        QVERIFY(VaultCrypto::init());
+        const VaultCrypto::Key key(QByteArray(32, 'k'));
+        const SyncEngine::KeyProvider keys = [key]() {
+            return std::optional(key);
+        };
+        const auto enc = [&key](const char *text) {
+            return VaultCrypto::encryptNote(QString::fromUtf8(text), key).toUtf8();
+        };
+        const auto encrypted = [this](const QString &file) {
+            return VaultCrypto::isEncryptedNote(QString::fromUtf8(read(file)));
+        };
+        const QString vault = u"/.marknote/vault.json"_s;
+        write(a + vault, "{}");
+        write(a + u"/Secret.md"_s, enc("one\n"));
+        write(a + u"/Sub/Other.md"_s, enc("two\n"));
+        LocalFolderBackend backendA(remote);
+        LocalFolderBackend backendB(remote);
+        QVERIFY(syncWith(a, &backendA, keys).ok());
+        QVERIFY(syncWith(b, &backendB, keys).ok());
+        QVERIFY(QFile::exists(b + vault));
+
+        // Deleted at the destination, by mistake or by someone who wants to read what comes next.
+        QVERIFY(QFile::remove(remote + vault));
+        write(a + u"/New.md"_s, "written by another app\n");
+        const SyncResult there = syncWith(a, &backendA, keys);
+        QVERIFY(there.ok());
+        QVERIFY(!there.encryptionRemoved);
+        QVERIFY(QFile::exists(a + vault));
+        QCOMPARE(read(remote + vault), QByteArray("{}"));
+        QVERIFY(encrypted(remote + u"/New.md"_s));
+        QCOMPARE(syncWith(a, &backendA, keys).changes(), 0);
+
+        // Deleted here: not at the destination too, but fetched again, and nothing readable is sent meanwhile.
+        QVERIFY(syncWith(b, &backendB, keys).ok());
+        QVERIFY(QFile::remove(b + vault));
+        write(b + u"/Newer.md"_s, "written by another app\n");
+        const SyncResult here = syncWith(b, &backendB, keys);
+        QVERIFY(here.ok());
+        QVERIFY(QFile::exists(b + vault));
+        QVERIFY(QFile::exists(remote + vault));
+        QVERIFY(encrypted(remote + u"/Newer.md"_s));
+        QCOMPARE(syncWith(b, &backendB, keys).changes(), 0);
+        QVERIFY(syncWith(a, &backendA, keys).ok());
+
+        // The encryption removed on one device: every note readable, then the file goes. The others follow.
+        for (const QString &note : {u"/Secret.md"_s, u"/Sub/Other.md"_s, u"/New.md"_s, u"/Newer.md"_s}) {
+            write(a + note, VaultCrypto::decryptNote(QString::fromUtf8(read(a + note)), key)->toUtf8());
+        }
+        QVERIFY(QFile::remove(a + vault));
+        QVERIFY(syncWith(a, &backendA).ok());
+        QVERIFY(!QFile::exists(remote + vault));
+        QVERIFY(!encrypted(remote + u"/Secret.md"_s));
+        const SyncResult follows = syncWith(b, &backendB, keys);
+        QVERIFY(follows.ok());
+        QVERIFY(follows.encryptionRemoved);
+        QVERIFY(!QFile::exists(b + vault));
+        QCOMPARE(read(b + u"/Sub/Other.md"_s), QByteArray("two\n"));
+        QCOMPARE(syncWith(b, &backendB).changes(), 0);
+        QCOMPARE(syncWith(a, &backendA).changes(), 0);
+    }
+
     void testEncryptedNotesMergeEncrypted()
     {
         QVERIFY(VaultCrypto::init());

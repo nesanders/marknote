@@ -3075,6 +3075,31 @@ async function realMode(browser, errors) {
     assert.ok(!served.some((u) => u.includes(CLIENT)), 'client ID never sent to the web server');
     assert.equal(await page.evaluate(() => localStorage.getItem('marknote.clientId')), CLIENT);
 
+    // Another one's link does not take its place unasked: signing in would give them the notes.
+    const asked = [];
+    for (const use of [false, true]) {
+        page.once('dialog', (d) => {
+            asked.push(d.message());
+            return use ? d.accept() : d.dismiss();
+        });
+        await page.goto(BASE + '#setup=' + CLIENT.replace('1234', '6666'));
+        await page.waitForSelector('button:has-text("Sign in with Google")');
+        await page.waitForFunction(() => !location.hash);
+        assert.equal(await page.evaluate(() => localStorage.getItem('marknote.clientId')), use ? CLIENT.replace('1234', '6666') : CLIENT);
+    }
+    assert.ok(asked.length === 2 && asked[0].includes(CLIENT.replace('1234', '6666')), asked.join());
+    page.once('dialog', (d) => d.accept());
+    await page.goto(BASE + '#setup=' + CLIENT);
+    await page.waitForFunction((id) => localStorage.getItem('marknote.clientId') === id, CLIENT);
+
+    // Inside another page it does not run.
+    const outer = await ctx.newPage();
+    await outer.route('https://other.example/', (r) => r.fulfill({ contentType: 'text/html', body: `<iframe src="${BASE}" width="800" height="600"></iframe>` }));
+    await outer.goto('https://other.example/');
+    await outer.frameLocator('iframe').locator('a:has-text("Open Marknote in a tab of its own")').waitFor();
+    assert.equal(await outer.frameLocator('iframe').locator('button').count(), 0);
+    await outer.close();
+
     await page.click('button:has-text("Sign in with Google")');
     await page.waitForSelector('.notebook:has-text("Work")', { timeout: 10000 });
     assert.equal(authUrl.searchParams.get('client_id'), CLIENT);

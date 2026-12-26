@@ -15,6 +15,13 @@ Everything uses [libsodium](https://libsodium.org) primitives.
 
 The app says this plainly when a notebook is encrypted.
 
+It protects against someone who can **read** the files (at the sync destination,
+or on a lost disk). Someone who can also **change** them cannot read a note or
+make one up, but can do harm: delete notes, put back an older version of one, or
+swap two notes' contents (a note is not tied to its file name or to a version).
+Deleting the vault file does not make a notebook a readable one, see
+[When the vault file is missing](#when-the-vault-file-is-missing).
+
 ## Keys
 
 - **Notebook key**: 32 random bytes (`randombytes_buf`). Every note in the
@@ -23,7 +30,9 @@ The app says this plainly when a notebook is encrypted.
 - **Password key**: `crypto_pwhash` (Argon2id 1.3, `crypto_pwhash_ALG_ARGON2ID13`)
   of the password (UTF-8) with a random 16-byte salt, `opslimit` 3,
   `memlimit` 64 MiB, output 32 bytes. Parameters are stored, so later
-  versions may raise them.
+  versions may raise them: readers accept `opslimit` 1 to 16 and `memlimit`
+  8 KiB to 1 GiB, and take a file with others for a damaged one (the check of
+  a password must not take all memory, or forever).
 - **Recovery key**: 32 random bytes, shown once to the user as 52 Base32
   characters (RFC 4648 alphabet `A–Z2–7`, no padding) in groups of four:
   `ABCD-EFGH-…-WXYZ`. When reading one back, spaces, dashes and case are
@@ -110,6 +119,25 @@ Marknote encrypts it the next time it is saved.
   earlier Drive versions stay readable for up to 30 days and trashed notes until
   the trash is emptied. Other devices keep their readable copies until they
   sync; version history kept by other tools (e.g. Nextcloud) is not touched.
+
+## When the vault file is missing
+
+Removing the encryption of a notebook makes every note readable first and
+deletes `vault.json` last. So as long as **any note is still encrypted**, a
+missing vault file is a mistake, or the doing of someone who wants to read what
+is written next, and the notebook stays an encrypted one:
+
+- The sync looks at the vault file after all notes. Deleted on one side while a
+  note here is still encrypted, it is copied back from the other side; plain
+  notes are encrypted before they are sent, as always.
+- With every note readable, the deletion is taken over, the key is forgotten
+  and the user is told that the notebook is no longer encrypted.
+- The web app keeps a copy of the vault file on the device. While the file is
+  missing it goes on with that, and puts it back on Drive when notes are still
+  encrypted five minutes later (another device could be in the middle of
+  removing the encryption).
+- An encrypted note without a vault is never replaced by readable text: saving
+  it fails and says why.
 
 ## Clients
 

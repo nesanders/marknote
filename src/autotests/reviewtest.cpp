@@ -52,6 +52,30 @@ class ReviewTest : public QObject
     }
 
 private Q_SLOTS:
+    /// Text made to take long: it can come from someone else, also out of a Google Doc.
+    void textMadeToTakeLong_data()
+    {
+        QTest::addColumn<QString>("piece");
+        for (const QString &piece : {u"{=="_s, u"{--"_s, u"{++"_s, u"{==a==}{#"_s, u"{>>"_s, u"<span style=\"color:"_s, u"<span>"_s, u"</span>"_s, u"[📎 "_s, u"!["_s, u"![a]("_s, u"[["_s, u"["_s, u"]("_s, u"`"_s, u"$"_s, u"$$"_s,
+                                     u"**"_s, u"*a "_s, u"_a"_s, u"~~"_s, u"> "_s, u"- "_s, u"|a"_s, u"\\"_s, u"&"_s, u"<"_s, u"<!--"_s, u"("_s, u"\""_s, u" "_s, u"\n"_s, u"a\n> [!note]\n"_s, u"\n- [ ] "_s, u"**a *b "_s, u"[a][b"_s, u"http://a"_s}) {
+            QTest::newRow(piece.toUtf8().toPercentEncoding().constData()) << piece;
+        }
+    }
+    void textMadeToTakeLong()
+    {
+        QFETCH(QString, piece);
+        const QString text = u"a "_s + piece.repeated(12000 / piece.size());
+        QElapsedTimer t;
+        t.start();
+        Review::editMarks(text);
+        Review::plain(text);
+        const qint64 marks = t.restart();
+        const auto doc = TreeItem::parseMarkdown(text, {});
+        const qint64 parsed = t.elapsed();
+        qInfo() << marks << parsed;
+        QVERIFY2(marks < 1500, qPrintable(QString::number(marks)));
+    }
+
     /// A very long paragraph with many colors and marks: looked at for each key, so not once for every tag in it.
     void longParagraph()
     {

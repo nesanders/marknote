@@ -38,6 +38,11 @@ bool readFile(const QString &path, QString *text, QString *error)
     return true;
 }
 
+QString noVault()
+{
+    return i18n("The notebook's key file (.marknote/vault.json) is missing. Put it back, from the trash of Google Drive for example, to read and change its encrypted notes.");
+}
+
 bool writeFile(const QString &path, const QByteArray &data, QString *error)
 {
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -436,6 +441,19 @@ bool Vaults::removeEncryption(const QString &notebook, const QString &password)
     return true;
 }
 
+void Vaults::encryptionGone(const QString &notebook)
+{
+    const QString nb = clean(notebook);
+    {
+        QMutexLocker lock(&m_mutex);
+        m_keys.remove(nb);
+        m_lastUse.remove(nb);
+    }
+    ++m_revision;
+    Q_EMIT changed();
+    Q_EMIT notice(i18nc("@info %1 is a notebook name", "“%1” is no longer encrypted: its encryption was removed on another device.", QFileInfo(nb).fileName()));
+}
+
 namespace NoteIO
 {
 
@@ -453,7 +471,7 @@ Status read(const QString &path, QString *text, QString *error)
     const auto key = nb.isEmpty() ? std::nullopt : Vaults::instance()->keyFor(nb);
     if (!key) {
         if (error) {
-            *error = i18n("This notebook is locked.");
+            *error = nb.isEmpty() ? noVault() : i18n("This notebook is locked.");
         }
         return Status::Locked;
     }
@@ -498,10 +516,17 @@ void keepPrevious(const QString &path, const QString &text, const std::optional<
 }
 } // namespace
 
-bool write(const QString &path, const QString &text, QString *error)
+bool write(const QString &path, const QString &text, QString *error, OverEncrypted over)
 {
     const QString nb = Vaults::notebookOf(path);
     if (nb.isEmpty()) {
+        QString existing;
+        if (over == OverEncrypted::Refuse && QFileInfo::exists(path) && readFile(path, &existing, nullptr) && VaultCrypto::isEncryptedNote(existing) && !VaultCrypto::isEncryptedNote(text)) {
+            if (error) {
+                *error = noVault();
+            }
+            return false;
+        }
         keepPrevious(path, text, std::nullopt, {});
         return writeFile(path, text.toUtf8(), error);
     }

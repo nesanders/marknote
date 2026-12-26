@@ -148,6 +148,34 @@ private Q_SLOTS:
         Q_UNUSED(newest)
     }
 
+    /// The sync settings are in the notebook's folder: one from someone else can name any folder.
+    void testForeignSyncFolderAsksFirst()
+    {
+        auto *m = SyncManager::instance();
+        QVERIFY(m->folderAllowed(notebook));
+        const QString foreign = storage + u"/Foreign"_s;
+        const QString other = m_tmp.filePath(u"autostart"_s);
+        QDir().mkpath(other);
+        write(foreign + u"/evil.desktop"_s, "[Desktop Entry]\n");
+        write(foreign + u"/.marknote/sync/config.json"_s, "{\"destination\": \"folder\", \"localFolder\": \"" + other.toUtf8() + "\"}");
+        QVERIFY(!m->folderAllowed(foreign));
+        QSignalSpy finished(m, &SyncManager::syncFinished);
+        QVERIFY(m->syncNow(foreign));
+        waitForSync(finished);
+        QCOMPARE(finished.last().at(1).toBool(), false);
+        QVERIFY(finished.last().at(3).toStringList().first().contains(other));
+        QVERIFY(QDir(other).isEmpty());
+        // Saved again as it is (the dialog does when it closes): that is not a choice. Sync Now in it is.
+        QVERIFY(m->saveSettings(foreign, {{u"destination"_s, u"folder"_s}, {u"localFolder"_s, other}}));
+        QVERIFY(!m->folderAllowed(foreign));
+        m->allowFolder(foreign);
+        QVERIFY(m->syncNow(foreign));
+        waitForSync(finished, 2);
+        QCOMPARE(finished.last().at(1).toBool(), true);
+        QVERIFY(QFile::exists(other + u"/evil.desktop"_s));
+        QDir(foreign).removeRecursively();
+    }
+
     void testBackgroundSkipsWhenDisabled()
     {
         auto *m = SyncManager::instance();

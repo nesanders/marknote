@@ -5,6 +5,8 @@
 #include "../notemetadata/frontmatter.h"
 
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QtTest/QtTest>
 
 using namespace Qt::Literals::StringLiterals;
@@ -131,6 +133,14 @@ private Q_SLOTS:
         QString error;
         QVERIFY(!Vault::fromJson("{\"format\":\"marknote-vault\",\"version\":2}", &error));
         QVERIFY(error.contains(u"newer"_s));
+        // No check of a password that takes all memory, or forever (tests in both apps).
+        for (const auto &[name, value] : {std::pair(u"memlimit"_s, 1e15), {u"memlimit"_s, 1.0}, {u"memlimit"_s, -1.0}, {u"opslimit"_s, 1e9}, {u"opslimit"_s, 0.0}}) {
+            QJsonObject o = QJsonDocument::fromJson(json).object();
+            QJsonObject kdf = o.value(u"kdf"_s).toObject();
+            kdf[name] = value;
+            o[u"kdf"_s] = kdf;
+            QVERIFY(!Vault::fromJson(QJsonDocument(o).toJson(), &error));
+        }
     }
 
     void testVectors()

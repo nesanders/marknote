@@ -24,6 +24,10 @@ constexpr auto KeyBytes = crypto_aead_xchacha20poly1305_ietf_KEYBYTES; // 32
 constexpr auto NonceBytes = crypto_aead_xchacha20poly1305_ietf_NPUBBYTES; // 24
 constexpr auto TagBytes = crypto_aead_xchacha20poly1305_ietf_ABYTES; // 16
 constexpr auto SaltBytes = crypto_pwhash_SALTBYTES; // 16
+// What a vault file may ask for (docs/encryption.md); Marknote itself writes 3 and 64 MiB.
+constexpr double MaxOpsLimit = 16;
+constexpr double MinMemLimit = 8.0 * 1024;
+constexpr double MaxMemLimit = 1024.0 * 1024 * 1024;
 const QByteArray PasswordAd = "marknote-vault-v1:password";
 const QByteArray RecoveryAd = "marknote-vault-v1:recovery";
 const QByteArray NoteAd = "marknote-note-v1";
@@ -173,8 +177,12 @@ std::optional<Vault> Vault::fromJson(const QByteArray &json, QString *error)
         }
         return std::nullopt;
     }
-    v.opslimit = quint64(kdf.value(u"opslimit"_s).toDouble(3));
-    v.memlimit = quint64(kdf.value(u"memlimit"_s).toDouble(64.0 * 1024 * 1024));
+    // The file comes with the synced notebook: no password check that takes all memory, or forever.
+    const double ops = kdf.value(u"opslimit"_s).toDouble(3);
+    const double mem = kdf.value(u"memlimit"_s).toDouble(64.0 * 1024 * 1024);
+    const bool limits = ops >= 1 && ops <= MaxOpsLimit && mem >= MinMemLimit && mem <= MaxMemLimit;
+    v.opslimit = limits ? quint64(ops) : 0;
+    v.memlimit = limits ? quint64(mem) : 0;
     v.salt = unb64(kdf.value(u"salt"_s));
     const QJsonObject pw = o.value(u"password"_s).toObject();
     const QJsonObject rec = o.value(u"recovery"_s).toObject();
@@ -189,7 +197,7 @@ std::optional<Vault> Vault::fromJson(const QByteArray &json, QString *error)
             v.extra.insert(it.key(), it.value());
         }
     }
-    if (v.salt.size() != qsizetype(SaltBytes) || v.passwordNonce.size() != qsizetype(NonceBytes)) {
+    if (!limits || v.salt.size() != qsizetype(SaltBytes) || v.passwordNonce.size() != qsizetype(NonceBytes)) {
         if (error) {
             *error = i18n("The vault file is damaged.");
         }

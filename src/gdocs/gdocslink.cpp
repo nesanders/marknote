@@ -402,7 +402,7 @@ void GoogleDocLink::start(bool publishing)
             api = network.get();
         }
         Outcome out;
-        GDocs::PictureFiles pictures(*api, note.absolutePath(), note.completeBaseName());
+        GDocs::PictureFiles pictures(*api, note.absolutePath(), note.completeBaseName(), NoteHistory::notebookOf(note.absoluteFilePath()));
         GDocs::SyncOptions options;
         options.pictures = &pictures;
         out.result = publishing ? GDocs::publish(input, title, *api, options) : GDocs::syncNote(input, *api, options);

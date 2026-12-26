@@ -106,13 +106,31 @@ Mark finish(const QString &s, Mark m, int after)
     return m;
 }
 
-std::optional<Mark> suggestionAt(const QString &s, int i)
+/// From where on in a line they are known not to be closed any more: then no further one is.
+/// (Else each of many looks through the rest of the line: a text of them stopped the window.)
+struct Open {
+    int inserts = INT_MAX;
+    int deletions = INT_MAX;
+    int comments = INT_MAX;
+};
+
+std::optional<Mark> suggestionAt(const QString &s, int i, Open &open)
 {
+    if (s.at(i) != u'{') {
+        return std::nullopt;
+    }
     const auto [type, closer] = kind(QStringView(s).mid(i, 3));
     if (type.isEmpty() || type == u"comment"_s) {
         return std::nullopt;
     }
+    int &unclosed = type == u"insert"_s ? open.inserts : open.deletions;
+    if (i >= unclosed) {
+        return std::nullopt;
+    }
     const int close = s.indexOf(closer, i + 3);
+    if (close < 0) {
+        unclosed = i;
+    }
     if (close < 0 || close == i + 3) {
         return std::nullopt;
     }
@@ -124,9 +142,9 @@ std::optional<Mark> suggestionAt(const QString &s, int i)
     return finish(s, m, close + 3);
 }
 
-std::optional<Mark> commentAt(const QString &s, int i)
+std::optional<Mark> commentAt(const QString &s, int i, Open &open)
 {
-    if (QStringView(s).mid(i, 3) != u"{==") {
+    if (i >= open.comments || QStringView(s).mid(i, 3) != u"{==") {
         return std::nullopt;
     }
     QList<Mark> children;
@@ -150,13 +168,14 @@ std::optional<Mark> commentAt(const QString &s, int i)
             k = e < 0 ? k + runLength(s, k) : e;
             continue;
         }
-        if (const auto sm = suggestionAt(s, k)) {
+        if (const auto sm = suggestionAt(s, k, open)) {
             children << *sm;
             k = sm->end;
             continue;
         }
         ++k;
     }
+    open.comments = i;
     return std::nullopt;
 }
 
@@ -186,6 +205,7 @@ struct Scan {
 Scan scanLine(const QString &s)
 {
     Scan out;
+    Open open;
     int i = 0;
     while (i < s.size()) {
         if (s.at(i) == u'`') {
@@ -199,9 +219,9 @@ Scan scanLine(const QString &s)
             continue;
         }
         if (s.at(i) == u'{') {
-            auto m = commentAt(s, i);
+            auto m = commentAt(s, i, open);
             if (!m) {
-                m = suggestionAt(s, i);
+                m = suggestionAt(s, i, open);
             }
             if (m) {
                 out.marks << *m;

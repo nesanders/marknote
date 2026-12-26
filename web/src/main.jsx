@@ -5,9 +5,12 @@ import { render } from 'preact';
 import { App } from './ui/App.jsx';
 import { watchForUpdates } from './update.js';
 
-render(<App />, document.getElementById('app'));
+// Not inside another page, which could lay its own buttons over this one. (The
+// header for that cannot be sent from GitHub Pages.)
+const framed = window.top !== window.self;
+render(framed ? <p class="hint pad"><a href={location.pathname} target="_blank" rel="noopener noreferrer">Open Marknote in a tab of its own</a></p> : <App />, document.getElementById('app'));
 
-if (location.protocol === 'https:' || location.hostname === 'localhost') watchForUpdates();
+if (!framed && (location.protocol === 'https:' || location.hostname === 'localhost')) watchForUpdates();
 
 // A setup link or sign-in reply opened in a tab that already shows the app
 // only changes the fragment; reload so it is handled like a fresh visit.

@@ -373,8 +373,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             viewKeys.current.set(e.detail.to, viewKeys.current.get(e.detail.from) ?? e.detail.from);
             setNoteId((id) => (id === e.detail.from ? e.detail.to : id));
         };
+        const notice = (e) => toast(e.detail.text, 'warning');
         library.addEventListener('auth-required', authReq);
         library.addEventListener('conflicts', conflicts);
+        library.addEventListener('notice', notice);
         library.addEventListener('replaced', replaced);
         const online = () => {
             library.setOnline(true);
@@ -394,6 +396,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             removeEventListener('popstate', pop);
             library.removeEventListener('auth-required', authReq);
             library.removeEventListener('conflicts', conflicts);
+            library.removeEventListener('notice', notice);
             library.removeEventListener('replaced', replaced);
             removeEventListener('online', online);
             removeEventListener('offline', offline);
@@ -1115,7 +1118,9 @@ export function App() {
             setPhase('ready');
             return;
         }
-        const r = Auth.handleRedirect();
+        const r = Auth.handleRedirect({
+            mayReplace: (id) => confirm(`This link sets up Marknote with another Google OAuth client:\n\n${id}\n\nWhoever owns that client is asked for access to your notes when you sign in. Only go on if it is your own. Use it?`),
+        });
         if (r.error) setMessage(r.error);
         if (!Auth.clientId()) {
             setPhase('setup');

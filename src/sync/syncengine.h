@@ -65,6 +65,8 @@ struct SyncResult {
     /// Plain notes in an encrypted notebook that was locked: not sent, so
     /// they never reach the destination unencrypted.
     QStringList heldBack;
+    /// The notebook's encryption was removed on another device (every note is readable now).
+    bool encryptionRemoved = false;
     int oldVersionsDeleted = 0;
     int trashDeleted = 0;
 

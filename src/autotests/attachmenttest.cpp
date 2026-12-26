@@ -4,6 +4,7 @@
 #include "../attachments.h"
 #include "../commands/commandmanager.h"
 #include "../mdtreemodel/mdtreemodel.h"
+#include <marknotesettings.h>
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -279,6 +280,36 @@ private Q_SLOTS:
         QCOMPARE(model.toMarkdown().trimmed(), u"# Trip\n\n[📎 a.pdf](a.pdf)\n\n![pic](pic.png)\n\nLast"_s);
         manager.undo();
         QCOMPARE(model.toMarkdown().trimmed(), markdown.trimmed());
+    }
+
+    /// A note can come from someone else: what is not a web page opens only when the user says so.
+    void linksThatAskFirst()
+    {
+        QTemporaryDir dir;
+        const auto file = [&dir](const QString &name, bool runs = false) {
+            QFile f(dir.filePath(name));
+            if (!f.open(QFile::WriteOnly) || (runs && !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))) {
+                return QUrl();
+            }
+            return QUrl::fromLocalFile(f.fileName());
+        };
+        for (const QUrl &url : {QUrl(u"https://example.com"_s), QUrl(u"HTTP://example.com"_s), QUrl(u"mailto:a@example.com"_s), file(u"a.pdf"_s), QUrl::fromLocalFile(dir.path())}) {
+            QVERIFY2(CommandManager::opensWithoutAsking(url), qPrintable(url.toString()));
+        }
+        for (const QUrl &url : {QUrl(u"smb://server/share"_s), QUrl(u"ms-msdt:/id"_s), QUrl(u"zotero://select/1"_s), QUrl(u"file://server/share/a.pdf"_s),
+                                file(u"a.desktop"_s), file(u"a.SH"_s), file(u"tool"_s, true), QUrl::fromLocalFile(dir.filePath(u"none.pdf"_s))}) {
+            QVERIFY2(!CommandManager::opensWithoutAsking(url), qPrintable(url.toString()));
+        }
+        CommandManager manager;
+        QSignalSpy asked(&manager, &CommandManager::linkNeedsConfirmation);
+        manager.handleLink(u"zotero://select/1"_s);
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(asked.first().at(0).toString(), u"zotero://select/1"_s);
+        QCOMPARE(asked.first().at(1).toString(), u"zotero"_s);
+        Config::self()->setLinkSchemes({u"zotero"_s}); // "without asking" was ticked
+        QVERIFY(CommandManager::opensWithoutAsking(QUrl(u"zotero://select/1"_s)));
+        QVERIFY(!CommandManager::opensWithoutAsking(QUrl(u"smb://server/share"_s)));
+        Config::self()->setLinkSchemes({});
     }
 
     void backspaceAfterCardSelectsThenRemovesIt()

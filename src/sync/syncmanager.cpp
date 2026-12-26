@@ -81,6 +81,15 @@ SyncManager::SyncManager(QObject *parent)
         Config::self()->setGoogleAccount(m_google->account());
         Config::self()->save();
     });
+    if (!config->syncFoldersKnown()) {
+        // Chosen before this list was kept.
+        const auto notebooks = QDir(cleanNotebookPath(config->storage())).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo &info : notebooks) {
+            allowFolder(info.filePath());
+        }
+        config->setSyncFoldersKnown(true);
+        config->save();
+    }
     // Only touch the wallet if this device signed in before: no prompt otherwise.
     if (!config->googleAccount().isEmpty()) {
         m_google->restore();
@@ -242,6 +251,7 @@ bool SyncManager::saveSettings(const QString &notebookPath, const QVariantMap &s
 {
     const QString path = cleanNotebookPath(notebookPath);
     QJsonObject json = readConfig(path);
+    const QString folderBefore = json.value(u"localFolder"_s).toString();
     for (const auto &key : {u"destination"_s, u"remoteFolder"_s, u"localFolder"_s}) {
         if (settings.contains(key)) {
             QString value = settings.value(key).toString().trimmed();
@@ -256,7 +266,26 @@ bool SyncManager::saveSettings(const QString &notebookPath, const QVariantMap &s
             json[key] = value;
         }
     }
-    return writeConfig(path, json);
+    const bool ok = writeConfig(path, json);
+    if (json.value(u"localFolder"_s).toString() != folderBefore) {
+        allowFolder(path); // chosen here
+    }
+    return ok;
+}
+
+bool SyncManager::folderAllowed(const QString &notebookPath) const
+{
+    const QString folder = readConfig(cleanNotebookPath(notebookPath)).value(u"localFolder"_s).toString();
+    return folder.isEmpty() || Config::self()->syncFolders().contains(QDir::cleanPath(folder));
+}
+
+void SyncManager::allowFolder(const QString &notebookPath)
+{
+    if (!folderAllowed(notebookPath)) {
+        const QString folder = readConfig(cleanNotebookPath(notebookPath)).value(u"localFolder"_s).toString();
+        Config::self()->setSyncFolders(Config::self()->syncFolders() << QDir::cleanPath(folder));
+        Config::self()->save();
+    }
 }
 
 bool SyncManager::syncNow(const QString &notebookPath)
@@ -323,6 +352,9 @@ void SyncManager::startNext()
             setupError = i18n("Choose a folder to sync with.");
         } else if (target == path || target.startsWith(path + u'/') || path.startsWith(target + u'/')) {
             setupError = i18n("The sync folder cannot be inside the notebook, or the other way round.");
+        } else if (!folderAllowed(path)) {
+            // A notebook from someone else could name any folder here, and have files for it.
+            setupError = i18n("The folder this notebook syncs with was not chosen on this computer: %1. If it is the right one, open the notebook's sync settings and choose Sync Now.", target);
         }
         makeBackend = [target]() {
             return std::make_unique<LocalFolderBackend>(target);
@@ -424,6 +456,10 @@ void SyncManager::finished(const QString &notebookPath, const SyncResult &result
             paths << absolute;
         }
         Q_EMIT filesChanged(urls, paths);
+    }
+
+    if (result.encryptionRemoved) {
+        Vaults::instance()->encryptionGone(notebookPath);
     }
 
     m_running.clear();

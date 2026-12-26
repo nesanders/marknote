@@ -305,7 +305,7 @@ QQC2.Menu {
                 if (root.__isInternalLink(root.currentLink)) {
                     root.internalLinkClicked(root.currentLink);
                 } else {
-                    Qt.openUrlExternally(root.currentLink);
+                    CommandManager.handleLink(root.currentLink.toString());
                 }
             }
         }

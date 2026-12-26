@@ -1099,6 +1099,7 @@ BlockTemplate {
                                     // Muted, as in Notion.
                                     QQC2.Label {
                                         text: head.modelData.name
+                                        textFormat: Text.PlainText
                                         font.pointSize: root.fontSize
                                         color: Kirigami.Theme.disabledTextColor
                                         elide: Text.ElideRight

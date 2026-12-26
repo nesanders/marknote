@@ -1285,6 +1285,7 @@ void trace(const QJsonObject &line)
     QDir().mkpath(dir);
     QFile file(dir + u"/gdocs-trace.log"_s);
     if (file.open(QIODevice::Append | QIODevice::Text)) {
+        file.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // it has the texts of notes
         file.write(QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n');
     }
 }

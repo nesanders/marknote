@@ -226,6 +226,11 @@ public:
     Q_INVOKABLE int getCursorInMdString(const QString &rawString, const QString &mdString, int index);
 
     Q_INVOKABLE void handleLink(const QString &linkString);
+    /// Whether a link opens without asking: web and mail addresses, the kinds the user allowed, and files that
+    /// are not programs. A note can come from someone else, and any app can have its own kind of address.
+    static bool opensWithoutAsking(const QUrl &url);
+    /// Open a link the user was asked about; @p always: its kind from now on without asking.
+    Q_INVOKABLE void openLink(const QString &address, bool always = false);
 
 Q_SIGNALS:
     void modelChanged();
@@ -235,6 +240,8 @@ Q_SIGNALS:
     /// The note was edited (or an edit undone/redone): time to save.
     void contentChanged();
     void internalLinkActivated(const QString &noteName);
+    /// @p scheme: the kind of address, empty when only this one can be allowed (a file).
+    void linkNeedsConfirmation(const QString &address, const QString &scheme);
 
 private:
     // With @p orTodo, a to-do block is a stop too (the caret moves into its items).

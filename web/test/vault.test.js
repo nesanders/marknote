@@ -21,6 +21,14 @@ test('desktop vectors: password, recovery key, note', async () => {
     assert.equal(await V.decryptNote(env, key), read('plain.md'));
 });
 
+test('no check of a password that takes all memory, or forever', () => {
+    for (const kdf of [{ memlimit: 1e15 }, { memlimit: 1 }, { memlimit: -1 }, { memlimit: '64' }, { opslimit: 1e9 }, { opslimit: 0 }]) {
+        const o = JSON.parse(read('vault.json'));
+        Object.assign(o.kdf, kdf);
+        assert.throws(() => V.parseVault(o), /damaged/, JSON.stringify(kdf));
+    }
+});
+
 test('web-made note for the desktop tests', async () => {
     const vault = V.parseVault(read('vault.json'));
     const key = await V.unlockWithPassword(vault, PASSWORD);

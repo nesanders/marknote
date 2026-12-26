@@ -69,10 +69,11 @@ QByteArray dataUrl(const QByteArray &type, const QByteArray &data)
 }
 }
 
-PictureFiles::PictureFiles(Api &api, const QString &noteFolder, const QString &noteName, Prepare prepare)
+PictureFiles::PictureFiles(Api &api, const QString &noteFolder, const QString &noteName, const QString &notebook, Prepare prepare)
     : m_api(api)
     , m_folder(noteFolder)
     , m_noteName(noteName)
+    , m_notebook(QFileInfo(notebook.isEmpty() ? noteFolder : notebook).canonicalFilePath())
     , m_prepare(std::move(prepare))
 {
 }
@@ -96,7 +97,10 @@ QString PictureFiles::file(const QString &src) const
         return {};
     }
     const QFileInfo info(ImageLinks::resolve(src, m_folder));
-    return info.isFile() && suffixes.contains(info.suffix().toLower()) ? info.absoluteFilePath() : QString();
+    if (!info.isFile() || !suffixes.contains(info.suffix().toLower()) || !ImageLinks::isInside(info.canonicalFilePath(), m_notebook)) {
+        return {};
+    }
+    return info.absoluteFilePath();
 }
 
 QString PictureFiles::key(const QString &src) const

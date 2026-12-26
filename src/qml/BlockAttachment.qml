@@ -43,7 +43,7 @@ BlockTemplate {
 
     function open(): void {
         if (!root.missing) {
-            Qt.openUrlExternally(root.info.url);
+            CommandManager.handleLink(root.info.url.toString()); // (asks before it opens a program)
         }
     }
 
@@ -159,6 +159,7 @@ BlockTemplate {
                     QQC2.Label {
                         Layout.fillWidth: true
                         text: root.info.name ?? ""
+                        textFormat: Text.PlainText
                         font.weight: Font.DemiBold
                         elide: Text.ElideMiddle
                         opacity: root.missing ? 0.6 : 1

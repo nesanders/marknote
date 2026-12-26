@@ -70,9 +70,11 @@ export function forgetToken() {
 
 /**
  * Handle a "#setup=<client id>" link or an OAuth redirect in the URL fragment.
+ * `mayReplace` is asked before such a link puts another client id in place of
+ * the one in use: anyone can send one, and signing in goes to that client.
  * Returns { setup: bool, signedIn: bool, error: string, returnTo: object|null }.
  */
-export function handleRedirect() {
+export function handleRedirect({ mayReplace = () => false } = {}) {
     const out = { setup: false, signedIn: false, error: '', returnTo: null };
     const hash = location.hash.startsWith('#') ? location.hash.slice(1) : '';
     if (!hash) return out;
@@ -82,8 +84,11 @@ export function handleRedirect() {
     if (params.has('setup')) {
         const id = params.get('setup');
         if (looksLikeClientId(id)) {
-            setClientId(id);
-            out.setup = true;
+            const now = clientId();
+            if (!now || now === id || mayReplace(id)) {
+                setClientId(id);
+                out.setup = true;
+            }
         } else {
             out.error = 'The setup link does not contain a valid Google OAuth client ID.';
         }
