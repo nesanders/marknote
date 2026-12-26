@@ -17,6 +17,8 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include <algorithm>
+
 using namespace Qt::Literals::StringLiterals;
 
 class RichDocumentHandlerTest : public QObject
@@ -364,6 +366,105 @@ private Q_SLOTS:
         QTRY_COMPARE(toc.rowCount(), 1);
         QCOMPARE(resets.size(), 1);
         QVERIFY2(timer.elapsed() < 3000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    // Notes opened long ago go from memory, but never one with an edit that is not in its file.
+    void testOldNotesGoFromMemory()
+    {
+        Open note("First\n");
+        note.edit(u"First"_s, u"First, typed"_s);
+        // (A folder in the place of the file: the edit cannot be saved.)
+        QVERIFY(QFile::remove(note.path));
+        QVERIFY(QDir().mkpath(note.path));
+        QVERIFY(!note.handler.saveAs(note.url));
+        const QPointer<MDTreeModel> unsaved = note.handler.treeModel();
+
+        QList<QPointer<MDTreeModel>> models;
+        for (int i = 0; i < 25; ++i) {
+            const QString path = note.dir.filePath(u"%1.md"_s.arg(i));
+            writeFile(path, "Note " + QByteArray::number(i) + "\n");
+            note.handler.load(QUrl::fromLocalFile(path));
+            QTRY_VERIFY(note.handler.treeModel()->isLoaded());
+            models << note.handler.treeModel();
+            note.commands.setModel(note.handler.treeModel());
+        }
+        const auto left = [&models] {
+            return std::ranges::count_if(models, [](const QPointer<MDTreeModel> &model) { return !model.isNull(); });
+        };
+        QCOMPARE(left(), 25);
+        QVERIFY(QMetaObject::invokeMethod(&note.handler, "dropOldNotes"));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(left(), 20);
+        QVERIFY(unsaved);
+        QVERIFY(!models.at(4));
+        QVERIFY(models.at(5));
+        QVERIFY(models.last());
+        // One that went is read again.
+        note.handler.load(QUrl::fromLocalFile(note.dir.filePath(u"0.md"_s)));
+        QTRY_VERIFY(note.handler.treeModel()->toMarkdown().contains(u"Note 0"_s));
+    }
+
+    // All the blocks made while a note is edited go with it: nothing holds on to what was parsed for them.
+    void testAClosedNoteIsFreed()
+    {
+        QWeakPointer<MD::Document> document;
+        {
+            MDTreeModel model;
+            CommandManager commands;
+            commands.setModel(&model);
+            document = model.rootItem()->doc();
+            const auto last = [&model] {
+                return MDTreeModel::edgeTextOf(model.rootItem()->child(model.rootItem()->childCount() - 1), true);
+            };
+            commands.parseBlock(last(), u"One **two** three"_s); // stays a paragraph: only its text is taken
+            commands.splitBlock(last(), u"One **two** three"_s, 4);
+            commands.insertParagraphBelow(last(), u"Four"_s);
+            commands.transformToList(last(), false, 1, u"Four"_s);
+            commands.splitListItem(last(), u"Four"_s, 2);
+            commands.indentListItem(last(), 0);
+            commands.deIndentListItem(last(), 0);
+            commands.convertToParagraph(last(), 0);
+            commands.transformToBlockquote(last(), 2, u"ur"_s);
+            commands.insertBlockBelow(model.rootItem()->child(0), u"| a | b |\n|---|---|\n| c | d |"_s);
+            TreeItem *table = model.rootItem()->child(1);
+            QCOMPARE(table->type(), MDOptions::ElementType::Table);
+            table->setTableCellMarkdown(1, 1, u"**new**"_s);
+            const QString before = model.toMarkdown();
+            QCOMPARE(commands.replaceNote(before, u"Other text\n\n* item\n\n"_s + before, u"sync"_s), CommandManager::ReplaceResult::Applied);
+            while (commands.canUndo()) {
+                commands.undo();
+            }
+            commands.insertParagraphBelow(last(), u"After"_s); // the steps to redo go
+            QVERIFY(document);
+        }
+        QVERIFY(!document);
+    }
+
+    // Typing in a note while its find bar is open: what is found and replaced is the text as it is now.
+    void testReplaceAfterAnEdit()
+    {
+        Open note("one word here\n\nword two word\n");
+        QSignalSpy replace(&note.handler, &RichDocumentHandler::replaceRequested);
+        QCOMPARE(note.handler.findText(u"word"_s), 3);
+        TreeItem *first = note.handler.treeModel()->rootItem()->child(1); // (0: the note's anchor)
+        note.commands.parseBlock(first, u"some more text, one word here"_s);
+        note.handler.replaceCurrent(u"X"_s);
+        QCOMPARE(replace.size(), 1);
+        QCOMPARE(replace.last().at(1).toString(), u"some more text, one word here"_s);
+        const auto range = replace.last().at(2).value<QList<int>>();
+        QCOMPARE(replace.last().at(1).toString().mid(range.at(0), range.at(1) - range.at(0)), u"word"_s);
+
+        // The block of the current match is gone: the next one is shown, and not replaced.
+        note.commands.removeBlocks({note.handler.treeModel()->rootItem()->child(1)});
+        note.handler.replaceCurrent(u"X"_s);
+        QCOMPARE(replace.size(), 1);
+        QCOMPARE(note.handler.searchMatchCount(), 2);
+        note.handler.findNext();
+        QCOMPARE(note.handler.searchCurrentMatch(), 1);
+        note.handler.treeModel()->setDocument(nullptr);
+        note.handler.findNext();
+        QCOMPARE(note.handler.searchMatchCount(), 0);
+        QVERIFY(!note.handler.searchMatchedBlock());
     }
 
 private:

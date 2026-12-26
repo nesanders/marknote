@@ -19,6 +19,7 @@ RemoveFromListCommand::RemoveFromListCommand(TreeItem *block, MDTreeModel *model
 
     if (m_nextSiblingsCount > 0) {
         m_newList = TreeItem::createTreeItem(MDOptions::ElementType::List, block->doc());
+        m_model->own({m_newList});
         delete m_newList->removeChild(0);
         m_ownsNewList = true;
         m_newListCreated = true;

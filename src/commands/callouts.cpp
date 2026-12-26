@@ -20,6 +20,7 @@ SetCalloutCommand::SetCalloutCommand(TreeItem *quote, const QString &word, const
     }
     if (addTitle) {
         m_added = TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, quote->doc());
+        m_model->own({m_added});
     }
     const auto was = quote->itemAs<Callouts::Item>();
     m_dropTitle = was && was->titled && !titled && quote->childCount() > 1 && quote->child(0)->data().value(u"md"_s).toString().trimmed().isEmpty();

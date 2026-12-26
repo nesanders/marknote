@@ -432,7 +432,7 @@ const plugin = ViewPlugin.fromClass(class {
             this.closeMenu();
         };
         document.addEventListener('keydown', this.outside, true);
-        setTimeout(() => this.menu === menu && document.addEventListener('pointerdown', this.outside, true), 0);
+        document.addEventListener('pointerdown', this.outside, true); // (it opens when the button is let go: not this press)
     }
 
     closeMenu() {

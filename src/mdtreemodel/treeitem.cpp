@@ -1111,6 +1111,7 @@ void TreeItem::setTableCellMarkdown(int row, int col, const QString &markdown)
             targetCell->appendItem(inlineItem);
         }
     }
+    qDeleteAll(output);
 
     Q_EMIT dataChanged();
 }

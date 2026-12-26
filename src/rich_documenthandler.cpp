@@ -20,6 +20,8 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 
 RichDocumentHandler::RichDocumentHandler(QObject *parent)
@@ -27,6 +29,10 @@ RichDocumentHandler::RichDocumentHandler(QObject *parent)
     , m_mdTreeModel(nullptr)
     , m_popupVisible(false)
 {
+    // (Later, not while the next note is being opened.)
+    m_dropTimer.setSingleShot(true);
+    m_dropTimer.setInterval(5000);
+    connect(&m_dropTimer, &QTimer::timeout, this, &RichDocumentHandler::dropOldNotes);
     m_document = nullptr;
     m_textArea = nullptr;
     m_cursorPosition = -1;
@@ -115,11 +121,11 @@ void RichDocumentHandler::load(const QUrl &fileUrl)
     if (MDTreeModel *kept = m_models.value(fileUrl); kept && m_diskBody.contains(fileUrl)
         && NoteIO::read(fileUrl.toLocalFile(), &disk) == NoteIO::Status::Ok && FrontMatter::split(disk).body != m_diskBody.value(fileUrl)
         && kept->toMarkdown() == m_savedMarkdown.value(fileUrl)) {
-        m_models.remove(fileUrl);
-        kept->deleteLater();
-        m_savedMarkdown.remove(fileUrl);
-        m_diskBody.remove(fileUrl);
+        drop(fileUrl);
     }
+    m_recent.removeAll(fileUrl);
+    m_recent.prepend(fileUrl);
+    m_dropTimer.start();
     if (m_models.contains(fileUrl)) {
         m_mdTreeModel = m_models.value(fileUrl);
         Q_EMIT treeModelChanged();
@@ -130,21 +136,56 @@ void RichDocumentHandler::load(const QUrl &fileUrl)
         Q_EMIT treeModelChanged();
 
         AsyncDocBuilder *builder = new AsyncDocBuilder(this);
-        builder->loadDocument(fileUrl.toLocalFile());
-
         connect(
             builder,
             &AsyncDocBuilder::documentReady,
             this,
-            [this, fileUrl](const AsyncDocBuilder::DocPointer &doc, const QString &body) {
-                if (MDTreeModel *model = m_models.value(fileUrl)) {
-                    model->setDocument(doc);
-                    m_savedMarkdown.insert(fileUrl, model->toMarkdown());
-                    m_diskBody.insert(fileUrl, body);
+            [this, builder, made = QPointer(m_mdTreeModel)](const AsyncDocBuilder::DocPointer &doc, const QString &body) {
+                builder->deleteLater();
+                // (Renamed since perhaps, or being read again.)
+                const QUrl url = made ? m_models.key(made) : QUrl();
+                if (url.isEmpty()) {
+                    return;
                 }
-                m_pendingLoads.remove(fileUrl);
+                made->setDocument(doc);
+                m_savedMarkdown.insert(url, made->toMarkdown());
+                m_diskBody.insert(url, body);
+                m_pendingLoads.remove(url);
             },
             Qt::SingleShotConnection);
+        builder->loadDocument(fileUrl.toLocalFile());
+    }
+}
+
+void RichDocumentHandler::drop(const QUrl &fileUrl)
+{
+    if (MDTreeModel *model = m_models.take(fileUrl); model && model != m_mdTreeModel) {
+        model->deleteLater();
+    }
+    m_savedMarkdown.remove(fileUrl);
+    m_diskBody.remove(fileUrl);
+    m_pendingLoads.remove(fileUrl);
+    m_recent.removeAll(fileUrl);
+}
+
+void RichDocumentHandler::dropOldNotes()
+{
+    constexpr int always = 3; // going back and forth between some notes, however long they are
+    constexpr int most = 20;
+    constexpr qsizetype mostText = 1'000'000;
+    qsizetype text = 0;
+    int kept = 0;
+    const QList<QUrl> recent = m_recent;
+    for (const QUrl &url : recent) {
+        MDTreeModel *model = m_models.value(url);
+        text += m_savedMarkdown.value(url).size();
+        if (++kept <= always || (kept <= most && text <= mostText) || model == m_mdTreeModel || m_pendingLoads.contains(url)) {
+            continue;
+        }
+        if (model && model->toMarkdown() != m_savedMarkdown.value(url)) {
+            continue; // an edit that could not be saved
+        }
+        drop(url);
     }
 }
 
@@ -210,6 +251,15 @@ void RichDocumentHandler::updateFileUrl(const QUrl &newUrl)
         return;
     }
 
+    if (m_models.value(newUrl) != m_mdTreeModel) {
+        drop(newUrl); // a note that had this name before
+    }
+    if (const qsizetype at = m_recent.indexOf(m_fileUrl); at >= 0) {
+        m_recent[at] = newUrl;
+    }
+    if (m_pendingLoads.remove(m_fileUrl)) {
+        m_pendingLoads.insert(newUrl);
+    }
     if (m_models.contains(m_fileUrl)) {
         MDTreeModel *model = m_models.take(m_fileUrl);
         m_models.insert(newUrl, model);
@@ -352,8 +402,38 @@ int RichDocumentHandler::findText(const QString &searchTerm)
     return m_richSearchMatches.size();
 }
 
+bool RichDocumentHandler::refreshMatches()
+{
+    if (m_richSearchTerm.isEmpty() || !m_mdTreeModel) {
+        return false;
+    }
+    const int index = m_richSearchCurrentMatch;
+    const RichSearchMatch was = m_richSearchMatches.value(index);
+    const qsizetype count = m_richSearchMatches.size();
+    m_mdTreeModel->flushEdits(); // text typed since the last pause is only in the text field yet
+    m_richSearchMatches.clear();
+    TreeItem *root = m_mdTreeModel->rootItem();
+    for (int i = 0; root && i < root->childCount(); ++i) {
+        collectMatches(root->child(i), i, m_richSearchTerm, m_richSearchMatches);
+    }
+    const auto same = std::ranges::find_if(m_richSearchMatches, [&was](const RichSearchMatch &m) {
+        return was.block && m.block == was.block && m.occurrence == was.occurrence && m.tableRow == was.tableRow && m.tableCol == was.tableCol;
+    });
+    const bool found = same != m_richSearchMatches.end();
+    m_richSearchCurrentMatch = found ? int(same - m_richSearchMatches.begin()) : std::min<int>(std::max(index, 0), int(m_richSearchMatches.size()) - 1);
+    if (m_richSearchMatches.size() != count) {
+        Q_EMIT searchMatchCountChanged();
+    }
+    if (m_richSearchMatches.isEmpty()) {
+        m_mdTreeModel->setSearchMatchedBlock(nullptr);
+        Q_EMIT searchCurrentMatchChanged();
+    }
+    return found;
+}
+
 void RichDocumentHandler::findNext()
 {
+    refreshMatches();
     if (m_richSearchMatches.isEmpty()) {
         return;
     }
@@ -365,6 +445,7 @@ void RichDocumentHandler::findNext()
 
 void RichDocumentHandler::findPrevious()
 {
+    refreshMatches();
     if (m_richSearchMatches.isEmpty()) {
         return;
     }
@@ -376,7 +457,13 @@ void RichDocumentHandler::findPrevious()
 
 void RichDocumentHandler::replaceCurrent(const QString &replaceText)
 {
+    const bool same = refreshMatches();
     if (m_richSearchCurrentMatch < 0 || m_richSearchCurrentMatch >= m_richSearchMatches.size()) {
+        return;
+    }
+    if (!same) { // changed or gone since: show the one that is next instead, nothing is replaced unseen
+        updateCurrentMatchNavigation();
+        Q_EMIT searchCurrentMatchChanged();
         return;
     }
     const int current = m_richSearchCurrentMatch;
@@ -397,6 +484,7 @@ void RichDocumentHandler::replaceCurrent(const QString &replaceText)
 
 int RichDocumentHandler::replaceAll(const QString &replaceText)
 {
+    refreshMatches();
     int replaced = 0;
     // One edit per block, with all its matches.
     QList<TreeItem *> blocks;
@@ -535,14 +623,7 @@ void RichDocumentHandler::reloadFiles(const QList<QUrl> &fileUrls)
         if (url == m_fileUrl) {
             current = true;
         }
-        if (MDTreeModel *model = m_models.take(url)) {
-            if (model != m_mdTreeModel) {
-                model->deleteLater();
-            }
-        }
-        m_savedMarkdown.remove(url);
-        m_diskBody.remove(url);
-        m_pendingLoads.remove(url);
+        drop(url);
     }
     if (current) {
         MDTreeModel *old = m_mdTreeModel;

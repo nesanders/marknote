@@ -18,6 +18,7 @@ TransformToBlockquoteCommand::TransformToBlockquoteCommand(TreeItem *block, int 
     m_oldText = block->data().value(u"md"_s).toString();
 
     m_outerBlockquote = TreeItem::createTreeItem(MDOptions::ElementType::Blockquote, block->doc());
+    m_model->own({m_outerBlockquote});
     delete m_outerBlockquote->removeChild(0);
 
     TreeItem *inner = m_outerBlockquote;

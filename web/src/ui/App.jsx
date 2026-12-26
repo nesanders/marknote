@@ -300,28 +300,37 @@ function SettingsDialog({ settings, setSettings, library, account, onClose, onSi
 
 // ---- Main app ------------------------------------------------------------------
 
+/**
+ * Draws again when the library changes. Returns {rev, status}: `rev` counts changes of what is
+ * in it. Whether it is online or busy is counted apart: what loads something when the library
+ * changes makes it busy, and would go round in circles.
+ */
 function useLibraryRevision(library) {
     const [rev, setRev] = useState(0);
+    const [status, setStatus] = useState(0);
     useEffect(() => {
         if (!library) return undefined;
         const bump = () => setRev((r) => r + 1);
-        for (const ev of ['notebooks', 'tree', 'status', 'vault']) library.addEventListener(ev, bump);
+        const tell = () => setStatus((r) => r + 1);
+        const events = [['notebooks', bump], ['tree', bump], ['vault', bump], ['status', tell]];
+        for (const [ev, on] of events) library.addEventListener(ev, on);
         return () => {
-            for (const ev of ['notebooks', 'tree', 'status', 'vault']) library.removeEventListener(ev, bump);
+            for (const [ev, on] of events) library.removeEventListener(ev, on);
         };
     }, [library]);
-    return rev;
+    return { rev, status };
 }
 
 const LOOK_EVERY = 120000; // ms between looks for changes made elsewhere
 
 function Workspace({ library, settings, setSettings, account, onSignOut }) {
-    const rev = useLibraryRevision(library);
+    const { rev, status: statusRev } = useLibraryRevision(library);
     const wide = useWide();
     const [screen, setScreen] = useState('notebooks'); // narrow layout: notebooks | tree | note
     const [notebook, setNotebook] = useState(null);
     const [noteId, setNoteId] = useState(null);
     const openId = useRef(null);
+    const idTried = useRef(new Set()); // notes given an id here
     const viewKeys = useRef(new Map()); // a note made offline keeps its open view (caret, undo) once it is uploaded
     openId.current = noteId;
     const [link, setLink] = useState(INCOMING_LINK); // a note link still to open
@@ -378,7 +387,8 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         addEventListener('focus', focused);
         const looking = setInterval(look(LOOK_EVERY), LOOK_EVERY / 4);
         addEventListener('online', online);
-        addEventListener('offline', () => library.setOnline(false));
+        const offline = () => library.setOnline(false);
+        addEventListener('offline', offline);
         library.countPending();
         return () => {
             removeEventListener('popstate', pop);
@@ -386,6 +396,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             library.removeEventListener('conflicts', conflicts);
             library.removeEventListener('replaced', replaced);
             removeEventListener('online', online);
+            removeEventListener('offline', offline);
             document.removeEventListener('visibilitychange', shown);
             removeEventListener('focus', focused);
             clearInterval(looking);
@@ -553,8 +564,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         // Only on text known to be Drive's current version: writing to a stale
         // cached copy (offline, or before the refresh is done) makes a conflict copy.
         if (!library.isCurrent(note.id)) return;
+        if (idTried.current.has(note.id)) return; // (once: one that fails is not tried again and again)
+        idTried.current.add(note.id);
         library.editFrontMatter(note.id, (raw) => raw).catch(() => {});
-    }, [noteId, rev]);
+    }, [noteId, rev, statusRev]);
 
     // The notes opened last, for Quick open.
     useEffect(() => {
@@ -623,10 +636,10 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
         go('note');
     };
 
-    const visible = useMemo(() => library.filter({ text: filterText, tags: filterTags, any: settings.tagAny, contents: settings.searchContents }),
+    const visible = useMemo(() => library.withIndex(() => library.filter({ text: filterText, tags: filterTags, any: settings.tagAny, contents: settings.searchContents })),
         [rev, filterText, filterTags.join('\n'), settings.tagAny, settings.searchContents]);
     const tags = useMemo(() => library.tagCounts(), [rev]);
-    const counts = useMemo(() => {
+    const counts = useMemo(() => library.withIndex(() => {
         let folders = 0;
         let notes = 0;
         const hiddenInbox = library.hiddenInboxId(); // an empty Inbox is not counted (docs/todo.md)
@@ -637,7 +650,7 @@ function Workspace({ library, settings, setSettings, account, onSignOut }) {
             else ++notes;
         }
         return { folders, notes };
-    }, [rev, visible]);
+    }), [rev, visible]);
 
     // Encrypted notebooks lock themselves after a while without use.
     useEffect(() => {

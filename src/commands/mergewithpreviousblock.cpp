@@ -26,6 +26,7 @@ MergeWithPreviousBlockCommand::MergeWithPreviousBlockCommand(TreeItem *block, co
     if (m_newBlocks.empty()) {
         m_newBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }
+    m_model->own(m_newBlocks);
 }
 
 MergeWithPreviousBlockCommand::~MergeWithPreviousBlockCommand()

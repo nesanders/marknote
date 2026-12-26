@@ -401,6 +401,8 @@ Item {
         function onHasSelectionChanged() {
             if (!richDocumentHandler.treeModel.hasSelection) {
                 root.selectionPress = Qt.point(-1, -1);
+            } else {
+                typeAhead.giveUp(); // no caret comes now (the copies of several blocks are selected): keys are for the selection
             }
         }
     }

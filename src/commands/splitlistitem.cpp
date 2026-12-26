@@ -30,6 +30,7 @@ SplitListItemCommand::SplitListItemCommand(TreeItem *block, const QString &text,
     m_leftBlocks = TreeItem::fromMarkdown(TreeItem::withoutIndent(leftText), block->doc());
     m_rightBlocks = TreeItem::fromMarkdown(TreeItem::withoutIndent(rightText), block->doc());
 
+    m_model->own(m_leftBlocks + m_rightBlocks);
     m_ownsNewBlocks = true;
 }
 
@@ -81,6 +82,7 @@ void SplitListItemCommand::redo()
         }
 
         m_removedList->insertChildren(0, m_rightBlocks);
+        m_model->own({m_removedList});
     }
 
     m_model->insertItem(m_parent->parent(), m_parent->row() + 1, m_removedList);

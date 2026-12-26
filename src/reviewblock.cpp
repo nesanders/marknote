@@ -559,7 +559,7 @@ QList<Line> lines(const QString &text)
     int at = 0;
     for (const QString &raw : text.split(u'\n')) {
         const QString line = raw.endsWith(u'\r') ? raw.chopped(1) : raw;
-        const auto f = fenceRe.match(line);
+        const auto f = line.contains(u"```"_s) || line.contains(u"~~~"_s) ? fenceRe.match(line) : QRegularExpressionMatch();
         bool code = false;
         if (inFence) {
             code = true;
@@ -581,6 +581,9 @@ QList<Line> lines(const QString &text)
 QList<Mark> parseMarks(const QString &text)
 {
     QList<Mark> out;
+    if (!text.contains(u'{')) {
+        return out; // (most notes: this is looked for after every edit)
+    }
     for (const Line &l : lines(text)) {
         if (l.code || !l.text.contains(u'{')) {
             continue;
@@ -631,6 +634,9 @@ QString plain(const QString &text)
 
 Data readData(const QString &text)
 {
+    if (!text.contains(u"marknote-review"_s)) {
+        return {};
+    }
     const QList<Line> ls = lines(text);
     int last = int(ls.size()) - 1;
     while (last >= 0 && ls.at(last).text.trimmed().isEmpty()) {

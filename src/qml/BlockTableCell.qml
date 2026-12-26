@@ -12,8 +12,8 @@ import org.kde.marknote
 Item {
     id: root
 
-    implicitHeight: editing ? textEdit.implicitHeight : textView.implicitHeight
-    implicitWidth: editing ? textEdit.implicitWidth : textView.implicitWidth
+    implicitHeight: editing && field ? field.implicitHeight : textView.implicitHeight
+    implicitWidth: editing && field ? field.implicitWidth : textView.implicitWidth
 
     required property var block
     required property var html
@@ -28,6 +28,10 @@ Item {
     property string fontFamily: Config.editorFont.family
 
     property bool editing: false
+    /// The field to edit it in: made when it is first edited (a table has many cells, and one is edited at a time).
+    readonly property var field: fieldLoader.item
+    property bool fieldMade: false
+    onEditingChanged: if (editing) fieldMade = true
     property bool bold: false // the header row
     property int wrapMode: TextEdit.Wrap
 
@@ -45,13 +49,13 @@ Item {
     }
 
     function flushTimer() {
-        if (editTimer.running) {
+        if (editTimer.running && field) {
             editTimer.stop();
-            if (lastSavedText !== textEdit.text) {
-                CommandManager.editTableCellText(root.block, root.rowIndex, root.columnIndex, lastSavedText, textEdit.text, lastSavedCursorPos, textEdit.cursorPosition);
+            if (lastSavedText !== field.text) {
+                CommandManager.editTableCellText(root.block, root.rowIndex, root.columnIndex, lastSavedText, field.text, lastSavedCursorPos, field.cursorPosition);
             }
-            lastSavedText = textEdit.text;
-            lastSavedCursorPos = textEdit.cursorPosition;
+            lastSavedText = field.text;
+            lastSavedCursorPos = field.cursorPosition;
         }
     }
 
@@ -60,12 +64,12 @@ Item {
 
         interval: 500
         onTriggered: {
-            if (lastSavedText !== textEdit.text) {
-                CommandManager.editTableCellText(root.block, root.rowIndex, root.columnIndex, lastSavedText, textEdit.text, lastSavedCursorPos, textEdit.cursorPosition);
+            if (lastSavedText !== field.text) {
+                CommandManager.editTableCellText(root.block, root.rowIndex, root.columnIndex, lastSavedText, field.text, lastSavedCursorPos, field.cursorPosition);
             }
 
-            lastSavedText = textEdit.text;
-            lastSavedCursorPos = textEdit.cursorPosition;
+            lastSavedText = field.text;
+            lastSavedCursorPos = field.cursorPosition;
         }
     }
 
@@ -159,291 +163,296 @@ Item {
         }
     }
 
-    TextArea {
-        id: textEdit
-
-        DragOutOfText {}
-        text: root.md
-        readOnly: EditorActions.viewing
+    Loader {
+        id: fieldLoader
         anchors.fill: parent
-        visible: root.editing
-        wrapMode: root.wrapMode
-        background: null
-        padding: root.padding
-        font.pointSize: root.fontSize
-        font.family: root.fontFamily
-        color: root.color
-        selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
-        MouseArea {
+        active: root.fieldMade
+        sourceComponent: TextArea {
+            id: textEdit
+
+            DragOutOfText {}
+            text: root.md
+            readOnly: EditorActions.viewing
             anchors.fill: parent
-            acceptedButtons: Qt.RightButton
-            cursorShape: Qt.IBeamCursor
-            onClicked: (mouse) => {
-                // A misspelled word there: Add to Dictionary / Ignore in the menu.
-                EditorActions.spellTarget = null;
-                if (Config.checkSpelling) {
-                    const w = SpellChecker.wordAt(textEdit.text, textEdit.positionAt(mouse.x, mouse.y));
-                    if (w.word && w.misspelled) {
-                        EditorActions.spellTarget = { block: root.block, start: w.start, end: w.end, word: w.word, suggestions: [], noReplace: true };
+            visible: root.editing
+            wrapMode: root.wrapMode
+            background: null
+            padding: root.padding
+            font.pointSize: root.fontSize
+            font.family: root.fontFamily
+            color: root.color
+            selectionColor: Kirigami.ColorUtils.tintWithAlpha(EditorActions.accent, Kirigami.Theme.backgroundColor, 0.4)
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                cursorShape: Qt.IBeamCursor
+                onClicked: (mouse) => {
+                    // A misspelled word there: Add to Dictionary / Ignore in the menu.
+                    EditorActions.spellTarget = null;
+                    if (Config.checkSpelling) {
+                        const w = SpellChecker.wordAt(textEdit.text, textEdit.positionAt(mouse.x, mouse.y));
+                        if (w.word && w.misspelled) {
+                            EditorActions.spellTarget = { block: root.block, start: w.start, end: w.end, word: w.word, suggestions: [], noReplace: true };
+                        }
                     }
-                }
-                let p = root;
-                while (p) {
-                    if (p.openContextMenu) {
-                        p.openContextMenu(textEdit, mouse.x, mouse.y);
-                        break;
-                    }
-                    p = p.parent;
-                }
-            }
-        }
-
-        // Misspelled words underlined (the "Check spelling" setting). Only
-        // in the block being edited: a Shape in every block makes each move
-        // of a block notify everything inside it, which made long lists
-        // take minutes to show.
-        Loader {
-            active: Config.checkSpelling && root.editing
-            sourceComponent: SpellUnderlines {
-                target: textEdit
-                active: true
-            }
-        }
-
-        // Review markers and the tags of colors are hidden here too.
-        HiddenSyntax {
-            id: hiddenSyntax
-            field: textEdit
-        }
-        /// Colors what is selected, or the word at the caret (BlockView.colorText).
-        function colorText(look: var): void {
-            const now = ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
-            const r = ColorHelper.paint(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, ColorHelper.choose(look, now));
-            if (r.text !== textEdit.text) {
-                flushTimer();
-                textEdit.text = r.text;
-                textEdit.select(r.from, r.to);
-                flushTimer();
-            }
-        }
-        function lookNow(): var {
-            return ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
-        }
-
-        property bool isProgrammaticUpdate: false
-
-        function flushTimer() {
-            root.flushTimer();
-        }
-
-        onTextChanged: {
-            if (isProgrammaticUpdate) return;
-            if (textEdit.activeFocus && textEdit.text !== lastSavedText && !lastSavedTextParsed) {
-                editTimer.restart();
-            }
-            lastSavedTextParsed = false;
-        }
-
-        Keys.onShortcutOverride: (event) => {
-            if (event.key === Qt.Key_Escape) {
-                event.accepted = true;
-            }
-        }
-
-        onPressed: EditorActions.caretX = -1
-        onCursorPositionChanged: {
-            if (textEdit.activeFocus && root.focused()) {
-                root.model.setFocusedBlockToTable(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
-            }
-        }
-        /// The focus went to nothing in particular (the window lost it, or an item around took it): back here.
-        function regainFocus(): void {
-            if (typeof root === "undefined" || !root) {
-                return; // (this field is going)
-            }
-            if (root.editing && !root.gone() && textEdit.Window.active && !textEdit.activeFocus && root.focused()) {
-                textEdit.forceActiveFocus();
-            }
-        }
-
-        /// Suggesting mode: the edit "replace [from, to) with insert" becomes suggestions, as in text (BlockText.suggestReplace).
-        function suggestReplace(from: int, to: int, insert: string, forward: bool): void {
-            const r = ReviewHelper.suggestInBlock(textEdit.text, root.model.reviewData(), from, to, insert, forward);
-            if (!r.ok) {
-                return;
-            }
-            textEdit.text = r.text;
-            textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
-            if (r.newId.length > 0) {
-                root.model.addPendingSuggestion(r.newId, r.author, r.time);
-            }
-        }
-        /// The keys suggesting mode takes over; true when handled.
-        function handleSuggesting(event): bool {
-            if (!EditorActions.suggesting) {
-                return false;
-            }
-            const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
-            const a = textEdit.selectionStart;
-            const b = textEdit.selectionEnd;
-            const pos = textEdit.cursorPosition;
-            if (event.matches(StandardKey.Paste)) {
-                const text = ReviewHelper.clipboardText().replace(/\s*\n\s*/g, " ");
-                if (text.length > 0) suggestReplace(a, b, text, false);
-                return true;
-            }
-            if (event.matches(StandardKey.Cut)) {
-                textEdit.copy();
-                if (a !== b) suggestReplace(a, b, "", false);
-                return true;
-            }
-            if (event.key === Qt.Key_Backspace) {
-                const word = /\S*\s*$/.exec(textEdit.text.slice(0, pos))[0].length;
-                if (a !== b) suggestReplace(a, b, "", false);
-                else if (pos > 0) suggestReplace(ctrl ? pos - Math.max(1, word) : pos - 1, pos, "", false);
-                return true;
-            }
-            if (event.key === Qt.Key_Delete) {
-                const word = /^\s*\S*/.exec(textEdit.text.slice(pos))[0].length;
-                if (a !== b) suggestReplace(a, b, "", true);
-                else if (pos < textEdit.length) suggestReplace(pos, ctrl ? pos + Math.max(1, word) : pos + 1, "", true);
-                return true;
-            }
-            if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
-                suggestReplace(a, b, event.text, false);
-                return true;
-            }
-            return false;
-        }
-
-        Keys.onPressed: (event) => {
-            EditorActions.noteKey(event);
-            if (EditorActions.handleKeyEvent(event)) {
-                return;
-            }
-            if (!editTimer.running) {
-                root.lastSavedCursorPos = textEdit.cursorPosition; // where undoing the next edit puts the caret
-            }
-
-            if (event.key === Qt.Key_Escape) {
-                model.clearFocus();
-                model.clearSelection();
-                textEdit.focus = false;
-                event.accepted = true;
-                return;
-            }
-
-            if (textEdit.handleSuggesting(event) || hiddenSyntax.handle(event, !EditorActions.suggesting && !EditorActions.viewing)) {
-                event.accepted = true;
-                return;
-            }
-
-            if (event.matches(StandardKey.SelectAll)) {
-                if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
-                    event.accepted = true;
-                    EditorActions.viewOf(root)?.selectAllBlocks(false);
-                    return;
-                }
-            }
-
-            if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
-                flushTimer();
-                if (event.modifiers & Qt.ShiftModifier) {
-                    CommandManager.redo();
-                } else {
-                    CommandManager.undo();
-                }
-                event.accepted = true;
-                return;
-            }
-
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                if (event.modifiers & Qt.ShiftModifier) {
-                    event.accepted = true; // (a cell is one line in Markdown)
-                    return;
-                }
-
-                flushTimer();
-                CommandManager.moveToBottomTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition, true);
-                event.accepted = true;
-                return;
-            }
-
-            // Tab and Shift+Tab: the next cell and the one before.
-            if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-                flushTimer();
-                if (event.key === Qt.Key_Tab) {
-                    CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
-                } else {
-                    CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
-                }
-                event.accepted = true;
-                return;
-            }
-
-            // Shift+Up from the first line of a cell, Shift+Down from the last: whole blocks (BlockView.extendBlockSelection).
-            if ((event.modifiers & Qt.ShiftModifier) && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
-                    && ((event.key === Qt.Key_Up && EditorActions.onFirstLine(textEdit)) || (event.key === Qt.Key_Down && EditorActions.onLastLine(textEdit)))) {
-                for (let p = root; p; p = p.parent) {
-                    if (p.extendBlockSelection) {
-                        flushTimer();
-                        p.extendBlockSelection(root.block, textEdit.cursorPosition, event.key === Qt.Key_Up ? -1 : 1);
-                        event.accepted = true;
-                        return;
-                    }
-                }
-            }
-
-            // (With Shift or Ctrl the caret moves, or selects, in the cell.)
-            if (textEdit.selectedText || (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))) {
-                return;
-            }
-
-            if (event.key === Qt.Key_Left && (textEdit.cursorPosition === 0 || (hiddenSyntax.any && hiddenSyntax.atEdge(false)))) {
-                CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Right && (textEdit.cursorPosition === textEdit.text.length || (hiddenSyntax.any && hiddenSyntax.atEdge(true)))) {
-                CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
-                event.accepted = true;
-            } else if (event.key === Qt.Key_Up) {
-                if (EditorActions.onFirstLine(textEdit)) {
-                    CommandManager.moveToTopTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
-                    event.accepted = true;
-                }
-            } else if (event.key === Qt.Key_Down) {
-                if (EditorActions.onLastLine(textEdit)) {
-                    CommandManager.moveToBottomTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
-                    event.accepted = true;
-                }
-            }
-        }
-
-        onActiveFocusChanged: {
-            if (!activeFocus) {
-                if (model.focusedBlock() === root.block && model.focusedTableRow() === root.rowIndex && model.focusedTableColumn() === root.columnIndex) {
-                    let activeItem = textEdit.Window.activeFocusItem;
-                    let isFallback = !activeItem;
-                    let p = root.parent;
-                    while (p && !isFallback) {
-                        if (activeItem === p) isFallback = true;
+                    let p = root;
+                    while (p) {
+                        if (p.openContextMenu) {
+                            p.openContextMenu(textEdit, mouse.x, mouse.y);
+                            break;
+                        }
                         p = p.parent;
                     }
+                }
+            }
 
-                    if (!isFallback) {
-                        model.setFocusedBlock(null, -1);
-                    } else {
-                        // (A function of the field: not called when it is gone by then.)
-                        Qt.callLater(textEdit.regainFocus);
+            // Misspelled words underlined (the "Check spelling" setting). Only
+            // in the block being edited: a Shape in every block makes each move
+            // of a block notify everything inside it, which made long lists
+            // take minutes to show.
+            Loader {
+                active: Config.checkSpelling && root.editing
+                sourceComponent: SpellUnderlines {
+                    target: textEdit
+                    active: true
+                }
+            }
+
+            // Review markers and the tags of colors are hidden here too.
+            HiddenSyntax {
+                id: hiddenSyntax
+                field: textEdit
+            }
+            /// Colors what is selected, or the word at the caret (BlockView.colorText).
+            function colorText(look: var): void {
+                const now = ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+                const r = ColorHelper.paint(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd, ColorHelper.choose(look, now));
+                if (r.text !== textEdit.text) {
+                    flushTimer();
+                    textEdit.text = r.text;
+                    textEdit.select(r.from, r.to);
+                    flushTimer();
+                }
+            }
+            function lookNow(): var {
+                return ColorHelper.lookOf(textEdit.text, textEdit.selectionStart, textEdit.selectionEnd);
+            }
+
+            property bool isProgrammaticUpdate: false
+
+            function flushTimer() {
+                root.flushTimer();
+            }
+
+            onTextChanged: {
+                if (isProgrammaticUpdate) return;
+                if (textEdit.activeFocus && textEdit.text !== lastSavedText && !lastSavedTextParsed) {
+                    editTimer.restart();
+                }
+                lastSavedTextParsed = false;
+            }
+
+            Keys.onShortcutOverride: (event) => {
+                if (event.key === Qt.Key_Escape) {
+                    event.accepted = true;
+                }
+            }
+
+            onPressed: EditorActions.caretX = -1
+            onCursorPositionChanged: {
+                if (textEdit.activeFocus && root.focused()) {
+                    root.model.setFocusedBlockToTable(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+                }
+            }
+            /// The focus went to nothing in particular (the window lost it, or an item around took it): back here.
+            function regainFocus(): void {
+                if (typeof root === "undefined" || !root) {
+                    return; // (this field is going)
+                }
+                if (root.editing && !root.gone() && textEdit.Window.active && !textEdit.activeFocus && root.focused()) {
+                    textEdit.forceActiveFocus();
+                }
+            }
+
+            /// Suggesting mode: the edit "replace [from, to) with insert" becomes suggestions, as in text (BlockText.suggestReplace).
+            function suggestReplace(from: int, to: int, insert: string, forward: bool): void {
+                const r = ReviewHelper.suggestInBlock(textEdit.text, root.model.reviewData(), from, to, insert, forward);
+                if (!r.ok) {
+                    return;
+                }
+                textEdit.text = r.text;
+                textEdit.cursorPosition = Math.min(r.cursor, textEdit.length);
+                if (r.newId.length > 0) {
+                    root.model.addPendingSuggestion(r.newId, r.author, r.time);
+                }
+            }
+            /// The keys suggesting mode takes over; true when handled.
+            function handleSuggesting(event): bool {
+                if (!EditorActions.suggesting) {
+                    return false;
+                }
+                const ctrl = (event.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0;
+                const a = textEdit.selectionStart;
+                const b = textEdit.selectionEnd;
+                const pos = textEdit.cursorPosition;
+                if (event.matches(StandardKey.Paste)) {
+                    const text = ReviewHelper.clipboardText().replace(/\s*\n\s*/g, " ");
+                    if (text.length > 0) suggestReplace(a, b, text, false);
+                    return true;
+                }
+                if (event.matches(StandardKey.Cut)) {
+                    textEdit.copy();
+                    if (a !== b) suggestReplace(a, b, "", false);
+                    return true;
+                }
+                if (event.key === Qt.Key_Backspace) {
+                    const word = /\S*\s*$/.exec(textEdit.text.slice(0, pos))[0].length;
+                    if (a !== b) suggestReplace(a, b, "", false);
+                    else if (pos > 0) suggestReplace(ctrl ? pos - Math.max(1, word) : pos - 1, pos, "", false);
+                    return true;
+                }
+                if (event.key === Qt.Key_Delete) {
+                    const word = /^\s*\S*/.exec(textEdit.text.slice(pos))[0].length;
+                    if (a !== b) suggestReplace(a, b, "", true);
+                    else if (pos < textEdit.length) suggestReplace(pos, ctrl ? pos + Math.max(1, word) : pos + 1, "", true);
+                    return true;
+                }
+                if (!ctrl && !(event.modifiers & Qt.AltModifier) && event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+                    suggestReplace(a, b, event.text, false);
+                    return true;
+                }
+                return false;
+            }
+
+            Keys.onPressed: (event) => {
+                EditorActions.noteKey(event);
+                if (EditorActions.handleKeyEvent(event)) {
+                    return;
+                }
+                if (!editTimer.running) {
+                    root.lastSavedCursorPos = textEdit.cursorPosition; // where undoing the next edit puts the caret
+                }
+
+                if (event.key === Qt.Key_Escape) {
+                    model.clearFocus();
+                    model.clearSelection();
+                    textEdit.focus = false;
+                    event.accepted = true;
+                    return;
+                }
+
+                if (textEdit.handleSuggesting(event) || hiddenSyntax.handle(event, !EditorActions.suggesting && !EditorActions.viewing)) {
+                    event.accepted = true;
+                    return;
+                }
+
+                if (event.matches(StandardKey.SelectAll)) {
+                    if (textEdit.text.length === 0 || textEdit.selectedText.length === textEdit.text.length) {
+                        event.accepted = true;
+                        EditorActions.viewOf(root)?.selectAllBlocks(false);
                         return;
                     }
                 }
 
-                flushTimer();
-                root.editing = false;
-            } else {
-                lastSavedText = textEdit.text;
-                lastSavedCursorPos = textEdit.cursorPosition;
-                model.setFocusedBlockToTable(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+                if (event.key === Qt.Key_Z && (event.modifiers & Qt.ControlModifier)) {
+                    flushTimer();
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        CommandManager.redo();
+                    } else {
+                        CommandManager.undo();
+                    }
+                    event.accepted = true;
+                    return;
+                }
+
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        event.accepted = true; // (a cell is one line in Markdown)
+                        return;
+                    }
+
+                    flushTimer();
+                    CommandManager.moveToBottomTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition, true);
+                    event.accepted = true;
+                    return;
+                }
+
+                // Tab and Shift+Tab: the next cell and the one before.
+                if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    flushTimer();
+                    if (event.key === Qt.Key_Tab) {
+                        CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
+                    } else {
+                        CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
+                    }
+                    event.accepted = true;
+                    return;
+                }
+
+                // Shift+Up from the first line of a cell, Shift+Down from the last: whole blocks (BlockView.extendBlockSelection).
+                if ((event.modifiers & Qt.ShiftModifier) && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+                        && ((event.key === Qt.Key_Up && EditorActions.onFirstLine(textEdit)) || (event.key === Qt.Key_Down && EditorActions.onLastLine(textEdit)))) {
+                    for (let p = root; p; p = p.parent) {
+                        if (p.extendBlockSelection) {
+                            flushTimer();
+                            p.extendBlockSelection(root.block, textEdit.cursorPosition, event.key === Qt.Key_Up ? -1 : 1);
+                            event.accepted = true;
+                            return;
+                        }
+                    }
+                }
+
+                // (With Shift or Ctrl the caret moves, or selects, in the cell.)
+                if (textEdit.selectedText || (event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))) {
+                    return;
+                }
+
+                if (event.key === Qt.Key_Left && (textEdit.cursorPosition === 0 || (hiddenSyntax.any && hiddenSyntax.atEdge(false)))) {
+                    CommandManager.moveToLeftTableCell(root.block, root.rowIndex, root.columnIndex);
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Right && (textEdit.cursorPosition === textEdit.text.length || (hiddenSyntax.any && hiddenSyntax.atEdge(true)))) {
+                    CommandManager.moveToRightTableCell(root.block, root.rowIndex, root.columnIndex);
+                    event.accepted = true;
+                } else if (event.key === Qt.Key_Up) {
+                    if (EditorActions.onFirstLine(textEdit)) {
+                        CommandManager.moveToTopTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+                        event.accepted = true;
+                    }
+                } else if (event.key === Qt.Key_Down) {
+                    if (EditorActions.onLastLine(textEdit)) {
+                        CommandManager.moveToBottomTableCell(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+                        event.accepted = true;
+                    }
+                }
+            }
+
+            onActiveFocusChanged: {
+                if (!activeFocus) {
+                    if (model.focusedBlock() === root.block && model.focusedTableRow() === root.rowIndex && model.focusedTableColumn() === root.columnIndex) {
+                        let activeItem = textEdit.Window.activeFocusItem;
+                        let isFallback = !activeItem;
+                        let p = root.parent;
+                        while (p && !isFallback) {
+                            if (activeItem === p) isFallback = true;
+                            p = p.parent;
+                        }
+
+                        if (!isFallback) {
+                            model.setFocusedBlock(null, -1);
+                        } else {
+                            // (A function of the field: not called when it is gone by then.)
+                            Qt.callLater(textEdit.regainFocus);
+                            return;
+                        }
+                    }
+
+                    flushTimer();
+                    root.editing = false;
+                } else {
+                    lastSavedText = textEdit.text;
+                    lastSavedCursorPos = textEdit.cursorPosition;
+                    model.setFocusedBlockToTable(root.block, root.rowIndex, root.columnIndex, textEdit.cursorPosition);
+                }
             }
         }
     }
@@ -460,10 +469,10 @@ Item {
                 root.editing = true;
 
                 if (cursorPosition >= 0) {
-                    textEdit.cursorPosition = Math.min(cursorPosition, textEdit.length);
+                    root.field.cursorPosition = Math.min(cursorPosition, root.field.length);
                 }
 
-                textEdit.forceActiveFocus();
+                root.field.forceActiveFocus();
             }
         }
     }
@@ -475,8 +484,8 @@ Item {
             }
             if (root.focused()) {
                 root.editing = true;
-                textEdit.cursorPosition = Math.min(model.focusedBlockCursorPos(), textEdit.length);
-                textEdit.forceActiveFocus();
+                root.field.cursorPosition = Math.min(model.focusedBlockCursorPos(), root.field.length);
+                root.field.forceActiveFocus();
             }
         })
     }
@@ -486,10 +495,10 @@ Item {
 
         function onMdChanged() {
             root.lastSavedText = root.md;
-            if (textEdit.text !== root.md) {
-                textEdit.isProgrammaticUpdate = true;
-                textEdit.text = root.md;
-                textEdit.isProgrammaticUpdate = false;
+            if (root.field && root.field.text !== root.md) {
+                root.field.isProgrammaticUpdate = true;
+                root.field.text = root.md;
+                root.field.isProgrammaticUpdate = false;
             }
         }
     }

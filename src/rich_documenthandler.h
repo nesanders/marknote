@@ -12,6 +12,7 @@ class CommandManager;
 #include <QPointer>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 
 class RichDocumentHandler : public DocumentHandler
 {
@@ -85,7 +86,7 @@ private:
     QPointer<CommandManager> m_commands;
 
     struct RichSearchMatch {
-        TreeItem *block = nullptr;
+        QPointer<TreeItem> block; ///< (gone when the note was read again meanwhile)
         int topLevelBlockIndex = -1;
         int startPos = 0;
         int length = 0;
@@ -96,8 +97,17 @@ private:
 
     void collectMatches(TreeItem *item, int topLevelIndex, const QString &searchTerm, QList<RichSearchMatch> &matches);
     void updateCurrentMatchNavigation();
+    /// The matches again when the note may have changed since they were looked for. False when the
+    /// current one is gone (another one, near it, is current then).
+    bool refreshMatches();
+    /// Forgets what is kept of one note (not of the open one).
+    void drop(const QUrl &fileUrl);
+    /// Notes opened long ago go from memory, once saved: a session can go through a whole notebook.
+    Q_INVOKABLE void dropOldNotes();
 
     QHash<QUrl, MDTreeModel *> m_models;
+    QList<QUrl> m_recent; ///< the notes opened, the last one first
+    QTimer m_dropTimer;
     QSet<QUrl> m_pendingLoads;
     QHash<QUrl, QString> m_savedMarkdown;
     QHash<QUrl, QString> m_diskBody; ///< the note's text as its file has it, when last read or written

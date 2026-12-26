@@ -91,9 +91,9 @@ BlockTemplate {
             id: scrollView
 
             implicitWidth: parent.width
-            implicitHeight: tableWrapper.implicitHeight + (ScrollBar.horizontal.visible ? ScrollBar.horizontal.height : 0)
+            implicitHeight: tableWrapper.implicitHeight + table.missingHeight + (ScrollBar.horizontal.visible ? ScrollBar.horizontal.height : 0)
             contentWidth: tableWrapper.implicitWidth
-            contentHeight: tableWrapper.implicitHeight
+            contentHeight: tableWrapper.implicitHeight + table.missingHeight
             flickableDirection: Flickable.HorizontalFlick
             clip: true
 
@@ -127,10 +127,33 @@ BlockTemplate {
                     columnSpacing: 0
                     rowSpacing: 0
 
+                    // A long table: its first rows at once, the others a few at a time, in between what
+                    // else there is to do (all of them took seconds). The cells stay when others come or go.
+                    readonly property int cellCount: blockData.rowCount * blockData.columnCount
+                    readonly property real missingHeight: cellModel.count > 0 && cellModel.count < cellCount ? implicitHeight * (cellCount / cellModel.count - 1) : 0
+                    function fill(most: int): void {
+                        const missing = table.cellCount - cellModel.count;
+                        if (missing < 0) {
+                            cellModel.remove(table.cellCount, -missing);
+                        } else if (missing > 0) {
+                            cellModel.append(Array.from({ length: Math.min(missing, most) }, () => ({ made: true })));
+                        }
+                        filling.running = cellModel.count < table.cellCount;
+                    }
+                    onCellCountChanged: fill(200)
+                    Timer {
+                        id: filling
+                        interval: 10
+                        repeat: true
+                        onTriggered: table.fill(40)
+                    }
+
                     Repeater {
                         id: cellRepeater
 
-                        model: blockData.rowCount * blockData.columnCount
+                        model: ListModel {
+                            id: cellModel
+                        }
 
                         delegate: Item {
                             id: delegateItem
@@ -156,8 +179,8 @@ BlockTemplate {
                                 id: cell
 
                                 wrapMode: TextEdit.NoWrap
-                                html: blockData.htmlData[rowIndex][columnIndex]
-                                md: blockData.mdData[rowIndex][columnIndex]
+                                html: blockData.htmlData[rowIndex]?.[columnIndex] ?? ""
+                                md: blockData.mdData[rowIndex]?.[columnIndex] ?? ""
                                 block: root.block
                                 model: root.delegateModel.model
                                 rowIndex: delegateItem.rowIndex

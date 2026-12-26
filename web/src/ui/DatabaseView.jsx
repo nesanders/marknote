@@ -95,7 +95,7 @@ function Cell({ db, col, k, row, line, onOp }) {
                 commit(e.target.value);
             }} />;
     case 'number':
-        return <input type="text" inputMode="decimal" class="db-input db-number" data-key={key} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
+        return <input type="text" inputMode="decimal" class="db-input db-number" data-key={key} data-saved={value} value={value} aria-label={col.name} onBlur={blur} onKeyDown={enter} />;
     default:
         return <TextCell key={key} k={key} value={value} label={col.name} blur={blur} enter={enter} />;
     }
@@ -127,7 +127,7 @@ function TextCell({ k, value, label, blur, enter }) {
                 ref={shown} dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(value) }} />
         );
     }
-    return <input type="text" class="db-input" data-key={k} value={value} aria-label={label} autoFocus={editing}
+    return <input type="text" class="db-input" data-key={k} data-saved={value} value={value} aria-label={label} autoFocus={editing}
         onBlur={(e) => {
             blur(e);
             setEditing(false);

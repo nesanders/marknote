@@ -23,6 +23,21 @@ class DatabaseWidget extends WidgetType {
     toDOM(view) {
         const el = document.createElement('div');
         el.className = 'cm-db';
+        this.show(el, view);
+        return el;
+    }
+    // After an edit the same table shows the new text: the cell being edited keeps the caret, and
+    // only what changed is drawn again.
+    updateDOM(el, view) {
+        const cell = el.contains(document.activeElement) ? document.activeElement : null;
+        const { saved } = cell?.dataset ?? {};
+        const typed = saved !== undefined && cell.value !== saved ? cell.value : null;
+        this.show(el, view);
+        // A change from elsewhere, while something is typed that is not in the note yet.
+        if (typed !== null && cell === document.activeElement && cell.dataset.saved === saved) cell.value = typed;
+        return true;
+    }
+    show(el, view) {
         const onOp = (op) => {
             // The block's line now (the note may have changed above it).
             const line = view.state.doc.lineAt(view.posAtDOM(el)).number - 1;
@@ -30,7 +45,6 @@ class DatabaseWidget extends WidgetType {
             if (body !== null) dispatchBody(view, body);
         };
         render(<DatabaseView markdown={this.markdown} line={this.line} onOp={onOp} />, el);
-        return el;
     }
     destroy(el) {
         render(null, el);

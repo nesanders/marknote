@@ -17,6 +17,7 @@ ParseBlockCommand::ParseBlockCommand(TreeItem *block, const QString &text, MDTre
     if (m_newBlocks.empty()) {
         m_newBlocks.append(TreeItem::createTreeItem(MDOptions::ElementType::Paragraph, block->doc()));
     }
+    m_model->own(m_newBlocks);
     const auto type = block->type();
     m_inPlace = m_newBlocks.size() == 1 && m_newBlocks.first()->type() == type
         && (type == MDOptions::ElementType::Paragraph || type == MDOptions::ElementType::Heading);

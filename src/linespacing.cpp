@@ -70,12 +70,20 @@ void LineSpacing::apply()
     format.setLineHeight(m_percent, QTextBlockFormat::ProportionalHeight);
     format.setLeftMargin(m_hang);
     format.setTextIndent(-m_hang);
+    QTextCursor all;
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
         const QTextBlockFormat now = block.blockFormat();
         const qreal height = now.lineHeightType() == QTextBlockFormat::SingleHeight ? 100 : now.lineHeight();
         if (height != m_percent || now.leftMargin() != m_hang) {
+            if (all.isNull()) { // laid out once, not after each line (code can have thousands)
+                all = QTextCursor(document);
+                all.beginEditBlock();
+            }
             QTextCursor(block).mergeBlockFormat(format);
         }
+    }
+    if (!all.isNull()) {
+        all.endEditBlock();
     }
     m_applying = false;
 }

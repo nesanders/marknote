@@ -204,6 +204,7 @@ ecm_add_qml_module(marknote_static
         quickopenhelper.h quickopenhelper.cpp
         reviewhighlighter.h reviewhighlighter.cpp
         linespacing.h linespacing.cpp
+        nestedview.h
         spellcheck.h spellcheck.cpp
         gdocs/gdocsdiff.h gdocs/gdocsdiff.cpp
         gdocs/gdocsproject.h gdocs/gdocsproject.cpp

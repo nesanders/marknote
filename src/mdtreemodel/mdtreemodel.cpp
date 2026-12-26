@@ -356,6 +356,7 @@ void MDTreeModel::setDocument(const QSharedPointer<MD::Document> &document)
     clearSelection();
     if (m_rootItem) {
         TreeItem *old = m_rootItem.release();
+        old->setParent(this); // (or with the model, if that is sooner)
         QTimer::singleShot(2000, old, &QObject::deleteLater);
     }
     if (document) {
@@ -530,6 +531,15 @@ void MDTreeModel::insertItem(TreeItem *parent, int row, TreeItem *child)
     parent->insertChild(row, child);
     settleFolds({child});
     endInsertRows();
+}
+
+void MDTreeModel::own(const QList<TreeItem *> &blocks)
+{
+    for (TreeItem *block : blocks) {
+        if (!block->QObject::parent()) {
+            block->setParent(m_rootItem.get());
+        }
+    }
 }
 
 void MDTreeModel::insertItems(TreeItem *parent, int row, const QList<TreeItem *> &children)

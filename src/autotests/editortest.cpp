@@ -9,12 +9,14 @@
 #include "../math/mathhelper.h"
 #include "../mdtreemodel/mdtreemodel.h"
 #include "../mermaid/mermaidimageprovider.h"
+#include "../notemetadata/frontmatter.h"
 #include "../reviewblock.h"
 #include "../rich_documenthandler.h"
 #include "../typeahead.h"
 
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
+#include <marknotesettings.h>
 #include <QImage>
 #include <QTemporaryDir>
 #include <QApplication>
@@ -571,6 +573,8 @@ class EditorTest : public QObject
             const QString now = withoutMarks(after);
             const QString told = u"%1\n   before %2\n   after  %3"_s.arg(step, oneLine(before), oneLine(after));
             const auto selection = span.match(before);
+            // (With one tag of a color selected and not the other, what is left is more than the note without it.)
+            const bool wholeTags = selection.captured().count(u"<span"_s) == selection.captured().count(u"</span"_s);
             const int at = int(before.indexOf(Caret));
             const bool mapped = at >= 0 || selection.hasMatch();
             QString wrong;
@@ -614,14 +618,14 @@ class EditorTest : public QObject
                 }
             } else if (step == u"ctrl+V"_s) {
                 // (In code and in what is no text there is less, or the same letters as markup.)
-                if ((mapped || blocks) && !note.contains(u"{#"_s)) {
+                if ((mapped || blocks) && wholeTags && !note.contains(u"{#"_s)) {
                     const QString left = blocks ? QString() : letters(QString(before).remove(span));
                     if (!blocks) {
                         same(letters(now), letters(left + clip), u"(other letters than pasted)"_s);
                     }
                 }
             } else if (step == u"ctrl+X"_s) {
-                if (!blocks && mapped && !note.contains(u"{#"_s)) {
+                if (!blocks && mapped && wholeTags && !note.contains(u"{#"_s)) {
                     same(letters(now), letters(QString(before).remove(span)), u"(other letters than cut)"_s);
                 }
             } else if (step == u"join"_s) {
@@ -969,6 +973,8 @@ ApplicationWindow {
         row("copy: a ticked item", u"- [ ] one\n- [x] tw‸o"_s, u"block copy"_s, u"- [ ] one\n- [x] two\n- [x] tw‸o"_s);
         row("copy: in a callout", u"> [!NOTE]\n> on‸e\n\nEnd"_s, u"block copy"_s, u"> [!NOTE]\n> one\n>\n> on‸e\n\nEnd"_s);
         row("copy: code", u"```\na\nb‸\n```\n\nEnd"_s, u"block copy, type x, click End, Home"_s, u"```\na\nb\n```\n\n```\na\nbx\n```\n\n‸End"_s);
+        row("copy: selected blocks, then typing", u"One\n\nTwo\n\nE‸nd"_s, u"handle One, shift+handle Two, block copy, type xy"_s, u"One\n\nTwo\n\nxy‸\n\nEnd"_s);
+        row("turn: a line that starts with code", u"- `code` fi‸rst\n- two"_s, u"turn Toggle, type x"_s, u"> [!toggle]- `code` firstx‸\n\n- two"_s);
         row("copy: selected blocks", u"One\n\nTwo\n\nThree\n\nE‸nd"_s, u"handle One, shift+handle Two, block copy, block del"_s, u"One\n\nTwo\n\n‸Three\n\nEnd"_s);
         row("copy: a comment is not there twice", u"A {==wo‸rd==}{#c1} here\n\nEnd\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s, u"block copy, click End, Home"_s,
             u"A {==word==}{#c1} here\n\nA word here\n\n‸End\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]}}} -->"_s);
@@ -1194,6 +1200,294 @@ ApplicationWindow {
                 fprintf(stdout, "    QML: %s\n", qPrintable(complaint));
             }
         }
+    }
+
+    void longNotes_data()
+    {
+        QTest::addColumn<QString>("note");
+        QTest::addColumn<QString>("steps");
+        const auto items = [](const QString &item, int from, int count) {
+            QString out;
+            for (int i = from; i < from + count; ++i) {
+                out += item.contains(u"%1"_s) ? item.arg(i) : item;
+            }
+            return out;
+        };
+        // (LONG=1 prints how long each step takes; also for notes of one's own: LONG_FILES="a.md;b.md" EDIT_STEPS="…".)
+        const QStringList files = qEnvironmentVariable("LONG_FILES").split(u';', Qt::SkipEmptyParts);
+        for (const QString &path : files) {
+            QFile file(path);
+            QVERIFY2(file.open(QFile::ReadOnly), qPrintable(path));
+            QTest::newRow(qPrintable(QFileInfo(path).completeBaseName())) << FrontMatter::split(QString::fromUtf8(file.readAll())).body << qEnvironmentVariable("EDIT_STEPS");
+        }
+        if (!files.isEmpty()) {
+            return;
+        }
+        const int n = qEnvironmentVariableIntValue("LONG") > 1 ? qEnvironmentVariableIntValue("LONG") : 1500;
+        const QString edits = u"type x, Return, type y, Return, BackSpace, ctrl+Z, ctrl+Z, ctrl+Y, ctrl+Z, ctrl+Z, ctrl+Z, ctrl+Z"_s;
+        for (const auto &[name, item] : {std::pair("list", u"- item %1\n"_s), std::pair("checklist", u"- [ ] item %1\n"_s), std::pair("numbered list", u"%1. item %1\n"_s)}) {
+            QTest::newRow(name) << items(item, 1, 3) + item.arg(4).chopped(1) + u"‸\n"_s + items(item, 5, n) + u"\nEnd"_s << edits;
+            QTest::addRow("%s, moved", name) << items(item, 1, 3) + item.arg(4).chopped(1) + u"‸\n"_s + items(item, 5, n) + u"\nEnd"_s
+                                             << u"Tab, shift+Tab, Home, BackSpace, Up, Up, ctrl+Z, ctrl+Z"_s;
+        }
+        QTest::newRow("quote") << u"> one‸\n"_s + items(u">\n> two %1\n"_s, 1, n) + u"\nEnd"_s << edits;
+        QTest::newRow("callout") << u"> [!note] Title\n> one‸\n"_s + items(u">\n> two %1\n"_s, 1, n) + u"\nEnd"_s << edits;
+        QTest::newRow("paragraphs") << u"one‸\n\n"_s + items(u"two %1\n\n"_s, 1, n) + u"End"_s << edits;
+        QTest::newRow("a list in a long note") << u"- one\n- two\n  - three\n- four‸\n- five\n\n"_s + items(u"two %1\n\n"_s, 1, n) + u"End"_s
+                                               << edits + u", BackSpace, BackSpace, BackSpace, BackSpace, BackSpace, BackSpace, BackSpace, ctrl+Z, ctrl+Z, ctrl+Z"_s;
+        QTest::newRow("above a list") << u"One‸\n\n"_s + items(u"- item %1\n"_s, 1, n) + u"\nEnd"_s << u"type x, Return, type - , type a, Return, ctrl+Z, ctrl+Z, ctrl+Z, ctrl+Z, ctrl+Z"_s;
+    }
+
+    /// Of a long note only what is near the window is made, also after an edit that splits or joins its lists:
+    /// a block takes some milliseconds, and the window does nothing else meanwhile.
+    void longNotes()
+    {
+        QFETCH(QString, note);
+        QFETCH(QString, steps);
+        const auto made = [this]() {
+            int count = 0;
+            const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                count += item->property("handlesShown").isValid() ? 1 : 0;
+                for (QQuickItem *child : item->childItems()) {
+                    walk(child);
+                }
+            };
+            walk(m_window->contentItem());
+            return count;
+        };
+        QElapsedTimer opening;
+        opening.start();
+        open(note);
+        // (Blocks that are made and go again at once show in the time only: all of them would be far more than this.)
+        const qint64 most = opening.elapsed() * 3 + 500;
+        const auto check = [&](const QString &step, qint64 ms) {
+            const int blocks = made();
+            if (qEnvironmentVariableIsSet("LONG")) {
+                fprintf(stdout, "%-24s %-12s %5d blocks %6d ms\n", QTest::currentDataTag(), qPrintable(step), blocks, int(ms));
+            }
+            if (qEnvironmentVariableIsSet("LONG_FILES")) {
+                if (qEnvironmentVariableIsSet("LONG_KINDS")) { // what there is most of
+                    QHash<QString, int> kinds;
+                    const auto objects = m_window->findChildren<QObject *>();
+                    for (const QObject *object : objects) {
+                        ++kinds[QString::fromLatin1(object->metaObject()->className()).section(u"_QML"_s, 0, 0)];
+                    }
+                    QList<QPair<int, QString>> most;
+                    for (auto it = kinds.cbegin(); it != kinds.cend(); ++it) {
+                        most << qMakePair(it.value(), it.key());
+                    }
+                    std::sort(most.rbegin(), most.rend());
+                    for (const auto &[count, kind] : most.mid(0, 14)) {
+                        fprintf(stdout, "    %6d %s\n", count, qPrintable(kind));
+                    }
+                }
+                return;
+            }
+            QVERIFY2(blocks < 300, qPrintable(u"%1: %2 blocks"_s.arg(step).arg(blocks)));
+            QVERIFY2(ms < most, qPrintable(u"%1: %2 ms, more than %3"_s.arg(step).arg(ms).arg(most)));
+        };
+        check(u"(opened)"_s, opening.elapsed());
+        for (const QString &step : steps.split(u", "_s, Qt::SkipEmptyParts)) {
+            QElapsedTimer timer;
+            timer.start();
+            press(step);
+            check(step, timer.elapsed());
+        }
+    }
+
+    /// Rows and columns that come and go while a cell is edited: the caret is where the note says it is, and what
+    /// is typed goes into the cell it shows.
+    void tableCells()
+    {
+        const QString note = u"Top\n\n| aa | bb |\n| :--- | :--- |\n| cc | dd |\n| ee | ff |\n\nEnd\n"_s;
+        const auto table = [this]() {
+            const QList<TreeItem *> blocks = model()->rootItem()->children();
+            return *std::ranges::find(blocks, MDOptions::ElementType::Table, &TreeItem::type);
+        };
+        const auto check = [&, this](const QString &what) {
+            settle();
+            QTRY_VERIFY2(field(), qPrintable(what));
+            QQuickItem *cell = field();
+            while (cell && !cell->property("columnIndex").isValid()) {
+                cell = cell->parentItem();
+            }
+            QVERIFY2(cell, qPrintable(what));
+            const int row = model()->focusedTableRow();
+            const int column = model()->focusedTableColumn();
+            QCOMPARE(cell->property("rowIndex").toInt(), row);
+            QCOMPARE(cell->property("columnIndex").toInt(), column);
+            const auto texts = table()->data().value(u"mdData"_s).value<QList<QVariantList>>();
+            QCOMPARE(field()->property("text").toString(), texts.at(row).at(column).toString());
+            press(u"type x"_s);
+            model()->flushEdits();
+            settle();
+            const auto now = table()->data().value(u"mdData"_s).value<QList<QVariantList>>();
+            for (int r = 0; r < now.size(); ++r) {
+                for (int c = 0; c < now.at(r).size(); ++c) {
+                    QCOMPARE(now.at(r).at(c).toString().contains(u'x'), r == row && c == column);
+                }
+            }
+            m_manager.undo();
+            settle();
+        };
+        const auto start = [&](const QString &cell) {
+            open(note);
+            press(u"click "_s + cell);
+        };
+        for (const QString &cell : {u"aa"_s, u"dd"_s, u"ee"_s}) {
+            start(cell);
+            check(cell);
+            m_manager.insertColInTable(table(), 0);
+            check(cell + u", a column before"_s);
+            m_manager.insertRowInTable(table(), 1);
+            check(cell + u", a row above"_s);
+            m_manager.deleteColumnInTable(table(), 0);
+            check(cell + u", the column gone"_s);
+            m_manager.deleteRowInTable(table(), 1);
+            check(cell + u", the row gone"_s);
+            m_manager.undo();
+            m_manager.undo();
+            check(cell + u", undone"_s);
+        }
+    }
+
+    /// The panel with the comments: hidden it makes nothing, shown only the cards in sight, and they stay when the
+    /// note changes elsewhere (with a reply that is being typed).
+    void commentCards()
+    {
+        QString note = u"Start here\n\n"_s;
+        QString data;
+        for (int i = 0; i < 300; ++i) {
+            note += u"One {==noted==}{#c%1} two\n\n"_s.arg(i);
+            data += u"%1\"c%2\":{\"posts\":[{\"author\":\"A\",\"text\":\"why %2\",\"time\":\"2026-12-01T10:00:00Z\"}],\"quote\":\"noted\",\"status\":\"open\"}"_s.arg(i ? u","_s : QString()).arg(i);
+        }
+        note += u"<!-- marknote-review {\"comments\":{%1}} -->\n"_s.arg(data);
+        const auto cards = [this]() {
+            QList<QPointer<QQuickItem>> out;
+            const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (item->property("isComment").isValid()) {
+                    out << item;
+                }
+                for (QQuickItem *child : item->childItems()) {
+                    walk(child);
+                }
+            };
+            walk(m_window->contentItem());
+            return out;
+        };
+        const auto hide = qScopeGuard([]() {
+            Config::self()->setShowReview(false);
+        });
+        Config::self()->setShowReview(false);
+        open(note);
+        QCOMPARE(cards().size(), 0);
+        QObject *panel = view()->property("reviewPanel").value<QObject *>();
+        QVERIFY(panel);
+        QTRY_COMPARE(panel->property("count").toInt(), 300); // (the number on the button)
+        Config::self()->setShowReview(true);
+        QTRY_VERIFY(!cards().isEmpty());
+        settle();
+        const auto before = cards();
+        QVERIFY2(before.size() < 60, qPrintable(QString::number(before.size())));
+        TreeItem *first = model()->rootItem()->child(0);
+        first = textOf(first) == u"Start here"_s ? first : model()->rootItem()->child(1);
+        m_manager.parseBlock(first, u"Start here, and more"_s);
+        settle();
+        QVERIFY(model()->toMarkdown().contains(u"and more"_s));
+        QCOMPARE(cards(), before);
+        QVERIFY(!before.contains(nullptr));
+    }
+
+    /// The cells of a database: Enter and the arrows go from one to the next, also when the rows are sorted, and
+    /// what is not near the window is not made.
+    void databaseCells()
+    {
+        const auto note = [](const QString &view, const QStringList &names) {
+            QString md = u"Top\n\n<!-- marknote-db {\"columns\":{\"N\":{\"type\":\"number\"},\"Name\":{\"type\":\"text\"}},\"view\":{%1}} -->\n| Name | N |\n| --- | --- |\n"_s.arg(view);
+            for (int i = 0; i < names.size(); ++i) {
+                md += u"| %1 | %2 |\n"_s.arg(names.at(i)).arg(i + 1);
+            }
+            return QString(md + u"\nEnd\n"_s);
+        };
+        const auto text = [this]() {
+            settle();
+            return field() ? field()->property("text").toString() : u"(no field)"_s;
+        };
+        open(note({}, {u"one"_s, u"two"_s, u"three"_s}));
+        press(u"click one"_s);
+        press(u"End"_s);
+        press(u"type x"_s);
+        press(u"Return"_s);
+        QCOMPARE(text(), u"two"_s);
+        QVERIFY(model()->toMarkdown().contains(u"| onex | 1 |"_s));
+        press(u"Down"_s);
+        QCOMPARE(text(), u"three"_s);
+        press(u"Return"_s); // the last one: a new row
+        QCOMPARE(text(), QString());
+        press(u"type new"_s);
+        press(u"Up"_s);
+        QCOMPARE(text(), u"three"_s);
+        QVERIFY(model()->toMarkdown().contains(u"| new |"_s));
+        m_manager.undo();
+        m_manager.undo();
+        settle();
+        QVERIFY(!model()->toMarkdown().contains(u"new"_s));
+        press(u"click two"_s); // (the rows are the ones from before)
+        QCOMPARE(text(), u"two"_s);
+
+        open(note(u"\"sort\":[{\"col\":\"N\",\"dir\":\"desc\"}]"_s, {u"one"_s, u"two"_s, u"three"_s}));
+        press(u"click three"_s);
+        press(u"Return"_s);
+        QCOMPARE(text(), u"two"_s);
+        press(u"Tab"_s);
+        QCOMPARE(text(), u"2"_s);
+        press(u"ctrl+A"_s);
+        press(u"type 9"_s); // now the first row
+        press(u"Return"_s);
+        QCOMPARE(text(), u"3"_s);
+        QVERIFY(model()->toMarkdown().contains(u"| two | 9 |"_s));
+        press(u"ctrl+A"_s);
+        press(u"type 1"_s); // now the last one: the caret goes with it
+        press(u"shift+Tab"_s);
+        QCOMPARE(text(), u"three"_s);
+        press(u"Up"_s);
+        QCOMPARE(text(), u"one"_s);
+        press(u"Down"_s);
+        press(u"Tab"_s);
+        press(u"ctrl+A"_s);
+        press(u"type 99"_s); // the first again, while the last one is clicked
+        press(u"click one"_s);
+        QCOMPARE(text(), u"one"_s);
+
+        QStringList many;
+        for (int i = 0; i < 1000; ++i) {
+            many << u"row%1"_s.arg(i);
+        }
+        open(note({}, many));
+        const auto cells = [this]() {
+            QStringList out;
+            const std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+                if (item->property("knownAs").isValid()) {
+                    out << item->property("value").toString();
+                }
+                for (QQuickItem *child : item->childItems()) {
+                    walk(child);
+                }
+            };
+            walk(m_window->contentItem());
+            return out;
+        };
+        QTRY_VERIFY(cells().contains(u"row50"_s)); // (a screen further down is made too, when there is time)
+        QVERIFY2(cells().size() < 400, qPrintable(QString::number(cells().size())));
+        QQuickItem *list = view()->property("listView").value<QQuickItem *>();
+        QVERIFY(list);
+        QMetaObject::invokeMethod(list, "positionViewAtEnd");
+        QTRY_VERIFY(cells().contains(u"row999"_s));
+        QTRY_VERIFY(!cells().contains(u"row0"_s));
+        press(u"click row999"_s);
+        press(u"Return"_s);
+        QCOMPARE(text(), QString());
+        QCOMPARE(model()->toMarkdown().count(u"\n| "_s), 1003);
     }
 
     void lines_data()

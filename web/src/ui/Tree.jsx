@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Marknote fork contributors
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+import { Component } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon, ItemIcon } from './icons.jsx';
 import { formatCreated } from './NoteView.jsx';
 import { sortManual } from '../library.js';
+
+const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }); // (one for all: much faster than localeCompare)
 
 function sortItems(items, sort, order) {
     if (sort === 'manual') return sortManual(items, order);
@@ -12,7 +15,7 @@ function sortItems(items, sort, order) {
         if (a.isFolder !== b.isFolder) return a.isFolder ? -1 : 1;
         if (!a.isFolder && sort === 'created') return (b.created ?? 0) - (a.created ?? 0);
         if (!a.isFolder && sort === 'modified') return (b.modified ?? 0) - (a.modified ?? 0);
-        return a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+        return titles.compare(a.title, b.title);
     });
 }
 
@@ -223,53 +226,74 @@ function useDrag({ library, onMove, onPlace, onMenu, expand, manual }) {
     return { drag, treeRef, rowHandlers };
 }
 
-function Row({ item, depth, expanded, selected, onToggle, onOpen, onMenu, onNewNote, settings, filtering, handlers, dropTarget, dropPlace, dragging, hasSubpages }) {
-    const isOpen = filtering || expanded;
-    const expandable = item.isFolder || hasSubpages;
-    return (
-        <div role="treeitem" aria-expanded={expandable ? isOpen : undefined} aria-selected={selected} data-id={item.id}
-            class={'row' + (selected ? ' selected' : '') + (item.isFolder ? ' folder' : '') + (dropTarget ? ' drop-target' : '') + (dropPlace ? ' drop-' + dropPlace : '') + (dragging ? ' dragging' : '')}
-            style={{ '--depth': depth }} tabIndex={0}
-            onClick={() => (item.isFolder ? onToggle(item) : onOpen(item))}
-            onKeyDown={(e) => {
-                if (e.key === 'Enter') item.isFolder ? onToggle(item) : onOpen(item);
-                if (hasSubpages && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && (e.key === 'ArrowRight') !== isOpen) onToggle(item);
-                if (e.key === 'F2' || e.key === 'ContextMenu') onMenu(item);
-            }}
-            {...handlers}>
-            {hasSubpages
-                ? <button class="twisty twisty-button" aria-label={isOpen ? `Hide the sub-pages of ${item.title}` : `Show the sub-pages of ${item.title}`} tabIndex={-1}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onToggle(item);
-                    }}><span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span></button>
-                : <span class="twisty" aria-hidden="true">{item.isFolder && <span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span>}</span>}
-            <span class="row-icon"><ItemIcon item={item} /></span>
-            <span class="row-text">
-                <span class="row-title">{item.title}{item.pending && <span class="pending-dot" title="Waiting to upload" />}</span>
-                {!item.isFolder && (settings.showTags || settings.showCreated) && (
-                    <span class="row-sub">
-                        {settings.showCreated && item.created && <span class="row-date">{formatCreated(item.created)}</span>}
-                        {settings.showTags && item.tags.slice(0, 3).map((t) => <span class="chip tiny">{t}</span>)}
-                        {settings.showTags && item.tags.length > 3 && <span class="chip tiny">+{item.tags.length - 3}</span>}
-                    </span>
+/** What a row shows of an item, to tell when it has to be drawn again (the items themselves are changed in place). */
+function rowKey(item, now, today) {
+    const made = item.created?.getTime?.() ?? item.created ?? '';
+    // (A date reads "Just now" for a while, then "Today at …" until the day ends.)
+    const age = made ? (now - made < 3600000 ? Math.floor(now / 10000) : today) : '';
+    return [item.title, item.pending ? 1 : 0, item.isFolder ? 1 : 0, item.icon ?? '', item.tags?.join('\t') ?? '', made, age].join('\n');
+}
+
+/**
+ * A row of the tree. With thousands of notes, drawing them all took longer than a key should, on every change in the
+ * notebook: one that shows the same as before is left alone. (`act` has the functions to call, which are new each time.)
+ */
+class Row extends Component {
+    shouldComponentUpdate(next) {
+        for (const k in next) if (next[k] !== this.props[k]) return true;
+        return false;
+    }
+
+    render({ item, act, depth, expanded, selected, canAdd, showTags, showCreated, filtering, dropTarget, dropPlace, dragging, hasSubpages }) {
+        const isOpen = filtering || expanded;
+        const expandable = item.isFolder || hasSubpages;
+        return (
+            <div role="treeitem" aria-expanded={expandable ? isOpen : undefined} aria-selected={selected} data-id={item.id}
+                class={'row' + (selected ? ' selected' : '') + (item.isFolder ? ' folder' : '') + (dropTarget ? ' drop-target' : '') + (dropPlace ? ' drop-' + dropPlace : '') + (dragging ? ' dragging' : '')}
+                style={{ '--depth': depth }} tabIndex={0}
+                onClick={() => (item.isFolder ? act.current.toggle(item) : act.current.onOpen(item))}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') item.isFolder ? act.current.toggle(item) : act.current.onOpen(item);
+                    if (hasSubpages && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && (e.key === 'ArrowRight') !== isOpen) act.current.toggle(item);
+                    if (e.key === 'F2' || e.key === 'ContextMenu') act.current.onMenu(item);
+                }}
+                onPointerDown={(e) => act.current.rowHandlers(item).onPointerDown(e)}
+                onContextMenu={(e) => act.current.rowHandlers(item).onContextMenu(e)}
+                onClickCapture={(e) => act.current.rowHandlers(item).onClickCapture(e)}>
+                {hasSubpages
+                    ? <button class="twisty twisty-button" aria-label={isOpen ? `Hide the sub-pages of ${item.title}` : `Show the sub-pages of ${item.title}`} tabIndex={-1}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            act.current.toggle(item);
+                        }}><span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span></button>
+                    : <span class="twisty" aria-hidden="true">{item.isFolder && <span class={'chev' + (isOpen ? ' open' : '')}><Icon name="chevron" size={14} /></span>}</span>}
+                <span class="row-icon"><ItemIcon item={item} /></span>
+                <span class="row-text">
+                    <span class="row-title">{item.title}{item.pending && <span class="pending-dot" title="Waiting to upload" />}</span>
+                    {!item.isFolder && (showTags || showCreated) && (
+                        <span class="row-sub">
+                            {showCreated && item.created && <span class="row-date">{formatCreated(item.created)}</span>}
+                            {showTags && item.tags.slice(0, 3).map((t) => <span class="chip tiny">{t}</span>)}
+                            {showTags && item.tags.length > 3 && <span class="chip tiny">+{item.tags.length - 3}</span>}
+                        </span>
+                    )}
+                </span>
+                {item.isFolder && canAdd && (
+                    <button class="icon-button row-menu row-new" aria-label={`New note in ${item.title}`} title="New note (named by today's date)"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            act.current.onNewNote(item);
+                        }}><Icon name="plus" size={18} /></button>
                 )}
-            </span>
-            {item.isFolder && onNewNote && (
-                <button class="icon-button row-menu row-new" aria-label={`New note in ${item.title}`} title="New note (named by today's date)"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        onNewNote(item);
-                    }}><Icon name="plus" size={18} /></button>
-            )}
-            <button class="icon-button row-menu" aria-label={`Actions for ${item.title}`} onClick={(e) => {
-                e.stopPropagation();
-                onMenu(item);
-            }}><Icon name="menu" size={18} /></button>
-        </div>
-    );
+                <button class="icon-button row-menu" aria-label={`Actions for ${item.title}`} onClick={(e) => {
+                    e.stopPropagation();
+                    act.current.onMenu(item);
+                }}><Icon name="menu" size={18} /></button>
+            </div>
+        );
+    }
 }
 
 export function Tree({ library, visible, selectedId, settings, setSettings, onOpen, onMenu, onNewNote, onMove, onPlace }) {
@@ -279,6 +303,10 @@ export function Tree({ library, visible, selectedId, settings, setSettings, onOp
     const manual = settings.sort === 'manual' && !visible;
     const { drag, treeRef, rowHandlers } = useDrag({ library, onMove, onPlace, onMenu, expand, manual });
 
+    const act = useRef(null);
+    act.current = { toggle, onOpen, onMenu, onNewNote, rowHandlers };
+    const now = Date.now();
+    const today = new Date(now).toDateString();
     const rows = [];
     const walk = (parentId, depth) => {
         // Sub-pages folders are shown as their note's children, not as folders.
@@ -288,16 +316,17 @@ export function Tree({ library, visible, selectedId, settings, setSettings, onOp
             const sub = item.isFolder ? null : library.subpagesFolder(item.id);
             const hasSubpages = Boolean(sub && library.children(sub.id).length);
             if (visible && !visible.has(item.id) && !(sub && visible.has(sub.id))) continue;
-            rows.push(<Row key={item.id} item={item} depth={depth} expanded={!!expanded[item.id]} selected={item.id === selectedId}
-                onToggle={toggle} onOpen={onOpen} onMenu={onMenu} onNewNote={onNewNote} settings={settings} filtering={!!visible}
-                handlers={rowHandlers(item)} dropTarget={drag?.target && !drag.target.same && !drag.target.place && drag.target.rowId === item.id}
-                dropPlace={drag?.target?.place && drag.target.overId === item.id ? drag.target.place : null}
+            const target = drag?.target;
+            rows.push(<Row key={item.id} item={item} shows={rowKey(item, now, today)} act={act} depth={depth} expanded={!!expanded[item.id]} selected={item.id === selectedId}
+                canAdd={!!onNewNote} showTags={!!settings.showTags} showCreated={!!settings.showCreated} filtering={!!visible}
+                dropTarget={!!target && !target.same && !target.place && target.rowId === item.id}
+                dropPlace={target?.place && target.overId === item.id ? target.place : null}
                 dragging={drag?.item.id === item.id} hasSubpages={hasSubpages} />);
             if (item.isFolder && (visible || expanded[item.id])) walk(item.id, depth + 1);
             else if (hasSubpages && (visible ? visible.has(sub.id) : expanded[item.id])) walk(sub.id, depth + 1);
         }
     };
-    walk(null, 0);
+    library.withIndex(() => walk(null, 0));
     const toRoot = drag?.target && !drag.target.same && !drag.target.place && drag.target.parentId === null;
     return (
         <div class={'tree' + (toRoot ? ' drop-root' : '') + (drag ? ' is-dragging' : '')} role="tree" aria-label="Notes" ref={treeRef}>

@@ -50,6 +50,7 @@ DeIndentListItemCommand::DeIndentListItemCommand(TreeItem *block, MDTreeModel *m
         m_ownsSubList = false;
     } else {
         m_listItemSubList = TreeItem::createTreeItem(MDOptions::ElementType::List, block->doc());
+        m_model->own({m_listItemSubList});
         delete m_listItemSubList->removeChild(0);
         if (auto from = m_curList->itemAs<MD::List>(), to = m_listItemSubList->itemAs<MD::List>(); from && to) {
             to->setLooseness(from->looseness());
