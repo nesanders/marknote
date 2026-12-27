@@ -34,6 +34,9 @@ The block is the marker plus the table. Markers inside code fences are ignored
   `{"type": "text" | "number" | "select" | "date" | "checkbox"}`; select columns
   also have `"options"`, their choices in order. A header with no entry, or an
   unknown type, is text. Column order is the table's.
+  `"width"`, also optional, is the width a column was given by dragging its
+  edge: whole pixels at the normal text size, 40 to 2000. Without one (or with
+  anything else there) the app chooses a width that fits the type.
 - `view`: optional `filter`, `sort` and `group` (below).
 - Any other keys, here or in `view`, are kept as they are.
 
@@ -121,7 +124,16 @@ moved (`moveRow`) and deleted (`deleteRow`). In both apps a row's handle, at
 its left, and a right-click on the row open its menu: Insert Row Above,
 Insert Row Below, Duplicate Row, Delete Row.
 
-The view is part of the note, so it syncs with it: everyone sees the same
+A column is resized (`columnWidths`: a width by column name, 0 for none) by
+dragging the edge at the end of its header; a double click there, or *Default
+Width* in the column's menu, takes the width away again. A column keeps its
+width when it is renamed, moved or changes its type. On the desktop the widths
+grow with the note's zoom. On the web, where the columns otherwise share the
+note's width, the first drag gives all of them the widths they are shown with,
+so that only the dragged one changes. A table wider than the note scrolls
+sideways.
+
+The view and the widths are part of the note, so they sync with it: everyone sees the same
 filters, sorts and groups.
 
 `src/autotests/data/database.json` holds shared cases (input, operation,

@@ -335,6 +335,13 @@ QString convert(const QString &value, const QString &from, const QString &to)
     return value;
 }
 
+/// A column's width as stored: whole pixels, 0 for none.
+int cleanWidth(const QJsonValue &v)
+{
+    const double w = v.toDouble();
+    return std::isfinite(w) && w > 0 ? int(std::lround(std::clamp(w, double(MinColumnWidth), double(MaxColumnWidth)))) : 0;
+}
+
 std::optional<Database> parseBlockAt(const QStringList &lines, int i)
 {
     const auto m = markerRe().match(lines[i]);
@@ -380,6 +387,7 @@ std::optional<Database> parseBlockAt(const QStringList &lines, int i)
                 col.options << jsString(o);
             }
         }
+        col.width = cleanWidth(c.value(u"width"_s));
         db.columns << col;
     }
     int end = i + 3;
@@ -564,6 +572,18 @@ std::optional<QString> applyLf(const QString &body, const QJsonObject &op)
             }
         }
         db.columns[ci].options = opts;
+    } else if (type == u"columnWidths"_s) {
+        const QJsonObject widths = op.value(u"widths"_s).toObject();
+        bool known = false;
+        for (Column &c : db.columns) {
+            if (widths.contains(c.name)) {
+                c.width = cleanWidth(widths.value(c.name));
+                known = true;
+            }
+        }
+        if (!known) {
+            return std::nullopt;
+        }
     } else if (type == u"view"_s) {
         db.view = viewFromJson(op.value(u"view"_s));
         for (const QString &name : viewColumns(db.view)) {
@@ -857,6 +877,9 @@ QStringList serialize(const Database &db)
         if (c.type == u"select"_s) {
             o[u"options"_s] = QJsonArray::fromStringList(c.options);
         }
+        if (c.width > 0) {
+            o[u"width"_s] = c.width;
+        }
         columns[c.name] = o;
     }
     QJsonObject view = db.view.extra;
@@ -1026,7 +1049,7 @@ QVariantMap DatabaseHelper::parse(const QString &markdown) const
     }
     QVariantList columns;
     for (const auto &c : db->columns) {
-        columns << QVariantMap{{u"name"_s, c.name}, {u"type"_s, c.type}, {u"options"_s, c.options}};
+        columns << QVariantMap{{u"name"_s, c.name}, {u"type"_s, c.type}, {u"options"_s, c.options}, {u"width"_s, c.width}};
     }
     QVariantList rows;
     for (const QStringList &r : db->rows) {
@@ -1113,6 +1136,11 @@ QString DatabaseHelper::setColumnType(const QString &markdown, const QString &co
 QString DatabaseHelper::setOptions(const QString &markdown, const QString &col, const QStringList &options) const
 {
     return run(markdown, {{u"type"_s, u"options"_s}, {u"col"_s, col}, {u"options"_s, QJsonArray::fromStringList(options)}});
+}
+
+QString DatabaseHelper::setColumnWidth(const QString &markdown, const QString &col, qreal width) const
+{
+    return run(markdown, {{u"type"_s, u"columnWidths"_s}, {u"widths"_s, QJsonObject{{col, width}}}});
 }
 
 QString DatabaseHelper::setView(const QString &markdown, const QVariantMap &view) const

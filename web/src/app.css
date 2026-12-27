@@ -723,12 +723,22 @@ input.mono { font-family: ui-monospace, 'Noto Sans Mono', monospace; letter-spac
 .db-x { background: none; border: none; color: var(--muted); cursor: pointer; min-height: 0; padding: 0 0.35rem; font-size: 1rem; line-height: 1.4; border-radius: 4px; }
 .db-x:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .db-x:disabled { opacity: 0.3; }
-.db-scroll { overflow-x: auto; }
+.db-scroll { overflow-x: auto; contain: inline-size; } /* (a wide table scrolls: it does not widen the editor) */
 .rendered .db-table, .db-table { display: table; border-collapse: collapse; width: 100%; margin: 0; overflow: visible; }
 .db-table th, .db-table td, .rendered .db-table th, .rendered .db-table td { border: none; border-bottom: 1px solid var(--border); padding: 0; text-align: left; vertical-align: middle; background: none; }
 .db-table th { position: relative; font-weight: 500; font-size: 0.82rem; color: var(--muted); white-space: nowrap; }
 .db-colhead { background: none; border: none; color: inherit; font: inherit; padding: 0.3rem 0.4rem; min-height: 0; cursor: pointer; width: 100%; text-align: left; border-radius: 4px; }
 .db-colhead:hover, .db-colhead[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+/* Columns with widths of their own, and the edges to drag for them. */
+.db-sized { table-layout: fixed; }
+.db-sized .db-colhead { overflow: hidden; text-overflow: ellipsis; }
+.db-sized .db-cell { overflow: hidden; }
+.db-table.db-sized .db-input, .db-table.db-sized .db-select, .db-sized .db-cell.type-date input { min-width: 0; }
+.db-table.db-all-sized th.db-actions { width: auto; text-align: left; }
+.db-edge { position: absolute; z-index: 2; top: 0; right: -6px; width: 12px; height: 100%; cursor: col-resize; touch-action: none; user-select: none; }
+.db-edge::after { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 2px; background: var(--accent); opacity: 0; }
+.db-edge:hover::after, .db-edge.sizing::after { opacity: 1; }
+@media (pointer: coarse) { .db-edge { width: 24px; right: -12px; } .db-edge::after { left: 11px; } }
 .db-glyph { display: inline-block; min-width: 1.4em; opacity: 0.7; font-size: 0.85em; }
 .db-table td.db-actions, .db-table th.db-actions { width: 1.8rem; text-align: center; }
 .db-row td.db-actions .db-x { opacity: 0; }

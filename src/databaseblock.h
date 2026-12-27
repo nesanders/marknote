@@ -25,7 +25,11 @@ struct Column {
     QString name;
     QString type = QStringLiteral("text"); ///< text, number, select, date or checkbox
     QStringList options; ///< select: the choices, in order
+    int width = 0; ///< in pixels at the normal size of text; 0: as wide as its type is
 };
+/// What a column can be resized to.
+constexpr int MinColumnWidth = 40;
+constexpr int MaxColumnWidth = 2000;
 
 struct View {
     QJsonValue filter; ///< {"and": [...]} or {"or": [...]}, nested; null when none
@@ -102,10 +106,22 @@ class DatabaseHelper : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
+    Q_PROPERTY(int minColumnWidth READ minColumnWidth CONSTANT)
+    Q_PROPERTY(int maxColumnWidth READ maxColumnWidth CONSTANT)
+
 public:
     explicit DatabaseHelper(QObject *parent = nullptr);
 
-    /// {columns: [{name, type, options}], rows: [[...]], view: {filter, sort, group}}; empty when not a block.
+    int minColumnWidth() const
+    {
+        return DatabaseBlock::MinColumnWidth;
+    }
+    int maxColumnWidth() const
+    {
+        return DatabaseBlock::MaxColumnWidth;
+    }
+
+    /// {columns: [{name, type, options, width}], rows: [[...]], view: {filter, sort, group}}; empty when not a block.
     Q_INVOKABLE QVariantMap parse(const QString &markdown) const;
     /// The saved view run: {rows: [...]} or {groups: [{col, value, count, rows | groups}]}.
     Q_INVOKABLE QVariantMap query(const QString &markdown) const;
@@ -124,6 +140,8 @@ public:
     Q_INVOKABLE QString moveColumn(const QString &markdown, const QString &col, int to) const;
     Q_INVOKABLE QString setColumnType(const QString &markdown, const QString &col, const QString &type) const;
     Q_INVOKABLE QString setOptions(const QString &markdown, const QString &col, const QStringList &options) const;
+    /// @p width in pixels at the normal size of text; 0: as wide as its type is.
+    Q_INVOKABLE QString setColumnWidth(const QString &markdown, const QString &col, qreal width) const;
     Q_INVOKABLE QString setView(const QString &markdown, const QVariantMap &view) const;
     /// Pastes tab/newline-separated @p text from displayed row @p start, column @p col (see DatabaseBlock::pasteRange).
     Q_INVOKABLE QString pasteRange(const QString &markdown, const QVariantList &displayedRows, int start, const QString &col, const QString &text,

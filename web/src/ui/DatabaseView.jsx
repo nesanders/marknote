@@ -219,12 +219,19 @@ function onTablePaste(e, db, order, groupOf, line, onOp) {
     onOp(ops);
 }
 
+/** Escape closes the menu, and nothing else: the note stays in the editor. */
+const closeOnEscape = (close) => (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    close();
+};
+
 /** A row's menu (docs/database.md): insert above or below, duplicate, delete. */
 function RowMenu({ menu, onOp, close }) {
     const ref = useRef(null);
     useEffect(() => {
         const away = (e) => !ref.current?.contains(e.target) && close();
-        const key = (e) => e.key === 'Escape' && close();
+        const key = closeOnEscape(close);
         document.addEventListener('pointerdown', away);
         document.addEventListener('keydown', key);
         ref.current?.querySelector('button')?.focus();
@@ -258,7 +265,7 @@ function ColumnMenu({ db, k, onOp, close }) {
     const [choices, setChoices] = useState((col.options ?? []).join('\n'));
     const rename = () => name.trim() && name.trim() !== col.name && onOp({ type: 'renameColumn', col: col.name, name });
     return (
-        <div class="db-panel db-colmenu" role="dialog" aria-label={`Column ${col.name}`} onKeyDown={(e) => e.key === 'Escape' && close()}>
+        <div class="db-panel db-colmenu" role="dialog" aria-label={`Column ${col.name}`} onKeyDown={closeOnEscape(close)}>
             <label>Name
                 <input type="text" value={name} data-key={`colname:${k}`} onInput={(e) => setName(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && (rename(), close())} onBlur={rename} />
@@ -277,7 +284,11 @@ function ColumnMenu({ db, k, onOp, close }) {
             <div class="db-row-buttons">
                 <button type="button" disabled={k === 0} onClick={() => onOp({ type: 'moveColumn', col: col.name, to: k - 1 })}>← Move</button>
                 <button type="button" disabled={k === db.columns.length - 1} onClick={() => onOp({ type: 'moveColumn', col: col.name, to: k + 1 })}>Move →</button>
-                <button type="button" class="danger" disabled={db.columns.length === 1} onClick={() => {
+                {col.width && <button type="button" key="width" onClick={() => {
+                    close(); // (nor is the focus left on the button after it: Delete)
+                    onOp({ type: 'columnWidths', widths: { [col.name]: 0 } });
+                }}>Default width</button>}
+                <button type="button" key="delete" class="danger" disabled={db.columns.length === 1} onClick={() => {
                     close();
                     onOp({ type: 'deleteColumn', col: col.name });
                 }}>Delete</button>
@@ -390,6 +401,37 @@ function countConditions(f) {
     return (f.and ?? f.or).reduce((n, c) => n + (c.and || c.or ? countConditions(c) : 1), 0);
 }
 
+// The widths of columns that were given none, once another one was (pixels; at least: they share what is left).
+const TYPE_WIDTHS = { text: 198, number: 90, select: 126, date: 146, checkbox: 60 };
+const HANDLE = '1.5rem';
+const ACTIONS = '1.8rem';
+
+/**
+ * How the table is laid out: {cls, width, cols: [css width]}. As its content
+ * wants while no column has a width of its own (docs/database.md); else each is
+ * as wide as it says, the others share the rest of the note's width, and what
+ * is left when all have one is empty.
+ */
+function layoutOf(types, widths) {
+    if (!widths.some(Boolean)) return { cls: '', width: '', cols: ['', ...widths.map(() => ''), ''] };
+    const least = widths.reduce((sum, w, k) => sum + (w || TYPE_WIDTHS[types[k]]), 0);
+    const all = widths.every(Boolean);
+    return {
+        cls: all ? ' db-sized db-all-sized' : ' db-sized',
+        width: `max(100%, calc(${HANDLE} + ${ACTIONS} + ${least}px))`,
+        cols: [HANDLE, ...widths.map((w) => (w ? `${w}px` : '')), all ? '' : ACTIONS],
+    };
+}
+
+/** Lays the table out like that right away, while an edge is dragged. */
+function lay(table, layout) {
+    table.className = `db-table${layout.cls}`;
+    table.style.width = layout.width;
+    [...table.querySelectorAll('col')].forEach((col, k) => {
+        col.style.width = layout.cols[k];
+    });
+}
+
 /** The interactive database. `markdown` is the block; ops are given to onOp (without `line`). */
 export function DatabaseView({ markdown, line, onOp }) {
     const db = Database.parse(markdown);
@@ -451,6 +493,49 @@ export function DatabaseView({ markdown, line, onOp }) {
             <td class="db-actions" />
         </tr>
     );
+    // Dragging the edge at the end of a column's header. The first time all columns get the width they
+    // are shown with, so that the others stay as they are.
+    const types = db.columns.map((c) => c.type);
+    const widths = db.columns.map((c) => c.width ?? 0);
+    const layout = layoutOf(types, widths);
+    const startSizing = (e, k) => {
+        if (e.button !== 0) return;
+        e.preventDefault(); // (the caret stays in the cell being edited)
+        const edge = e.currentTarget;
+        const table = edge.closest('table');
+        const scroller = table.parentElement;
+        const at = (ev) => ev.clientX + scroller.scrollLeft;
+        const from = at(e);
+        const shown = [...table.tHead.rows[0].cells].slice(1, -1).map((th) => Math.round(th.getBoundingClientRect().width));
+        let next = null;
+        edge.setPointerCapture(e.pointerId);
+        const move = (ev) => {
+            if (!next && Math.abs(at(ev) - from) < 3) return;
+            edge.classList.add('sizing');
+            const width = Math.min(Database.MAX_WIDTH, Math.max(Database.MIN_WIDTH, Math.round(shown[k] + at(ev) - from)));
+            next = widths.map((w, i) => (i === k ? width : w || shown[i]));
+            lay(table, layoutOf(types, next));
+        };
+        const up = (ev) => {
+            for (const type of ['pointermove', 'pointerup', 'pointercancel']) edge.removeEventListener(type, type === 'pointermove' ? move : up);
+            edge.classList.remove('sizing');
+            if (!next) return;
+            lay(table, layout); // (as it was drawn: what changes is drawn from there)
+            if (ev.type === 'pointercancel') return;
+            const ops = [{ type: 'columnWidths', widths: Object.fromEntries(db.columns.flatMap((c, i) => (next[i] === widths[i] ? [] : [[c.name, next[i]]]))) }];
+            // What is typed in a cell and not in the note yet goes along: the table can be drawn anew.
+            const el = document.activeElement;
+            const cell = table.contains(el) ? cellAt(el) : null;
+            if (cell) {
+                remember(line, el);
+                if (el.dataset.saved !== undefined && el.value !== el.dataset.saved) ops.unshift({ type: 'cell', row: cell.row, col: db.columns[cell.k].name, value: el.value });
+            }
+            onOp(ops);
+        };
+        edge.addEventListener('pointermove', move);
+        edge.addEventListener('pointerup', up);
+        edge.addEventListener('pointercancel', up);
+    };
     const body = [];
     const order = []; // rows in the order shown
     const groupOf = new Map(); // row -> values of its groups (for a new row next to it)
@@ -518,7 +603,8 @@ export function DatabaseView({ markdown, line, onOp }) {
             )}
             {typeof panel?.col === 'number' && db.columns[panel.col] && <ColumnMenu key={panel.col} db={db} k={panel.col} onOp={onOp} close={() => setPanel(null)} />}
             <div class="db-scroll">
-                <table class="db-table" onKeyDown={(e) => onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
+                <table class={`db-table${layout.cls}`} style={{ width: layout.width }} onKeyDown={(e) => onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
+                    <colgroup>{layout.cols.map((width) => <col style={{ width }} />)}</colgroup>
                     <thead>
                         <tr>
                             <th class="db-handle" aria-hidden="true" />
@@ -527,6 +613,11 @@ export function DatabaseView({ markdown, line, onOp }) {
                                     <button type="button" class="db-colhead" aria-expanded={panel?.col === k} onClick={() => setPanel(panel?.col === k ? null : { col: k })} title={`${TYPE_LABELS[c.type]} column`}>
                                         <span class="db-glyph" aria-hidden="true">{TYPE_GLYPHS[c.type]}</span>{c.name}
                                     </button>
+                                    <span class="db-edge" title="Drag to resize; double-click for the default width" onPointerDown={(e) => startSizing(e, k)}
+                                        onDblClick={(e) => {
+                                            e.stopPropagation(); // (the note as shown would open in the editor)
+                                            if (c.width) onOp({ type: 'columnWidths', widths: { [c.name]: 0 } });
+                                        }} />
                                 </th>
                             ))}
                             <th class="db-actions">

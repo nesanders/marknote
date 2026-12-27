@@ -22,8 +22,21 @@ BlockTemplate {
     readonly property string dbMd: root.block.data.database ?? ""
     readonly property var db: DatabaseHelper.parse(dbMd)
     // (The same ones after an edit that did not change them: the cells stay then, too.)
-    readonly property string columnsKey: JSON.stringify(db.columns ?? [])
+    readonly property string columnsKey: JSON.stringify((db.columns ?? []).map(c => ({ name: c.name, type: c.type, options: c.options })))
     readonly property var columns: JSON.parse(columnsKey)
+    /// The widths columns were given (docs/database.md), by name. Not among the above: the cells stay when they change.
+    readonly property var widths: {
+        const out = {};
+        for (const c of root.db.columns ?? []) {
+            if (c.width > 0) {
+                out[c.name] = c.width;
+            }
+        }
+        return out;
+    }
+    /// The column whose edge is being dragged, and how wide it is meanwhile.
+    property string sizingColumn: ""
+    property real sizingWidth: 0
     readonly property var rows: db.rows ?? []
     readonly property var view: db.view ?? ({ filter: { and: [] }, sort: [], group: [] })
     readonly property var result: DatabaseHelper.query(dbMd)
@@ -62,9 +75,18 @@ BlockTemplate {
         return root.columns.find(c => c.name === name) ?? null;
     }
 
-    function columnWidth(type: string): real {
-        const u = Kirigami.Units.gridUnit * root.fontSize / Math.max(1, Kirigami.Theme.defaultFont.pointSize);
-        switch (type) {
+    /// How much larger the text is than normal: so much wider are the columns, too.
+    readonly property real sizeFactor: root.fontSize / Math.max(1, Kirigami.Theme.defaultFont.pointSize)
+    function givenWidth(name: string): real {
+        return root.sizingColumn === name ? root.sizingWidth : root.widths[name] ?? 0;
+    }
+    function columnWidth(column: var): real {
+        const given = root.givenWidth(column.name);
+        if (given > 0) {
+            return Math.round(given * root.sizeFactor);
+        }
+        const u = Kirigami.Units.gridUnit * root.sizeFactor;
+        switch (column.type) {
         case "number": return u * 5;
         case "select": return u * 7;
         case "date": return u * 7;
@@ -75,7 +97,7 @@ BlockTemplate {
     readonly property real tableWidth: {
         let w = 0;
         for (const c of root.columns) {
-            w += root.columnWidth(c.type);
+            w += root.columnWidth(c);
         }
         return w;
     }
@@ -326,6 +348,12 @@ BlockTemplate {
             visible: columnMenu.info !== null && columnMenu.info.type === "select"
             height: visible ? implicitHeight : 0
             onTriggered: choicesDialog.openFor(columnMenu.col)
+        }
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu database column", "Default Width")
+            icon.name: "zoom-original"
+            enabled: root.givenWidth(columnMenu.col) > 0
+            onTriggered: root.commit(DatabaseHelper.setColumnWidth(root.dbMd, columnMenu.col, 0))
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
@@ -824,7 +852,7 @@ BlockTemplate {
         onKeyChanged: cell.enlist()
         Component.onDestruction: cell.unlist()
 
-        implicitWidth: root.columnWidth(cell.col.type)
+        implicitWidth: root.columnWidth(cell.col)
         implicitHeight: root.rowHeight
 
         GridLines {
@@ -835,6 +863,7 @@ BlockTemplate {
             id: editor
             anchors.fill: parent
             anchors.margins: 1
+            clip: root.givenWidth(cell.col.name) > 0 // (it may be too narrow for a date, say)
             sourceComponent: cell.col.type === "checkbox" ? checkCell
                 : cell.col.type === "select" ? selectCell
                 : cell.col.type === "date" ? dateCell
@@ -867,6 +896,16 @@ BlockTemplate {
                         border.width: field.activeFocus ? 1 : 0
                         border.color: Kirigami.Theme.highlightColor
                     }
+                    // A text the column is too narrow for shows its beginning, except while it is edited
+                    // (also from the row menu, which pastes at the caret).
+                    function showStart(): void {
+                        if (!activeFocus && !(rowMenu.visible && rowMenu.field === field)) {
+                            cursorPosition = 0;
+                        }
+                    }
+                    onTextChanged: showStart()
+                    onActiveFocusChanged: showStart()
+                    Component.onCompleted: showStart()
                     onEditingFinished: if (text !== cell.value) cell.set(text)
                     onAccepted: {
                         // Enter: keep the text, then the next row (a new one at the end).
@@ -1051,72 +1090,142 @@ BlockTemplate {
                         }
                     }
 
-                    // Column headers.
-                    Row {
-                        Item {
-                            width: table.gutter
-                            height: 1
-                        }
-                        Repeater {
-                            model: root.columns
-                            delegate: Rectangle {
-                                id: head
-                                required property var modelData
-                                width: root.columnWidth(head.modelData.type)
-                                height: root.rowHeight
-                                color: headHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
+                    // Column headers, and over them the edges to resize the columns with.
+                    Item {
+                        width: headRow.width
+                        height: headRow.height
+                        z: 1 // the line at an edge being dragged goes over the rows
 
-                                GridLines {
-                                    anchors.fill: parent
-                                    withTop: true
-                                }
+                        Row {
+                            id: headRow
+                            Item {
+                                width: table.gutter
+                                height: 1
+                            }
+                            Repeater {
+                                model: root.columns
+                                delegate: Rectangle {
+                                    id: head
+                                    required property var modelData
+                                    width: root.columnWidth(head.modelData)
+                                    height: root.rowHeight
+                                    color: headHover.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.06) : "transparent"
 
-                                HoverHandler {
-                                    id: headHover
-                                    cursorShape: Qt.PointingHandCursor
-                                }
-                                TapHandler {
-                                    onTapped: {
-                                        columnMenu.col = head.modelData.name;
-                                        columnMenu.popup(head, 0, head.height);
+                                    GridLines {
+                                        anchors.fill: parent
+                                        withTop: true
                                     }
-                                }
-                                QQC2.ToolTip.visible: headHover.hovered
-                                QQC2.ToolTip.text: i18nc("@info:tooltip %1 is a column type", "%1 column — click for options", DatabaseHelper.typeLabel(head.modelData.type))
-                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: Kirigami.Units.smallSpacing
-                                    anchors.rightMargin: Kirigami.Units.smallSpacing
-                                    spacing: Kirigami.Units.smallSpacing
-                                    Kirigami.Icon {
-                                        source: DatabaseHelper.typeIcon(head.modelData.type)
-                                        implicitWidth: Kirigami.Units.iconSizes.small
-                                        implicitHeight: Kirigami.Units.iconSizes.small
-                                        opacity: 0.6
+                                    HoverHandler {
+                                        id: headHover
+                                        cursorShape: Qt.PointingHandCursor
                                     }
-                                    // Muted, as in Notion.
-                                    QQC2.Label {
-                                        text: head.modelData.name
-                                        textFormat: Text.PlainText
-                                        font.pointSize: root.fontSize
-                                        color: Kirigami.Theme.disabledTextColor
-                                        elide: Text.ElideRight
-                                        horizontalAlignment: head.modelData.type === "number" ? Text.AlignRight : Text.AlignLeft
-                                        Layout.fillWidth: true
+                                    TapHandler {
+                                        onTapped: {
+                                            columnMenu.col = head.modelData.name;
+                                            columnMenu.popup(head, 0, head.height);
+                                        }
+                                    }
+                                    QQC2.ToolTip.visible: headHover.hovered
+                                    QQC2.ToolTip.text: i18nc("@info:tooltip %1 is a column type", "%1 column — click for options", DatabaseHelper.typeLabel(head.modelData.type))
+                                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Kirigami.Units.smallSpacing
+                                        anchors.rightMargin: Kirigami.Units.smallSpacing
+                                        spacing: Kirigami.Units.smallSpacing
+                                        Kirigami.Icon {
+                                            source: DatabaseHelper.typeIcon(head.modelData.type)
+                                            implicitWidth: Kirigami.Units.iconSizes.small
+                                            implicitHeight: Kirigami.Units.iconSizes.small
+                                            opacity: 0.6
+                                        }
+                                        // Muted, as in Notion.
+                                        QQC2.Label {
+                                            text: head.modelData.name
+                                            textFormat: Text.PlainText
+                                            font.pointSize: root.fontSize
+                                            color: Kirigami.Theme.disabledTextColor
+                                            elide: Text.ElideRight
+                                            horizontalAlignment: head.modelData.type === "number" ? Text.AlignRight : Text.AlignLeft
+                                            Layout.fillWidth: true
+                                        }
                                     }
                                 }
                             }
+                            QQC2.ToolButton {
+                                height: root.rowHeight
+                                icon.name: "list-add"
+                                display: QQC2.AbstractButton.IconOnly
+                                text: i18nc("@action:button", "Add Column")
+                                QQC2.ToolTip.visible: hovered
+                                QQC2.ToolTip.text: text
+                                onClicked: root.commit(DatabaseHelper.addColumn(root.dbMd, i18nc("@item default column name", "Column"), "text"))
+                            }
                         }
-                        QQC2.ToolButton {
-                            height: root.rowHeight
-                            icon.name: "list-add"
-                            display: QQC2.AbstractButton.IconOnly
-                            text: i18nc("@action:button", "Add Column")
-                            QQC2.ToolTip.visible: hovered
-                            QQC2.ToolTip.text: text
-                            onClicked: root.commit(DatabaseHelper.addColumn(root.dbMd, i18nc("@item default column name", "Column"), "text"))
+
+                        Repeater {
+                            model: root.columns
+                            delegate: MouseArea {
+                                id: edge
+                                objectName: "columnEdge"
+                                required property int index
+                                required property var modelData
+
+                                readonly property bool sizing: root.sizingColumn === edge.modelData.name
+                                property real pressAt: 0
+                                property real pressWidth: 0
+                                function at(mouse: var): real { // (the column's edge goes along with the mouse, and the table can be scrolled)
+                                    return mapToItem(root, mouse.x, 0).x + tableFlick.contentX;
+                                }
+
+                                x: {
+                                    let end = table.gutter;
+                                    for (let k = 0; k <= edge.index && k < root.columns.length; ++k) {
+                                        end += root.columnWidth(root.columns[k]);
+                                    }
+                                    return end - Math.round(width / 2);
+                                }
+                                width: Math.round(Kirigami.Units.gridUnit * 0.6)
+                                height: root.rowHeight
+                                hoverEnabled: true
+                                preventStealing: true
+                                cursorShape: Qt.SplitHCursor
+
+                                onPressed: (mouse) => {
+                                    pressAt = at(mouse);
+                                    pressWidth = root.columnWidth(edge.modelData);
+                                }
+                                onPositionChanged: (mouse) => {
+                                    const by = at(mouse) - pressAt;
+                                    if (pressed && (edge.sizing || Math.abs(by) > 2)) {
+                                        root.sizingWidth = Math.max(DatabaseHelper.minColumnWidth, Math.min(DatabaseHelper.maxColumnWidth, Math.round((pressWidth + by) / root.sizeFactor)));
+                                        root.sizingColumn = edge.modelData.name;
+                                    }
+                                }
+                                onReleased: {
+                                    if (edge.sizing) {
+                                        root.commit(DatabaseHelper.setColumnWidth(root.dbMd, edge.modelData.name, root.sizingWidth));
+                                        root.sizingColumn = "";
+                                        tableFlick.returnToBounds();
+                                    }
+                                }
+                                onCanceled: root.sizingColumn = ""
+                                onDoubleClicked: root.commit(DatabaseHelper.setColumnWidth(root.dbMd, edge.modelData.name, 0))
+
+                                QQC2.ToolTip.text: i18nc("@info:tooltip", "Drag to resize, double-click for the default width")
+                                QQC2.ToolTip.visible: containsMouse && !pressed
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                Rectangle {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: 2
+                                    height: edge.sizing ? table.height : parent.height
+                                    color: Kirigami.Theme.highlightColor
+                                    visible: edge.containsMouse || edge.sizing
+                                }
+                            }
                         }
                     }
 

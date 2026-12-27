@@ -89,8 +89,8 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
   the notebook syncs there. Same format on desktop and web: [docs/attachments.md](docs/attachments.md).
 - **Database blocks** (`/` › *Database*, *Insert › Database*): a Notion-style table with
   typed columns (text, number, select, date, checkbox) and a saved view: nested and/or
-  filters, multi-level sorts and nested group-bys. Plain Markdown table plus one comment,
-  the same on desktop and web: [docs/database.md](docs/database.md).
+  filters, multi-level sorts and nested group-bys. Drag the edge of a column's header to resize
+  it. Plain Markdown table plus one comment, the same on desktop and web: [docs/database.md](docs/database.md).
 - **Comments and suggested edits** (desktop: select text, then *Edit › Add Comment…*
   (Ctrl+Alt+M) or *Suggest Edit…*; web: the Comment / Suggest bubble on a selection, or the
   editor's format bar): threads with replies, resolve/reopen, and suggestions to
