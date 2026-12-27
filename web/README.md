@@ -79,7 +79,8 @@ nothing is saved).
   (see [docs/todo.md](../docs/todo.md#actions)).
 - **Database blocks** (`/database`, or the + menu): a table with typed columns
   (text, number, select, date, checkbox) and a saved view with nested filters
-  (and/or groups), multi-level sorts and nested group-bys. Stored as a plain
+  (and/or groups), multi-level sorts and nested group-bys. Drag the edge of a
+  column's header to resize it. Stored as a plain
   Markdown table plus a comment with the types and view
   (see [docs/database.md](../docs/database.md)).
 - **Comments and suggested edits**: select text, then Comment or Suggest (in the

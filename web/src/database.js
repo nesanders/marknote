@@ -8,6 +8,9 @@
 // the same fixtures (src/autotests/data/database.json).
 
 export const TYPES = ['text', 'number', 'select', 'date', 'checkbox'];
+/** What a column can be resized to, in pixels (at the normal size of text). */
+export const MIN_WIDTH = 40;
+export const MAX_WIDTH = 2000;
 const MARKER_RE = /^<!--\s*marknote-db\s+(\{.*\})\s*-->\s*$/;
 const ROW_RE = /^ {0,3}\|/;
 const DELIM_CELL_RE = /^:?-+:?$/;
@@ -108,6 +111,9 @@ function parseMeta(json) {
     return meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : null;
 }
 
+/** A column's width as stored: whole pixels, 0 for none (as wide as its type is). */
+const cleanWidth = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(v))) : 0);
+
 function cleanView(v) {
     const view = v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {};
     view.sort = Array.isArray(view.sort) ? view.sort.filter((s) => s && typeof s.col === 'string').map((s) => ({ col: s.col, dir: s.dir === 'desc' ? 'desc' : 'asc' })) : [];
@@ -144,6 +150,8 @@ function parseBlockAt(lines, i) {
         const type = TYPES.includes(c.type) ? c.type : 'text';
         const col = { name, type };
         if (type === 'select') col.options = Array.isArray(c.options) ? c.options.map(String) : [];
+        const width = cleanWidth(c.width);
+        if (width) col.width = width;
         return col;
     });
     let end = i + 3;
@@ -203,7 +211,7 @@ export function parse(markdown) {
 /** The block's lines. */
 export function serialize(db) {
     const columns = {};
-    for (const c of db.columns) columns[c.name] = c.type === 'select' ? { options: c.options ?? [], type: c.type } : { type: c.type };
+    for (const c of db.columns) columns[c.name] = { ...(c.type === 'select' ? { options: c.options ?? [] } : {}), type: c.type, ...(c.width ? { width: c.width } : {}) };
     const view = {};
     if (db.view.filter && (db.view.filter.and ?? db.view.filter.or).length) view.filter = db.view.filter;
     if (db.view.sort.length) view.sort = db.view.sort;
@@ -299,6 +307,7 @@ function freeName(db, name) {
  *   {type: 'moveColumn', line, col, to}
  *   {type: 'columnType', line, col, colType, options?}  (values are converted)
  *   {type: 'options', line, col, options}               (a select column's choices, in order)
+ *   {type: 'columnWidths', line, widths: {col: pixels}} (0: as wide as its type is again)
  *   {type: 'view', line, view}                          ({filter, sort, group})
  */
 export function apply(body, op) {
@@ -388,6 +397,17 @@ function applyLf(body, op) {
         if (ci < 0 || db.columns[ci].type !== 'select' || !Array.isArray(op.options)) return null;
         db.columns[ci].options = [...new Set(op.options.map((o) => String(o).trim()).filter(Boolean))];
         break;
+    case 'columnWidths': {
+        const known = Object.keys(op.widths ?? {}).filter((name) => colIndex(db, name) >= 0);
+        if (!known.length) return null;
+        for (const name of known) {
+            const width = cleanWidth(op.widths[name]);
+            const col = db.columns[colIndex(db, name)];
+            if (width) col.width = width;
+            else delete col.width;
+        }
+        break;
+    }
     case 'view':
         db.view = cleanView(op.view);
         for (const name of viewColumns(db.view)) if (colIndex(db, name) < 0) renameInView(db.view, name, null);

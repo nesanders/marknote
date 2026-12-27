@@ -364,6 +364,105 @@
         "value": "2"
       },
       "expected": "<!-- marknote-db {\"columns\":{\"Done\":{\"type\":\"checkbox\"},\"Name\":{\"type\":\"text\"},\"Note\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | Note | Done |\n| --- | --- | --- |\n| a | 2 | [ ] |\n| b | either this \\| or that | [x] |\n| c | alone | [ ] |\n"
+    },
+    {
+      "name": "column widths are kept",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "column widths: whole pixels in bounds, others are none",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":\"9\"},\"Task\":{\"type\":\"text\",\"width\":12.4}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\",\"width\":40}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "column widths: too wide, and less than none",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":-5},\"Task\":{\"type\":\"text\",\"width\":99999}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "rewrite",
+        "line": 0
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\",\"width\":2000}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "resize a column",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "columnWidths",
+        "line": 0,
+        "widths": {
+          "Task": 251.5
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\",\"width\":252}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "resize several columns, one that is not there",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "columnWidths",
+        "line": 1,
+        "widths": {
+          "State": 80,
+          "Task": 200,
+          "Gone": 90
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":80},\"Task\":{\"type\":\"text\",\"width\":200}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "a column as wide as its type is again",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "columnWidths",
+        "line": 0,
+        "widths": {
+          "Task": 0
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\"}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "resize a column that is not there",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "columnWidths",
+        "line": 0,
+        "widths": {
+          "Gone": 90
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "a renamed column keeps its width",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "renameColumn",
+        "line": 0,
+        "col": "Task",
+        "name": "Job"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Job\":{\"type\":\"text\",\"width\":300},\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120}},\"view\":{}} -->\n| Job | State |\n| --- | --- |\n| a | Open |"
+    },
+    {
+      "name": "a column of another type keeps its width",
+      "input": "<!-- marknote-db {\"columns\":{\"State\":{\"options\":[\"Open\"],\"type\":\"select\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |",
+      "op": {
+        "type": "columnType",
+        "line": 0,
+        "col": "State",
+        "colType": "text"
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"State\":{\"type\":\"text\",\"width\":120},\"Task\":{\"type\":\"text\",\"width\":300}},\"view\":{}} -->\n| Task | State |\n| --- | --- |\n| a | Open |"
     }
   ],
   "queries": [

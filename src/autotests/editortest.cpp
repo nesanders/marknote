@@ -1306,6 +1306,136 @@ ApplicationWindow {
         }
     }
 
+    /// The edge of a database column is dragged to make it wider or narrower (docs/database.md).
+    void databaseColumnWidths()
+    {
+        const QString note = u"Top\n\n<!-- marknote-db {\"columns\":{\"N\":{\"type\":\"number\"},\"Name\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name | N |\n| --- | ---: |\n| one | 1 |\n| two | 2 |\n\nEnd"_s;
+        const auto edges = [&] {
+            QList<QQuickItem *> out;
+            const std::function<void(QQuickItem *)> look = [&](QQuickItem *at) {
+                if (at->isVisible() && at->objectName() == u"columnEdge"_s) {
+                    out << at;
+                }
+                for (QQuickItem *child : at->childItems()) {
+                    look(child);
+                }
+            };
+            look(m_window->contentItem());
+            return out;
+        };
+        const auto middle = [&](int n) {
+            QQuickItem *edge = edges().at(n);
+            return edge->mapToScene(QPointF(edge->width() / 2, edge->height() / 2));
+        };
+        const auto marker = [&] {
+            settle();
+            return model()->toMarkdown().split(u'\n').filter(u"marknote-db"_s).value(0);
+        };
+        const auto widthOf = [&](const QString &column) {
+            const QRegularExpression re(u"\"%1\":\\{\"type\":\"[a-z]+\"(?:,\"width\":(\\d+))?\\}"_s.arg(column));
+            return re.match(marker()).captured(1).toInt();
+        };
+        open(note);
+        settle(100);
+        QCOMPARE(edges().size(), 2);
+        // What is typed in a cell and not in the note yet stays, with the caret.
+        press(u"click one"_s);
+        press(u"End"_s);
+        press(u"type x"_s);
+        QQuickItem *cell = field();
+        const double before = middle(0).x();
+        const double next = middle(1).x() - before;
+        drag(middle(0), middle(0) + QPointF(60, 5));
+        QCOMPARE(field(), cell);
+        QCOMPARE(cell->property("text").toString(), u"onex"_s);
+        const int wide = widthOf(u"Name"_s);
+        QVERIFY2(wide > 100, qPrintable(marker()));
+        QCOMPARE(widthOf(u"N"_s), 0); // the others stay as they are
+        QVERIFY2(std::abs(middle(0).x() - before - 60) < 3, qPrintable(QString::number(middle(0).x() - before)));
+        QVERIFY(std::abs(middle(1).x() - middle(0).x() - next) < 1);
+        press(u"type y"_s);
+        press(u"Return"_s);
+        QVERIFY(model()->toMarkdown().contains(u"| onexy | 1 |"_s));
+        QCOMPARE(widthOf(u"Name"_s), wide);
+        // As narrow as can be, and no narrower.
+        drag(middle(1), middle(1) - QPointF(400, 0));
+        QCOMPARE(widthOf(u"N"_s), 40);
+        // One step to undo; a double click is the way back, too.
+        m_manager.undo();
+        QCOMPARE(widthOf(u"N"_s), 0);
+        QCOMPARE(widthOf(u"Name"_s), wide);
+        QTest::mouseDClick(m_window, Qt::LeftButton, {}, middle(0).toPoint());
+        QCOMPARE(widthOf(u"Name"_s), 0);
+        QVERIFY(std::abs(middle(0).x() - before) < 1);
+        // A click on it does nothing.
+        const QString now = marker();
+        QTest::mouseClick(m_window, Qt::LeftButton, {}, middle(0).toPoint());
+        QCOMPARE(marker(), now);
+        // The columns are as wide in larger text as they are to the text: what is stored is for the normal size.
+        const int zoom = Config::self()->editorZoom();
+        Config::self()->setEditorZoom(200);
+        settle(100);
+        const double large = middle(0).x();
+        drag(middle(0), middle(0) + QPointF(60, 0));
+        QVERIFY(std::abs(middle(0).x() - large - 60) < 4);
+        const double shown = middle(1).x() - middle(0).x();
+        const int stored = widthOf(u"Name"_s);
+        Config::self()->setEditorZoom(zoom);
+        settle(100);
+        QVERIFY(middle(1).x() - middle(0).x() < shown);
+        QCOMPARE(widthOf(u"Name"_s), stored);
+        QVERIFY2(stored < wide * 1.5, qPrintable(QString::number(stored)));
+    }
+
+    /// A text its column is too narrow for shows its beginning, and the caret's place only while it is edited.
+    void databaseLongText()
+    {
+        const QString longText = u"start of a text that is much longer than its column is wide, up to its end"_s;
+        open(u"Top\n\n<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\",\"width\":120}},\"view\":{}} -->\n| Name |\n| --- |\n| %1 |\n| two |\n\nEnd"_s
+                 .arg(longText));
+        settle(100);
+        const auto shown = [](QQuickItem *cell, int position) {
+            QRectF r;
+            QMetaObject::invokeMethod(cell, "positionToRectangle", Q_RETURN_ARG(QRectF, r), Q_ARG(int, position));
+            return r.left() >= 0 && r.right() <= cell->width();
+        };
+        QQuickItem *cell = nullptr;
+        const std::function<void(QQuickItem *)> look = [&](QQuickItem *at) {
+            if (at->isVisible() && at->property("text").toString() == longText && at->property("cursorPosition").isValid()) {
+                cell = at;
+            }
+            for (QQuickItem *child : at->childItems()) {
+                look(child);
+            }
+        };
+        look(m_window->contentItem());
+        QVERIFY(cell);
+        QVERIFY(shown(cell, 0));
+        press(u"click start of"_s);
+        QCOMPARE(field()->property("text").toString(), longText);
+        cell = field();
+        press(u"End"_s);
+        QVERIFY(shown(cell, longText.size()));
+        QVERIFY(!shown(cell, 0));
+        // The menu of the row, which can paste there, leaves the caret alone.
+        press(u"Left"_s);
+        press(u"Left"_s);
+        QTest::mouseClick(m_window, Qt::RightButton, {}, cell->mapToScene(QPointF(cell->width() / 2, cell->height() / 2)).toPoint());
+        settle(300);
+        QVERIFY(!cell->hasActiveFocus());
+        QCOMPARE(cell->property("cursorPosition").toInt(), longText.size() - 2);
+        QTest::keyClick(m_window, Qt::Key_Escape);
+        settle(300);
+        // Elsewhere: the beginning again.
+        press(u"click two"_s);
+        press(u"click start of"_s);
+        press(u"End"_s);
+        press(u"click two"_s);
+        QVERIFY(!cell->hasActiveFocus());
+        QVERIFY(shown(cell, 0));
+        QVERIFY(model()->toMarkdown().contains(longText));
+    }
+
     /// To look at one case: EDIT_NOTE="- one\\n\\n‹Two›" EDIT_STEPS="Backspace, click one" editortest tryOut
     void tryOut()
     {

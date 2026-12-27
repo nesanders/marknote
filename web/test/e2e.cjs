@@ -2854,6 +2854,103 @@ async function demoAttachments(browser, errors) {
     await ctx.close();
 }
 
+/** The edges of a database's columns: dragged, they keep their place under the pointer and the other columns their widths. */
+async function demoDbWidths(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Scratch")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    await page.locator('.cm-line', { hasText: 'A plain note' }).click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\n\n/database');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.keyboard.press('Enter');
+    const source = async () => {
+        const mode = await page.locator('.rendered').count() ? 'Viewing' : 'Editing';
+        await setMode(page, 'Editing');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await page.waitForSelector('.cm-source');
+        const text = (await page.locator('.cm-line').allTextContents()).join('\n');
+        await page.getByRole('button', { name: 'Source', exact: true }).click();
+        await setMode(page, mode);
+        return JSON.parse(/marknote-db (\{.*\}) -->/.exec(text)[1]).columns;
+    };
+    for (const [mode, home] of [['Editing', '.cm-db'], ['Viewing', '.rendered']]) {
+        await setMode(page, mode);
+        await page.waitForSelector(`${home} .db-view`);
+        const widths = async () => {
+            await page.waitForTimeout(150); // (drawn again from the note)
+            return page.locator(`${home} .db-table thead th`).evaluateAll((ths) => ths.slice(1, -1).map((th) => Math.round(th.getBoundingClientRect().width)));
+        };
+        const drag = async (k, by, steps = 5) => {
+            const b = await page.locator(`${home} .db-edge`).nth(k).boundingBox();
+            const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + by, y + 3, { steps });
+            const under = await page.locator(`${home} .db-edge`).nth(k).boundingBox();
+            await page.mouse.up();
+            return under.x + under.width / 2 - x; // how far the edge went along
+        };
+        const near = (a, b, what) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= 2, `${mode}, ${what}: ${a} instead of ${b}`));
+        // A cell being edited: what is typed in it is kept, and the caret.
+        await page.locator(`${home} .db-row input.db-input`).first().click();
+        await page.keyboard.press('Control+a');
+        await page.keyboard.type(`Typed ${mode}`);
+        const before = await widths();
+        assert.ok(Math.abs((await drag(0, 90)) - 90) <= 2);
+        near(await widths(), [before[0] + 90, before[1], before[2]], 'wider');
+        await page.waitForFunction((v) => document.activeElement?.value === v, `Typed ${mode}`);
+        if (mode === 'Editing') await shot(page, 'database-widths');
+        await drag(1, -300);
+        near(await widths(), [before[0] + 90, 40, before[2]], 'as narrow as can be');
+        if (mode === 'Editing') {
+            await page.getByRole('button', { name: 'Undo', exact: true }).click();
+            near(await widths(), [before[0] + 90, before[1], before[2]], 'undone');
+            await page.getByRole('button', { name: 'Redo', exact: true }).click();
+            near(await widths(), [before[0] + 90, 40, before[2]], 'redone');
+        }
+        // Less than the note is wide: the others stay as they are, and the rest is empty.
+        await drag(0, -200);
+        near(await widths(), [before[0] - 110, 40, before[2]], 'narrower than the note');
+        await drag(0, 200);
+        const stored = await source();
+        near([stored.Name.width, stored.Status.width, stored.Date.width], [before[0] + 90, 40, before[2]], 'stored');
+        await page.waitForSelector(`${home} .db-view`);
+        near(await widths(), [before[0] + 90, 40, before[2]], 'after a look at the source');
+        assert.ok(await page.locator(`${home} .db-row input.db-input`).first().evaluate((i, v) => i.value === v, `Typed ${mode}`));
+        // Much wider than the note: it scrolls, and the edge stays under the pointer.
+        await drag(0, 500, 20);
+        assert.ok(await page.locator(`${home} .db-scroll`).evaluate((s) => s.scrollWidth > s.clientWidth + 100));
+        assert.ok(await page.locator(`${home} .db-view`).evaluate((v) => v.getBoundingClientRect().right < innerWidth), `${mode}: the note got wider`);
+        // A click does nothing; a double click takes the width away, as the column's menu does.
+        await page.locator(`${home} .db-edge`).nth(1).click();
+        assert.equal((await widths())[1], 40);
+        await page.locator(`${home} .db-edge`).nth(1).dblclick();
+        await page.waitForFunction((h) => (document.querySelectorAll(`${h} .db-table thead th`)[2]?.getBoundingClientRect().width ?? 0) > 100, home);
+        for (const name of ['Name', 'Date']) {
+            await page.locator(`${home} .db-colhead`, { hasText: name }).click();
+            await page.click(`${home} .db-colmenu button:has-text("Default width")`);
+            await page.waitForFunction((h) => document.querySelector(`${h} .db-table`) && !document.querySelector(`${h} .db-colmenu`), home);
+        }
+        // Without a width there is nothing to take away; Escape closes the menu, and leaves the note in its mode.
+        await page.locator(`${home} .db-colhead`, { hasText: 'Date' }).click();
+        await page.locator(`${home} .db-colmenu button`, { hasText: 'Move →' }).waitFor();
+        assert.equal(await page.locator(`${home} .db-colmenu button:has-text("Default width")`).count(), 0);
+        await page.locator(`${home} .db-colmenu input`).first().click();
+        await page.keyboard.press('Escape');
+        await page.waitForFunction((h) => document.querySelector(`${h} .db-table`) && !document.querySelector('.db-colmenu'), home);
+        assert.ok(Object.values(await source()).every((c) => c.width === undefined));
+        await page.waitForSelector(`${home} .db-view`);
+        near(await widths(), before, 'as at first');
+    }
+    await ctx.close();
+}
+
 /** A CSV file becomes a table or a database block, from its card or the block's menu, in the editor and in the note as shown. */
 async function demoCsv(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -3303,7 +3400,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo csv', demoCsv], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo csv', demoCsv], ['demo database widths', demoDbWidths], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {
