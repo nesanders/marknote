@@ -393,6 +393,9 @@ Item {
         function onFocusRequested(block, cursorPosition) {
             typeAhead.hold(block);
         }
+        function onFocusRequestedOnTable(block, row, column, cursorPosition) {
+            typeAhead.hold(block);
+        }
         function onSelectedBlocksChanged() {
             if (!root.kbMoving) {
                 root.kbAnchor = null; // (selected in another way since)

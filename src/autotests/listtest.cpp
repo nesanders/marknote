@@ -4,6 +4,7 @@
 #include "../joinlines.h"
 #include "../noteimage.h"
 #include "../quickopen.h"
+#include "../styles.h"
 #include "../turninto.h"
 #include "../words.h"
 #include "../colors.h"
@@ -370,6 +371,46 @@ private Q_SLOTS:
         QCOMPARE(Colors::renderHtml(u"<p>a <span style=\"color:red\">b</span> <span style=\"color:black\">c</span></p>"_s, false),
                  u"<p>a <span style=\"color:#c9372c\">b</span> <span style=\"color:black\">c</span></p>"_s);
         QCOMPARE(Colors::parts(u"a <span style=\"color:red\">b c</span> d"_s, 0, 28), (QList<std::pair<int, int>>{{0, 1}, {26, 27}}));
+    }
+
+    // Bold, italic … on and off: the web app's tests have the same cases.
+    void styles_data()
+    {
+        QTest::addColumn<QJsonObject>("one");
+        QFile f(QStringLiteral(RULES_DIR "/styles.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray cases = QJsonDocument::fromJson(f.readAll())[u"cases"_s].toArray();
+        QVERIFY(!cases.isEmpty());
+        for (const QJsonValue &one : cases) {
+            QTest::newRow(qPrintable(one[u"style"_s].toString() + u' ' + one[u"before"_s].toString())) << one.toObject();
+        }
+    }
+    void styles()
+    {
+        QFETCH(QJsonObject, one);
+        const QString before = one[u"before"_s].toString();
+        const QString name = one[u"style"_s].toString();
+        const Styles::Style style = name == u"bold" ? Styles::Bold : name == u"italic" ? Styles::Italic : name == u"strike" ? Styles::Strike : Styles::Code;
+        const auto caret = before.indexOf(u'‸');
+        const int from = int(caret >= 0 ? caret : before.indexOf(u'«'));
+        const int to = int(caret >= 0 ? caret : before.indexOf(u'»') - 1);
+        static const QRegularExpression marks(u"[«»‸]"_s);
+        const auto made = Styles::toggle(QString(before).remove(marks), from, to, style, u"text"_s);
+        QCOMPARE(made.has_value(), !one[u"after"_s].isNull());
+        if (!made) {
+            return;
+        }
+        QString after = made->text;
+        if (made->from == made->to) {
+            after.insert(made->from, u'‸');
+        } else {
+            after.insert(made->to, u'»');
+            after.insert(made->from, u'«');
+            if (caret < 0) {
+                QCOMPARE(Styles::has(made->text, made->from, made->to, style), !Styles::has(QString(before).remove(marks), from, to, style));
+            }
+        }
+        QCOMPARE(after, one[u"after"_s].toString());
     }
 
     // A block as another kind, and links to blocks: the web app's tests have the same cases.

@@ -824,6 +824,57 @@ QList<std::pair<int, int>> parts(const QString &text, int from, int to)
     return out;
 }
 
+QList<Place> places(const QString &text)
+{
+    // Between the lines of one paragraph: a line end, and the marks of the quote it is in.
+    static const QRegularExpression soft(u"^[ \\t\\\\]*\\r?\\n[ \\t>]*$"_s);
+    // (Not from a heading or a callout's title on.)
+    static const QRegularExpression own(u"(?:#|\\][+-]?)[ \\t]*$"_s);
+    QList<Place> out;
+    for (const Segment &s : segments(text)) {
+        out.append({s.from, s.to, s.from, s.to});
+    }
+    for (qsizetype i = 1; i < out.size(); ++i) {
+        const Place &last = out.at(i - 1);
+        const int line = last.from > 0 ? int(text.lastIndexOf(u'\n', last.from - 1)) + 1 : 0;
+        if (soft.match(text.mid(last.to, out.at(i).from - last.to)).hasMatch() && !own.match(text.mid(line, last.from - line)).hasMatch()) {
+            out[i].start = last.start;
+        }
+    }
+    for (qsizetype i = out.size() - 1; i > 0; --i) {
+        if (out.at(i - 1).start == out.at(i).start) {
+            out[i - 1].end = out.at(i).end;
+        }
+    }
+    return out;
+}
+
+QList<Node> inlineNodes(const QString &text, int from, int to)
+{
+    QList<Node> out;
+    const auto walk = [&](const auto &self, const std::vector<Item> &items) -> void {
+        for (const Item &it : items) {
+            if (it.kind != Item::Leaf) {
+                const Node::Kind kind = it.kind == Item::Link ? Node::Link
+                    : it.kind == Item::ReviewMarker           ? Node::Review
+                    : text.at(it.a) == u'~'                   ? Node::Strike
+                    : it.from - it.a == 2                     ? Node::Bold
+                                                              : Node::Italic;
+                out.append({kind, it.a, it.from, it.to, it.b});
+                self(self, it.items);
+            } else if (it.b - it.a > 1) {
+                int ticks = 0;
+                while (it.a + ticks + 1 < it.b && text.at(it.a + ticks) == u'`') {
+                    ++ticks;
+                }
+                out.append({ticks ? Node::Code : Node::Whole, it.a, it.a + ticks, it.b - ticks, it.b});
+            }
+        }
+    };
+    walk(walk, parse(text, from, to, Now()));
+    return out;
+}
+
 Look colorsOf(const QString &text, int from, int to)
 {
     QSet<QString> colors;

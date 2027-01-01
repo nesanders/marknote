@@ -186,15 +186,23 @@ BlockTemplate {
         }
     }
 
-    /// Enter: the same column one row down; on the last row, a new row (in the same group).
-    function moveDown(row: int, col: string): void {
+    /// Enter: the same column one row down; on the last row, a new row (in the same group). @p edit keeps what is
+    /// typed in the row, which can put it in another place, or out of sight.
+    function moveDown(row: int, col: string, edit: var): void {
         const i = root.displayRows.indexOf(row);
-        if (i >= 0 && i + 1 < root.displayRows.length) {
-            root.focusCell(root.displayRows[i + 1], col);
+        const below = i >= 0 && i + 1 < root.displayRows.length ? root.displayRows[i + 1] : -1;
+        const prefill = root.rowPrefill(row);
+        edit?.();
+        if (below >= 0) {
+            root.focusCell(below, col);
             return;
         }
         const added = root.rows.length;
-        root.commit(DatabaseHelper.addRow(root.dbMd, root.rowPrefill(row)));
+        const more = DatabaseHelper.addRow(root.dbMd, prefill);
+        if (!DatabaseHelper.shows(more, added)) {
+            return; // (the filter would hide it)
+        }
+        root.commit(more);
         root.focusCell(added, col);
     }
 
@@ -206,7 +214,7 @@ BlockTemplate {
 
     /// Key handling shared by every cell editor; @p field is the text field, if the cell has one.
     function cellShortcut(event: var): void {
-        event.accepted = event.matches(StandardKey.Copy) || event.matches(StandardKey.Paste);
+        event.accepted = event.matches(StandardKey.Copy) || event.matches(StandardKey.Paste) || event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo);
     }
     function cellKey(cell: var, event: var, field: var): void {
         if (event.matches(StandardKey.Copy)) {
@@ -222,9 +230,27 @@ BlockTemplate {
             }
             event.accepted = true;
             root.pasteAt(cell.row, cell.col.name, text);
-        } else if (!field && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+        } else if (event.matches(StandardKey.Undo) || event.matches(StandardKey.Redo)) {
+            const undoes = event.matches(StandardKey.Undo);
+            if (field && (undoes ? field.canUndo && field.text !== cell.value : field.canRedo && !CommandManager.canRedo)) {
+                return; // what is typed here and not in the note yet
+            }
             event.accepted = true;
-            root.moveDown(cell.row, cell.col.name);
+            if (undoes) {
+                CommandManager.undo();
+            } else {
+                CommandManager.redo();
+            }
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            // Keep the text, then the next row (a new one at the end). (Not in onAccepted: that comes after
+            // onEditingFinished, when the row can be in another place already.)
+            event.accepted = true;
+            const typed = field ? field.text : cell.value;
+            root.moveDown(cell.row, cell.col.name, () => {
+                if (typed !== cell.value) {
+                    cell.set(typed);
+                }
+            });
         } else if (field && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
                    && !(event.modifiers & (Qt.ShiftModifier | Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
             // Up/Down: the cell above or below; past the first or last row, the block around.
@@ -232,12 +258,12 @@ BlockTemplate {
             const row = cell.row;
             const col = cell.col.name;
             const pos = field.cursorPosition;
+            const next = root.displayRows[root.displayRows.indexOf(row) + (event.key === Qt.Key_Up ? -1 : 1)] ?? -1;
             if (field.text !== cell.value) {
-                cell.set(field.text);
+                cell.set(field.text); // (it can go to another place then)
             }
-            const i = root.displayRows.indexOf(row) + (event.key === Qt.Key_Up ? -1 : 1);
-            if (i >= 0 && i < root.displayRows.length) {
-                root.focusCell(root.displayRows[i], col);
+            if (next >= 0) {
+                root.focusCell(next, col);
             } else if (event.key === Qt.Key_Up) {
                 CommandManager.moveToPreviousBlock(root.block, "", pos);
             } else {
@@ -823,6 +849,9 @@ BlockTemplate {
         }
         function takeFocus(): void {
             (editor.item?.focusTarget ?? editor.item)?.forceActiveFocus();
+            if (cell.textField) {
+                cell.textField.cursorPosition = cell.textField.length;
+            }
         }
         readonly property bool active: (editor.item?.focusTarget ?? editor.item)?.activeFocus ?? false
         onActiveChanged: if (active) root.heldRow = cell.row
@@ -904,18 +933,15 @@ BlockTemplate {
                         }
                     }
                     onTextChanged: showStart()
-                    onActiveFocusChanged: showStart()
+                    onActiveFocusChanged: {
+                        if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)) {
+                            selectAll();
+                        } else {
+                            showStart();
+                        }
+                    }
                     Component.onCompleted: showStart()
                     onEditingFinished: if (text !== cell.value) cell.set(text)
-                    onAccepted: {
-                        // Enter: keep the text, then the next row (a new one at the end).
-                        const row = cell.row;
-                        const col = cell.col.name;
-                        if (text !== cell.value) {
-                            cell.set(text);
-                        }
-                        root.moveDown(row, col);
-                    }
                     Keys.onShortcutOverride: (event) => root.cellShortcut(event)
                     Keys.onPressed: (event) => root.cellKey(cell, event, this)
                 }
@@ -999,6 +1025,13 @@ BlockTemplate {
 
     blockComponent: Item {
         implicitHeight: content.implicitHeight
+
+        // Just made from the "/" menu: typing goes on in its first cell.
+        Component.onCompleted: {
+            if (root.columns.length > 0 && root.displayRows.length > 0 && CommandManager.takesCaret(root.block)) {
+                root.focusCell(root.displayRows[0], root.columns[0].name);
+            }
+        }
 
         ColumnLayout {
             id: content

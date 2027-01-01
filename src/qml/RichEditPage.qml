@@ -716,7 +716,8 @@ EditPage {
         return !!root.activeTextArea && !!focused && focused.type !== MDOptions.ElementType.Code && !EditorActions.viewing;
     }
 
-    function checkForEmoji(): void {
+    /// Offers emoji for the text before the caret. The caret alone (not @p typed) only changes what is offered already.
+    function checkForEmoji(typed = true): void {
         const area = root.activeTextArea;
         if (!root.emojiAllowed()) {
             emojierPopup.close();
@@ -724,7 +725,7 @@ EditPage {
         }
         const t = EmojiHelper.trigger(area.text, area.cursorPosition);
         const matches = t.start >= 0 ? EmojiHelper.match(t.query) : [];
-        if (matches.length === 0) {
+        if (matches.length === 0 || (!typed && EditorActions.activePopup !== emojierPopup)) {
             emojierPopup.close();
             return;
         }
@@ -812,11 +813,11 @@ EditPage {
             return Math.max(minY, Math.min(targetY, maxY));
         }
 
-        onOpened: {
+        onAboutToShow: {
             EditorActions.activePopup = emojierPopup;
         }
 
-        onClosed: {
+        onAboutToHide: {
             if (EditorActions.activePopup === emojierPopup) {
                 EditorActions.activePopup = null;
             }
@@ -870,11 +871,11 @@ EditPage {
             return Math.max(minY, Math.min(targetY, maxY));
         }
 
-        onOpened: {
+        onAboutToShow: {
             EditorActions.activePopup = slashPopup;
         }
 
-        onClosed: {
+        onAboutToHide: {
             if (EditorActions.activePopup === slashPopup) {
                 EditorActions.activePopup = null;
             }
@@ -885,7 +886,8 @@ EditPage {
         }
     }
 
-    function checkForSlashCommand(text, cursorPosition) {
+    /// Opens the menu for a "/" typed before the caret. The caret alone (not @p typed) only changes what is offered already.
+    function checkForSlashCommand(text, cursorPosition, typed: bool) {
         if (!root.activeTextArea || !text || cursorPosition <= 0) {
             slashPopup.close();
             return;
@@ -915,8 +917,12 @@ EditPage {
         let query = currentLineText.substring(lastSlash + 1);
         let absoluteSlashPos = (lineStart === -1 ? 0 : lineStart + 1) + lastSlash;
 
-        slashPopup.slashPosition = absoluteSlashPos;
         slashPopup.filterText = query;
+        if (query.startsWith(" ") || slashPopup.filteredItems.length === 0 || (!typed && EditorActions.activePopup !== slashPopup)) {
+            slashPopup.close();
+            return;
+        }
+        slashPopup.slashPosition = absoluteSlashPos;
 
         if (!slashPopup.opened) {
             slashPopup.open();
@@ -976,21 +982,12 @@ EditPage {
             root.openActionDialog(wasEmpty);
             return;
         }
-        if (item.type === "attachment") {
-            // An empty attachment block, in place of the empty paragraph (one undo step).
-            if (wasEmpty) {
-                CommandManager.replaceBlock(currentBlock, AttachmentHelper.emptyBlock());
-            } else {
-                CommandManager.insertBlockBelow(currentBlock, AttachmentHelper.emptyBlock());
-            }
-            return;
-        }
-
+        CommandManager.beginMacro(i18nc("@action undo", "Insert Block"));
         root.insertBlockBelow(currentBlock, item.type);
-
         if (wasEmpty) {
             CommandManager.removeBlocks([currentBlock]);
         }
+        CommandManager.endMacro();
     }
 
     /// Insert a block of @p type (a slash menu type) below the focused block.
@@ -1009,21 +1006,22 @@ EditPage {
             root.startAttach(currentBlock, false);
             return;
         }
-        if (type === "attachment") {
-            CommandManager.insertBlockBelow(currentBlock, AttachmentHelper.emptyBlock());
-            return;
-        }
         if (type === "action") {
             root.insertTargetBlock = currentBlock;
             root.openActionDialog(false);
             return;
         }
+        CommandManager.beginMacro(i18nc("@action undo", "Insert Block"));
         CommandManager.insertParagraphBelow(currentBlock, "");
-
-        let newBlock = CommandManager.model ? CommandManager.model.focusedBlock() : null;
-        if (!newBlock) {
-            return;
+        const newBlock = CommandManager.model ? CommandManager.model.focusedBlock() : null;
+        if (newBlock) {
+            root.makeBlock(newBlock, type);
         }
+        CommandManager.endMacro();
+    }
+
+    /// Makes the empty paragraph @p newBlock into a block of @p type, with the caret in it.
+    function makeBlock(newBlock, type: string): void {
 
         let model = richdochandler.treeModel;
 
@@ -1054,8 +1052,11 @@ EditPage {
             model.setItemMD(newBlock, "###### ");
             model.requestFocus(newBlock);
             break;
+        case "attachment":
+            CommandManager.makeBlock(newBlock, AttachmentHelper.emptyBlock());
+            break;
         case "divider":
-            CommandManager.parseBlock(newBlock, "---");
+            CommandManager.makeBlock(newBlock, "---");
             break;
         case "blockquote":
             CommandManager.transformToBlockquote(newBlock, 1, "");
@@ -1075,10 +1076,10 @@ EditPage {
             CommandManager.transformToCallout(newBlock, type.slice(8), "", "");
             break;
         case "code":
-            CommandManager.parseBlock(newBlock, "```\n\n```");
+            CommandManager.makeBlock(newBlock, "```\n\n```");
             break;
         case "mermaid":
-            CommandManager.parseBlock(newBlock, "```mermaid\nflowchart TD\n    A[Start] --> B[Process]\n    B --> C[Finish]\n```");
+            CommandManager.makeBlock(newBlock, "```mermaid\nflowchart TD\n    A[Start] --> B[Process]\n    B --> C[Finish]\n```");
             break;
         case "math":
             model.setItemMD(newBlock, "$$$$");
@@ -1095,13 +1096,13 @@ EditPage {
             CommandManager.transformToChecklist(newBlock, false, "");
             break;
         case "table":
-            CommandManager.parseBlock(newBlock, "|  |  |  |\n| --- | --- | --- |\n|  |  |  |");
+            CommandManager.makeBlock(newBlock, "|  |  |  |\n| --- | --- | --- |\n|  |  |  |");
             break;
         case "todo":
-            CommandManager.parseBlock(newBlock, TodoHelper.newBlock());
+            CommandManager.makeBlock(newBlock, TodoHelper.newBlock());
             break;
         case "database":
-            CommandManager.parseBlock(newBlock, DatabaseHelper.newBlock());
+            CommandManager.makeBlock(newBlock, DatabaseHelper.newBlock());
             break;
         }
     }
@@ -1110,8 +1111,8 @@ EditPage {
         target: root.activeTextArea
         function onCursorPositionChanged(): void {
             if (root.activeTextArea) {
-                root.checkForEmoji();
-                root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition);
+                root.checkForEmoji(false);
+                root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition, false);
             }
         }
         function onTextChanged(): void {
@@ -1120,38 +1121,38 @@ EditPage {
                 // (The caret moved before the text changed: both are current here.)
                 root.completeEmoji(root.activeTextArea, root.activeTextArea.length);
                 root.checkForEmoji();
-                root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition);
+                root.checkForSlashCommand(root.activeTextArea.text, root.activeTextArea.cursorPosition, true);
             }
         }
     }
 
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Up"
         onActivated: emojierPopup.moveSelectionUp()
     }
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Down"
         onActivated: emojierPopup.moveSelectionDown()
     }
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Return"
         onActivated: emojierPopup.selectCurrent()
     }
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Enter"
         onActivated: emojierPopup.selectCurrent()
     }
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Tab"
         onActivated: emojierPopup.selectCurrent()
     }
     Shortcut {
-        enabled: emojierPopup.opened
+        enabled: EditorActions.activePopup === emojierPopup
         sequence: "Escape"
         onActivated: emojierPopup.close()
     }
@@ -1178,148 +1179,45 @@ EditPage {
         return textArea;
     }
 
-    /// The bold, italic… parts of the text being edited, for the toolbar.
-    property var textAreaSpans: []
-    readonly property string spansOf: activeTextArea && activeTextArea.isCode !== true ? activeTextArea["text"] : ""
-    onSpansOfChanged: {
-        if (spansOf.length < 5000) {
-            spansTimer.stop();
-            root.findSpans();
+    /// What the text being edited has where the caret is, or all over what is selected, for the toolbar: {bold, italic, strike}.
+    property var stylesNow: ({})
+    readonly property var styleSpot: activeTextArea && activeTextArea.isCode !== true ? [activeTextArea.text, activeTextArea.selectionStart, activeTextArea.selectionEnd] : null
+    onStyleSpotChanged: {
+        if (!styleSpot || styleSpot[0].length < 5000) {
+            stylesTimer.stop();
+            Qt.callLater(root.findStyles); // (once for the text and the caret)
         } else {
-            spansTimer.restart(); // (a very long text: not for each key)
+            stylesTimer.restart(); // (a very long text: not for each key)
         }
     }
-    function findSpans(): void {
-        root.textAreaSpans = root.spansOf === "" ? [] : MDInlineStyleParser.parse(root.spansOf);
+    function findStyles(): void {
+        root.stylesNow = root.styleSpot ? StyleHelper.stylesOf(...root.styleSpot) : {};
     }
     Timer {
-        id: spansTimer
+        id: stylesTimer
         interval: 400
-        onTriggered: root.findSpans()
+        onTriggered: root.findStyles()
     }
 
-    property var currentSpan: {
-        if (!activeTextArea) {
-            return {start: -1, end: -1, type: MDOptions.InlineStyle.None};
-        }
-
-        let cursorPos = activeTextArea["cursorPosition"];
-
-        for (let span of textAreaSpans) {
-            if (span.start <= cursorPos && cursorPos <= span.end) {
-                return span;
-            }
-        }
-
-        return {start: -1, end: -1, type: MDOptions.InlineStyle.None};
-    }
-
-    function getCurrentWord(txt, cursorPosition) {
-        const leftSpace = Math.max(0, txt.lastIndexOf(" ", cursorPosition));
-        const leftNewline = Math.max(0, txt.lastIndexOf("\n", cursorPosition));
-
-        let rightSpace = txt.indexOf(" ", cursorPosition);
-        if (rightSpace === -1) {
-            rightSpace = txt.length - 1
-        }
-
-        let rightNewline = txt.indexOf("\n", cursorPosition);
-        if (rightNewline === -1) {
-            rightNewline = txt.length - 1
-        }
-
-        return {left: Math.max(leftSpace, leftNewline), right: Math.min(rightSpace, rightNewline)};
-    }
-
-    function removeCurrentStyle() {
-        if (!activeTextArea || currentSpan.type == MDOptions.InlineStyle.None) {
+    /// Bold, italic …: on what is selected or the word at the caret, or off where it has it already.
+    function toggleStyle(style: int): void {
+        const field = root.activeTextArea;
+        if (!field || field.isCode === true || field.readOnly) {
             return;
         }
-
-        let cursorPos = activeTextArea["cursorPosition"];
-
-        let txt = activeTextArea["text"];
-        let first = currentSpan.start;
-        let second = currentSpan.start + 1;
-        let third = currentSpan.end;
-        let fourth = currentSpan.end + 1;
-
-        if (currentSpan.type == MDOptions.InlineStyle.Strong) {
-            second++;
-            third--;
-            cursorPos--;
+        const backwards = field.cursorPosition < field.selectionEnd;
+        const made = StyleHelper.toggle(field.text, field.selectionStart, field.selectionEnd, style);
+        Qt.callLater(root.findStyles); // (a click on a button turns that one over, whatever comes of it)
+        if (made.text === undefined) {
+            return;
         }
-
-        activeTextArea["text"] = txt.slice(0, first) + txt.slice(second, third) + txt.slice(fourth);
-        activeTextArea["cursorPosition"] = cursorPos - 1;
-    }
-
-    function getMarkerForStyle(styleType) {
-        if (styleType === MDOptions.InlineStyle.Emphasis) return "*";
-        if (styleType === MDOptions.InlineStyle.Strong) return "**";
-        if (styleType === MDOptions.InlineStyle.Strikethrough) return "~";
-        return "";
-    }
-
-    function addInlineStyle(styleType) {
-        if (!activeTextArea) return;
-
-        const marker = getMarkerForStyle(styleType);
-        if (!marker) return;
-
-        const txt = activeTextArea.text;
-        const selStart = activeTextArea.selectionStart;
-        const selEnd = activeTextArea.selectionEnd;
-
-        const parts = selStart !== selEnd ? ColorHelper.parts(txt, selStart, selEnd) : [];
-        if (parts.length > 0 && (parts.length > 1 || parts[0].from !== selStart || parts[0].to !== selEnd)) {
-            // From one color into another (docs/colors.md): each part has marks of its own.
-            let out = txt;
-            for (const p of parts.slice().reverse()) {
-                out = out.slice(0, p.from) + marker + out.slice(p.from, p.to) + marker + out.slice(p.to);
-            }
-            activeTextArea.text = out;
-            activeTextArea.select(parts[0].from + marker.length, parts[parts.length - 1].to + marker.length * (2 * parts.length - 1));
-        } else if (selStart !== selEnd) {
-            activeTextArea.text = txt.slice(0, selStart) + marker + txt.slice(selStart, selEnd) + marker + txt.slice(selEnd);
-            activeTextArea.select(selStart + marker.length, selEnd + marker.length);
+        if (made.text !== field.text) {
+            field.text = made.text;
+        }
+        if (made.from === made.to) {
+            field.cursorPosition = made.from;
         } else {
-            let cursorPos = activeTextArea.cursorPosition;
-            let bounds = getCurrentWord(txt, cursorPos);
-            
-            let left = bounds.left;
-            if (txt[left] === ' ' || txt[left] === '\n') {
-                left += 1;
-            }
-            let right = bounds.right;
-            if (txt[right] === ' ' || txt[right] === '\n') {
-                right -= 1;
-            }
-            
-            if (left > right) {
-                // Empty word (cursor on space or empty text)
-                activeTextArea.text = txt.slice(0, cursorPos) + marker + marker + txt.slice(cursorPos);
-                activeTextArea.cursorPosition = cursorPos + marker.length;
-                return;
-            }
-            
-            activeTextArea.text = txt.slice(0, left) + marker + txt.slice(left, right + 1) + marker + txt.slice(right + 1);
-            activeTextArea.cursorPosition = cursorPos + marker.length;
-        }
-    }
-
-    function toggleInlineStyle(styleType) {
-        if (spansTimer.running) {
-            spansTimer.stop();
-            root.findSpans();
-        }
-        if (currentSpan.type === styleType) {
-            removeCurrentStyle();
-        } else {
-            if (currentSpan.type !== MDOptions.InlineStyle.None) {
-                removeCurrentStyle();
-            }
-            addInlineStyle(styleType);
+            field.select(backwards ? made.to : made.from, backwards ? made.from : made.to);
         }
     }
 
@@ -1338,7 +1236,7 @@ EditPage {
                 focusPolicy: Qt.NoFocus
                 enabled: activeTextArea !== null
 
-                checked: currentSpan.type == MDOptions.InlineStyle.Strong
+                checked: root.stylesNow.bold === true
 
                 onClicked: root.toggleBold()
 
@@ -1356,7 +1254,7 @@ EditPage {
                 focusPolicy: Qt.NoFocus
                 enabled: activeTextArea !== null
 
-                checked: currentSpan.type == MDOptions.InlineStyle.Emphasis
+                checked: root.stylesNow.italic === true
 
                 onClicked: root.toggleItalic()
 
@@ -1373,7 +1271,7 @@ EditPage {
                 focusPolicy: Qt.NoFocus
                 enabled: activeTextArea !== null
 
-                checked: currentSpan.type == MDOptions.InlineStyle.Strikethrough
+                checked: root.stylesNow.strike === true
 
                 onClicked: root.toggleStrikethrough()
 
@@ -1687,15 +1585,15 @@ EditPage {
     // Shortcuts and menu commands (AppActions): the same code paths as the toolbar.
 
     function toggleBold(): void {
-        toggleInlineStyle(MDOptions.InlineStyle.Strong);
+        toggleStyle(StyleHelper.Bold);
     }
 
     function toggleItalic(): void {
-        toggleInlineStyle(MDOptions.InlineStyle.Emphasis);
+        toggleStyle(StyleHelper.Italic);
     }
 
     function toggleStrikethrough(): void {
-        toggleInlineStyle(MDOptions.InlineStyle.Strikethrough);
+        toggleStyle(StyleHelper.Strike);
     }
 
     function insertLink(): void {
@@ -1771,7 +1669,8 @@ EditPage {
             CommandManager.parseBlock(block, String(block.data.text || ""));
         } else if (type === MDOptions.ElementType.Paragraph || type === MDOptions.ElementType.Heading) {
             const text = activeTextArea.text;
-            const fence = text.indexOf("```") >= 0 ? "````" : "```";
+            const ticks = (text.match(/^ *`+/gm) || []).map(one => one.trim().length + 1);
+            const fence = "`".repeat(Math.max(3, ...ticks));
             CommandManager.parseBlock(block, fence + "\n" + text + "\n" + fence);
         } else {
             return;

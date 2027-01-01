@@ -173,6 +173,7 @@ private:
     mutable QList<QSharedPointer<MD::Item>> m_unparsedItems;
     mutable bool m_unparsedAsTitle = false;
     std::unique_ptr<QList<QList<QString>>> m_unparsedTableMd;
+    qsizetype m_codeFence = 0; // the length of a code block's fence before the first change of its code
     int m_fold = -1;
 
     TreeItem *m_parent;

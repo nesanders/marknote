@@ -218,15 +218,21 @@ export function readData(text) {
     return { data: {}, line: -1 };
 }
 
-/** {body, data}: the text without its review data line (trailing blank lines before it dropped too). */
-export function split(text) {
+/**
+ * {body, data}: the text without its review data line and the blank lines before it. With `typing`, for
+ * edits of the text, only the one blank line that is always there: others are new paragraphs, still empty.
+ */
+export function split(text, typing = false) {
     const { data, line } = readData(text);
     if (line < 0) return { body: text, data };
     const raw = text.split('\n');
     const after = raw.slice(line + 1);
     if (after.every((l) => !l.replace(/\r$/, '').trim())) {
         const before = raw.slice(0, line);
-        while (before.length && !before[before.length - 1].replace(/\r$/, '')) before.pop();
+        while (before.length && !before[before.length - 1].replace(/\r$/, '')) {
+            before.pop();
+            if (typing) break;
+        }
         const eol = text.includes('\r\n') ? '\r\n' : '\n';
         const body = before.map((l) => l.replace(/\r$/, '')).join(eol);
         return { body: body ? body + eol : '', data };
@@ -239,8 +245,8 @@ function isEmpty(o) {
     return !o || Object.keys(o).length === 0;
 }
 
-/** The text with its review data set (or removed, when there is none left). Suggestions without markers are dropped. */
-export function join(body, data) {
+/** The text with its review data set (or removed, when there is none left). Suggestions without markers are dropped. `typing`: see split. */
+export function join(body, data, typing = false) {
     const marks = parseMarks(body);
     const d = { ...data };
     if (d.suggestions) {
@@ -250,7 +256,7 @@ export function join(body, data) {
     for (const k of ['comments', 'suggestions']) if (k in d && isEmpty(d[k])) delete d[k];
     if (isEmpty(d)) return body;
     const eol = body.includes('\r\n') ? '\r\n' : '\n';
-    const b = body.replace(/(\r?\n)+$/, '');
+    const b = body.replace(typing ? /\r?\n$/ : /(\r?\n)+$/, '');
     return (b ? b + eol + eol : '') + `<!-- marknote-review ${stringify(d)} -->` + eol;
 }
 
@@ -627,7 +633,7 @@ const CURSOR = '';
  * Returns {text, cursor} (cursor: where the caret goes), or null for no change.
  */
 export function suggestEdit(text, from, to, insert, opts) {
-    const { body, data } = split(text);
+    const { body, data } = split(text, true);
     if (from > to) [from, to] = [to, from];
     to = Math.min(to, body.length);
     from = Math.min(from, to);
@@ -644,9 +650,9 @@ export function suggestEdit(text, from, to, insert, opts) {
         const r0 = suggestEdit(text, from, to, parts[0], { ...opts, dir });
         if (r0) ({ text: t, cursor: cur } = r0);
         for (let i = 1; i < parts.length; ++i) {
-            const s = split(t);
+            const s = split(t, true);
             const br = lineBreakAt(s.body, cur);
-            t = join(br.text.slice(0, br.at) + '\n' + br.text.slice(br.at), s.data);
+            t = join(br.text.slice(0, br.at) + '\n' + br.text.slice(br.at), s.data, true);
             cur = br.at + 1;
             if (parts[i]) {
                 const ri = suggestEdit(t, cur, cur, parts[i], opts);
@@ -781,7 +787,7 @@ export function suggestEdit(text, from, to, insert, opts) {
     out = mergeOwn(out, d, author, id);
     const cursor = out.indexOf(CURSOR);
     out = out.replace(CURSOR, '');
-    const result = join(out, d);
+    const result = join(out, d, true);
     return { text: result, cursor: cursor < 0 ? from : cursor };
 }
 
@@ -871,7 +877,7 @@ function scanWithCursor(body) {
  * Returns {text, cursor}, or null when the edit is outside the note's body.
  */
 export function directEdit(text, from, to, insert, dir = 'backward') {
-    const { body, data } = split(text);
+    const { body, data } = split(text, true);
     if (from > to) [from, to] = [to, from];
     if (to > body.length) return null;
     const marks = editMarks(body);
@@ -889,10 +895,10 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
         const typed = parts.map((p, i) => p.slice(0, p.length - blanks[i].length));
         let r = directEdit(text, from, to, typed[0], dir);
         for (let i = 1; i < parts.length; ++i) {
-            const s = split(r.text);
+            const s = split(r.text, true);
             // A break inside markers' text reopens them on the next line: go on in there.
             const br = splitAt(s.body, r.cursor);
-            const t = join(br.text.slice(0, br.at) + blanks[i - 1] + '\n' + br.text.slice(br.at), s.data);
+            const t = join(br.text.slice(0, br.at) + blanks[i - 1] + '\n' + br.text.slice(br.at), s.data, true);
             const next = br.at + blanks[i - 1].length + 1 + br.opened;
             r = typed[i] ? directEdit(t, next, next, typed[i], dir) : { text: t, cursor: next };
             if (!r) return null;
@@ -908,7 +914,7 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
             if (!m) break;
             pos = pos < m.from ? m.from : m.end;
         }
-        return { text: join(body.slice(0, pos) + insert + body.slice(pos), data), cursor: pos + insert.length };
+        return { text: join(body.slice(0, pos) + insert + body.slice(pos), data, true), cursor: pos + insert.length };
     }
     const del = new Set();
     for (let p = from; p < to; ++p) if (!syntaxOf(p)) del.add(p);
@@ -939,5 +945,5 @@ export function directEdit(text, from, to, insert, dir = 'backward') {
         }
         if (p < body.length && !del.has(p)) out += body[p];
     }
-    return { text: join(out, data), cursor };
+    return { text: join(out, data, true), cursor };
 }

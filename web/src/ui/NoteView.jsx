@@ -35,7 +35,7 @@ import { LockedError, isImageName } from '../library.js';
 import * as Review from '../review.js';
 import { ReviewPanel, openCount } from './ReviewPanel.jsx';
 import { findRef } from './reviewedit.js';
-import { dispatchBody } from './todoedit.js';
+import { adoptBody, dispatchBody } from './todoedit.js';
 import { publish, syncNote, unlink, linkOf, docUrl, rebaseResult } from '../gdocs/sync.js';
 import { theirsOnto } from '../gdocs/diff.js';
 
@@ -821,7 +821,7 @@ export function NoteView({ library, item, editing, setEditing, focusOnOpen = fal
         const now = currentBody();
         const target = rebaseResult(input, next, now);
         if (target === now) return true;
-        if (editing && viewRef.current) dispatchBody(viewRef.current, target);
+        if (editing && viewRef.current) adoptBody(viewRef.current, target);
         else saveBody(target);
         return true;
     };

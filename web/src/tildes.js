@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 //
 // Struck-through text is written with one tilde on each side (as the desktop's button
-// does) or two (as the web's does); GitHub reads both as well. The libraries used here
+// did) or two (as both apps' buttons do); GitHub reads both as well. The libraries used here
 // know only two, so what a tilde does is decided here, for all of them.
 
 const SPACE = /[\s\u00a0]/u;

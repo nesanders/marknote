@@ -6,8 +6,9 @@
 // Done section folds into one "Done (n)" row, collapsed until tapped. Ticking a
 // box in a block moves the item (see ../todo.js).
 
-import { Prec, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state';
+import { Prec, RangeSetBuilder, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
+import { patch, theirsOnto } from '../gdocs/diff.js';
 import * as Todo from '../todo.js';
 import { openDuePicker, closeDuePicker } from './duepicker.js';
 
@@ -20,6 +21,18 @@ export function dispatchBody(view, body) {
     let b = 0;
     while (b < old.length - a && b < body.length - a && old[old.length - 1 - b] === body[body.length - 1 - b]) b += 1;
     view.dispatch({ changes: { from: a, to: old.length - b, insert: body.slice(a, body.length - b) }, userEvent: 'input.todo' });
+}
+
+/**
+ * Puts what a sync made of the note in the editor: only what differs, so that the caret stays in its
+ * text, and not for undo, as it is not what was typed here.
+ */
+export function adoptBody(view, body) {
+    const old = view.state.doc.toString();
+    if (old === body) return;
+    const hunks = theirsOnto(old, old, body);
+    const changes = patch(old, hunks) === body ? hunks.map(({ from, to, text }) => ({ from, to, insert: text })) : { from: 0, to: old.length, insert: body };
+    view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
 }
 
 /** Applies a to-do operation in the editor; false when `op.line` is not in a block. */

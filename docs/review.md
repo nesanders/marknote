@@ -69,6 +69,11 @@ keys sorted, no spaces, and `<` and `>` written as `<` and `>`.
 A line that is not valid JSON is ordinary text. If a note has more than one
 such line, only the last counts.
 
+The line is not shown, and it is not a place for the caret or for text: what is
+typed at the end of the note goes before the blank line over it, which is not
+of the note as people see it. Other blank lines there are new paragraphs that
+are still empty; they stay while the note is edited.
+
 ```json
 {
   "comments": {

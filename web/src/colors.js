@@ -337,6 +337,48 @@ function parse(s, i, end, now) {
     return items;
 }
 
+/** Between the lines of one paragraph: a line end, and the marks of the quote it is in. */
+const SOFT = /^[ \t\\]*\r?\n[ \t>]*$/;
+/**
+ * Where text is (code, dividers … are none): [{from, to, start, end}], a line or a cell of a
+ * table each; the paragraph it is in goes from start to end.
+ */
+export function places(text) {
+    const out = segments(text).map(([from, to]) => ({ from, to, start: from, end: to }));
+    for (let i = 1; i < out.length; ++i) {
+        const [last, next] = [out[i - 1], out[i]];
+        // (Not from a heading or a callout's title on.)
+        const lead = text.slice(text.lastIndexOf('\n', last.from - 1) + 1, last.from);
+        if (SOFT.test(text.slice(last.to, next.from)) && !/(?:#|\][+-]?)[ \t]*$/.test(lead)) next.start = last.start;
+    }
+    for (let i = out.length - 1; i > 0; --i) if (out[i - 1].start === out[i].start) out[i - 1].end = out[i].end;
+    return out;
+}
+
+/**
+ * The marks in a paragraph (from `from` to `to`), outer ones first: [{kind, from, a, b, to}], the text
+ * in them goes from a to b. kind: "bold", "italic", "strike", "link", "review", "code", or "whole" for
+ * what is one thing (a formula, an address, a tag …).
+ */
+export function inlineNodes(text, from, to) {
+    const out = [];
+    const walk = (items) => {
+        for (const it of items) {
+            if (it.items) {
+                const mark = text.slice(...it.open);
+                const kind = it.kind !== 'emphasis' ? it.kind : mark[0] === '~' ? 'strike' : mark.length === 2 ? 'bold' : 'italic';
+                out.push({ kind, from: it.open[0], a: it.open[1], b: it.close[0], to: it.close[1] });
+                walk(it.items);
+            } else if (it.b - it.a > 1) {
+                const ticks = /^`+(?=.)/.exec(text.slice(it.a, it.b))?.[0].length ?? 0;
+                out.push({ kind: ticks ? 'code' : 'whole', from: it.a, a: it.a + ticks, b: it.b - ticks, to: it.b });
+            }
+        }
+    };
+    walk(parse(text, from, to, { color: '', back: '', marks: '' }));
+    return out;
+}
+
 const leavesOf = (items) => items.flatMap((it) => (it.items ? leavesOf(it.items) : [it]));
 const keyOf = (l) => `${l.color};${l.back}`;
 const NONE = ';';

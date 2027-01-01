@@ -1106,6 +1106,25 @@ void TreeItem::setCode(const QString &text, const QString &lang)
     auto codeItem = m_item.dynamicCast<MD::Code>();
     codeItem->setText(text);
     codeItem->setSyntax(lang);
+
+    // A line of the code that would end the block ("```") needs a longer fence around it.
+    MD::WithPosition delim = codeItem->startDelim();
+    if (codeItem->isFensedCode() && delim.startColumn() >= 0) {
+        static const QRegularExpression fenceRe(u"^ {0,3}(`{3,}|~{3,})[ \\t]*$"_s, QRegularExpression::MultilineOption);
+        const QChar sign = codeItem->fensedCodeSymbol() == MD::FensedCodeSymbol::Tilde ? u'~' : u'`';
+        if (m_codeFence == 0) {
+            m_codeFence = delim.endColumn() - delim.startColumn() + 1;
+        }
+        qsizetype length = m_codeFence;
+        for (auto it = fenceRe.globalMatch(text); it.hasNext();) {
+            const QString found = it.next().captured(1);
+            if (found.startsWith(sign)) {
+                length = std::max(length, found.size() + 1);
+            }
+        }
+        delim.setEndColumn(delim.startColumn() + length - 1);
+        codeItem->setStartDelim(delim);
+    }
     Q_EMIT dataChanged();
 }
 

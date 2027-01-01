@@ -16,6 +16,8 @@ const CALLOUT = /^>[ \t]?\[!([A-Za-z]+)\][+-]?[ \t]*(.*)$/;
 const FENCE = /^(`{3,}|~{3,})/;
 
 const quoted = (lines) => lines.map((l) => (l ? `> ${l}` : '>'));
+/** The fence around lines of code: longer than what starts one of them. */
+export const fenceFor = (lines) => '`'.repeat(Math.max(3, ...lines.map((l) => (/^ *(`+)/.exec(l)?.[1].length ?? 0) + 1)));
 const indented = (lines, by) => lines.map((l) => (l ? ' '.repeat(by) + l : l));
 const unquoted = (lines) => lines.map((l) => l.replace(/^[ \t]*>[ ]?/, ''));
 
@@ -89,7 +91,7 @@ export function turnInto(markdown, kind) {
     else if (kind === 'Toggle') out = [`> [!toggle]- ${line()}`, ...quoted(more)];
     else {
         const lines = withoutColors([...text, ...after].join('\n')).split('\n'); // (code has none)
-        const fence = '`'.repeat(Math.max(3, ...lines.map((l) => (/^ *(`+)/.exec(l)?.[1].length ?? 0) + 1)));
+        const fence = fenceFor(lines);
         out = [fence, ...lines, fence];
     }
     return out.map((l) => (l.trim() ? l : l.trimEnd())).join('\n').replace(/^(#+|[-*+]|\d+\.|- \[ \]|> \[!toggle\]-)$/, '$1 ');

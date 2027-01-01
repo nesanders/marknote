@@ -5,11 +5,22 @@
 // table (./DatabaseView.jsx) until the cursor moves into it, then as source.
 
 import { render } from 'preact';
+import { redo, undo } from '@codemirror/commands';
 import { Prec, RangeSetBuilder, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import * as Database from '../database.js';
 import { DatabaseView, applyOps } from './DatabaseView.jsx';
 import { dispatchBody } from './todoedit.js';
+
+/** From a cell back to where the caret is in the text. */
+function backToText(view) {
+    document.activeElement?.blur(); // (what is typed in the cell goes into the note)
+    view.focus();
+    // (The editor takes the browser's caret for its own, and that is still at the table.)
+    const { anchor, head } = view.state.selection.main;
+    const [a, h] = [view.domAtPos(anchor), view.domAtPos(head)];
+    document.getSelection().setBaseAndExtent(a.node, a.offset, h.node, h.offset);
+}
 
 class DatabaseWidget extends WidgetType {
     constructor(markdown, line) {
@@ -23,6 +34,13 @@ class DatabaseWidget extends WidgetType {
     toDOM(view) {
         const el = document.createElement('div');
         el.className = 'cm-db';
+        // A click next to the cells only ends the editing of one: the browser would put the caret
+        // beside the table, which then shows as its source.
+        el.addEventListener('mousedown', (e) => {
+            if (e.button !== 0 || el.contains(e.target.closest('input, select, textarea, button, a, label, [tabindex], .db-edge, .db-row-menu'))) return;
+            e.preventDefault();
+            if (el.contains(document.activeElement)) backToText(view);
+        });
         this.show(el, view);
         return el;
     }
@@ -44,7 +62,11 @@ class DatabaseWidget extends WidgetType {
             const body = applyOps(view.state.doc.toString(), op, line);
             if (body !== null) dispatchBody(view, body);
         };
-        render(<DatabaseView markdown={this.markdown} line={this.line} onOp={onOp} />, el);
+        const onUndo = (again) => {
+            (again ? redo : undo)(view);
+            if (!el.contains(document.activeElement)) backToText(view); // (the row with the caret is gone)
+        };
+        render(<DatabaseView markdown={this.markdown} line={this.line} onOp={onOp} onUndo={onUndo} />, el);
     }
     destroy(el) {
         render(null, el);

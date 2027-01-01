@@ -72,7 +72,8 @@ Built on current KDE `master` (which includes the GSoC 2026 block editor), plus
 - **Resize images** by dragging the handle at their side, and give them **captions**
   (both apps): [docs/images.md](docs/images.md).
 - **Slash menu** (type `/`) grouped into Text / Lists / Blocks, showing each block's
-  Markdown shortcut; the *Insert* menu inserts the same blocks.
+  Markdown shortcut. Type on to search it: what fits best is first, and Enter picks it.
+  The *Insert* menu inserts the same blocks.
 - **Callouts** (`/` › *Note Callout*, *Tip*, *Important*, *Warning*, *Caution*): a tinted box
   with an icon; click the icon to change its type, make it foldable or remove it.
   **Toggles** (`/` › *Toggle*, *Toggle Heading*): a line or heading that folds what is under

@@ -123,6 +123,18 @@
       "expected": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |\n| New |  |  | 2 | [ ] |"
     },
     {
+      "name": "add a row: columns with names JavaScript knows",
+      "input": "<!-- marknote-db {\"columns\":{\"Task\":{\"type\":\"text\"},\"constructor\":{\"type\":\"text\"},\"toString\":{\"type\":\"number\"}},\"view\":{}} -->\n| Task | constructor | toString |\n| --- | --- | ---: |\n| a | b | 1 |",
+      "op": {
+        "type": "addRow",
+        "line": 0,
+        "values": {
+          "Task": "New"
+        }
+      },
+      "expected": "<!-- marknote-db {\"columns\":{\"Task\":{\"type\":\"text\"},\"constructor\":{\"type\":\"text\"},\"toString\":{\"type\":\"number\"}},\"view\":{}} -->\n| Task | constructor | toString |\n| --- | --- | ---: |\n| a | b | 1 |\n| New |  |  |"
+    },
+    {
       "name": "delete a row",
       "input": "<!-- marknote-db {\"columns\":{\"Due\":{\"type\":\"date\"},\"Points\":{\"type\":\"number\"},\"Status\":{\"options\":[\"To do\",\"Doing\",\"Done\"],\"type\":\"select\"},\"Task\":{\"type\":\"text\"},\"Urgent\":{\"type\":\"checkbox\"}},\"view\":{}} -->\n| Task | Status | Due | Points | Urgent |\n| --- | --- | --- | ---: | --- |\n| Write spec | Doing | 2026-12-01 | 3 | [x] |\n| Fix \\| pipe bug | To do | 2026-11-20 | 5 | [ ] |\n| Review | Done |  | 1 | [ ] |\n| Plan sprint | To do | 2026-12-01 |  | [x] |\n| Ship it | Blocked | 2026-12-10 | 8 | [ ] |",
       "op": {

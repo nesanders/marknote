@@ -1425,6 +1425,36 @@ async function demoGoogleDoc(browser, errors) {
     await page.keyboard.press('End');
     await page.keyboard.type(' at noon');
     await page.waitForFunction(async (id) => window.marknoteDemo.docs.committedText(id).includes('Book the room at noon'), docId, { timeout: 15000 });
+    // What Ben types over and under the caret comes in around it, and Ctrl+Z is for what was typed here.
+    await page.waitForSelector('.rv-gdoc.linked .rv-gdoc-state.synced');
+    await page.evaluate(async (id) => {
+        const docs = window.marknoteDemo.docs;
+        await docs.as('Ben', async () => {
+            await docs.batchUpdate(id, [{ insertText: { location: { index: docs.indexOf(id, 'launch') }, text: 'big ' } }]);
+            await docs.batchUpdate(id, [{ insertText: { location: { index: docs.indexOf(id, 'lunch') }, text: 'early ' } }]);
+        });
+    }, docId);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForFunction(() => /big launch[\s\S]*early lunch/.test(document.querySelector('.cm-content').cmTile.view.state.doc.toString()));
+    assert.match(await edited(page), /- Book the room at noon‸\n/);
+    await page.locator('.cm-content').focus();
+    await page.keyboard.press('Control+z');
+    assert.match(await edited(page), /big launch[\s\S]*- Book the room[ atnoo]*‸\n- Order early lunch/);
+    assert.doesNotMatch(await edited(page), /at noon/);
+    await page.keyboard.press('Control+Shift+z');
+    assert.match(await edited(page), /big launch[\s\S]*- Book the room at noon‸\n- Order early lunch/);
+    // A new paragraph at the end, still empty when a sync ends.
+    await page.keyboard.press('Control+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    await page.click('.rv-gdoc [aria-label="Sync now"]');
+    await page.waitForFunction(() => document.querySelector('.rv-gdoc.linked .rv-gdoc-state.synced'));
+    await page.waitForTimeout(500);
+    await page.locator('.cm-content').focus();
+    await page.keyboard.type('See you');
+    assert.match(await edited(page), /lunch[^\n]*\n\nSee you‸\n\n@\n$/);
+    await page.waitForFunction(async (id) => window.marknoteDemo.docs.committedText(id).includes('See you'), docId, { timeout: 15000 });
     await setMode(page, 'Viewing');
     await page.waitForFunction(() => document.querySelector('.rendered')?.textContent.includes('Book the room at noon'));
     await page.waitForTimeout(3000); // a sync after leaving the editor keeps it
@@ -2154,8 +2184,7 @@ async function demoGoogleDocPictures(browser, errors) {
     await untilFiles(1);
     assert.match((await files())[0], /\.gif$/);
     await untilInNote(4);
-    const heading = page.locator('.cm-line', { has: page.locator('img') }).first();
-    assert.match(await heading.textContent(), /^A.*lbum$/);
+    assert.match(await page.evaluate(() => document.querySelector('.cm-content').cmTile.view.state.doc.line(1).text), /^# A!\[\]\(Album_\w+\.gif\)lbum$/);
     await page.waitForFunction(() => document.querySelector('.cm-content .cm-rendered-image img')?.naturalWidth === 1);
     // He replaces it with another one as large: a new file. Moving that one makes none.
     const draw = (dark) => page.evaluate(async ([id, dark]) => {
@@ -2951,6 +2980,169 @@ async function demoDbWidths(browser, errors) {
     await ctx.close();
 }
 
+/** The text in the editor, with "‸" at the caret ("«", "»" around what is selected); the review data line is "@". */
+const edited = (page) => page.evaluate(() => {
+    const { state } = document.querySelector('.cm-content').cmTile.view;
+    const text = state.doc.toString();
+    const { from, to, empty } = state.selection.main;
+    const marked = empty ? `${text.slice(0, from)}‸${text.slice(from)}` : `${text.slice(0, from)}«${text.slice(from, to)}»${text.slice(to)}`;
+    return marked.replace(/<!-- marknote-review \{.*\} -->/, '@');
+});
+/** Puts a text in the editor, the caret where its "‸" is. */
+const edit = (page, text) => page.evaluate((t) => {
+    const { view } = document.querySelector('.cm-content').cmTile;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: t.replace('‸', '') }, selection: { anchor: t.indexOf('‸') } });
+    view.focus();
+}, text);
+async function openScratch(browser, errors) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const page = await ctx.newPage();
+    watch(page, errors);
+    await page.goto(BASE + '?demo');
+    await page.click('.notebook:has-text("Projects")');
+    await page.click('.row:has-text("Scratch")');
+    await setMode(page, 'Editing');
+    await page.waitForSelector('.cm-content');
+    return page;
+}
+
+/** The line with the comments at the end of a note is not shown: nothing is typed or deleted there, and the caret stays out of it. */
+async function demoNoteEnd(browser, errors) {
+    const page = await openScratch(browser, errors);
+    const data = '<!-- marknote-review {"comments":{"c1":{"posts":[{"author":"Ann","text":"hi","time":"2026-01-01T00:00:00Z"}],"status":"open"}}} -->\n';
+    const start = `{==One==}{#c1}\n\nLa‸st\n\n${data}`;
+    for (const mode of ['Editing', 'Suggesting']) {
+        await setMode(page, mode);
+        const typed = (t) => (mode === 'Editing' ? t : `{++${t}++}{#s}`);
+        const now = async () => (await edited(page)).replace(/\{#s[a-z0-9]+\}/g, '{#s}').replace(/‸(\+\+\}\{#s\})/, '$1‸');
+        await edit(page, start);
+        for (const key of ['ArrowDown', 'ArrowDown', 'Control+End', 'ArrowRight']) await page.keyboard.press(key);
+        assert.equal(await now(), '{==One==}{#c1}\n\nLast‸\n\n@\n');
+        await page.keyboard.press('Delete');
+        assert.equal(await now(), '{==One==}{#c1}\n\nLast‸\n\n@\n');
+        await page.keyboard.press('Enter');
+        await page.keyboard.type('new');
+        assert.equal(await now(), `{==One==}{#c1}\n\nLast\n\n${typed('new')}‸\n\n@\n`);
+        for (let i = 0; i < 4; ++i) await page.keyboard.press('Backspace');
+        assert.match(await now(), /^\{==One==\}\{#c1\}\n\nLast\n*‸\n\n@\n$/);
+    }
+    await setMode(page, 'Editing');
+    await edit(page, start);
+    await page.keyboard.press('Control+a');
+    assert.equal(await edited(page), '«{==One==}{#c1}\n\nLast»\n\n@\n');
+    // A click below the text continues the note, over that line too.
+    await edit(page, start);
+    const box = await page.locator('.cm-scroller').boundingBox();
+    await page.mouse.click(box.x + 200, box.y + box.height - 20);
+    await page.keyboard.type('more');
+    assert.equal(await edited(page), '{==One==}{#c1}\n\nLast\n\nmore‸\n\n@\n');
+    await page.context().close();
+}
+
+/** Bold, italic …: the same key or button takes them off again. */
+async function demoStyles(browser, errors) {
+    const page = await openScratch(browser, errors);
+    await edit(page, '- one\n- two‸');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+b');
+    assert.equal(await edited(page), '- **«one**\n- **two»**');
+    await page.getByRole('button', { name: 'Bold (Ctrl+B)', exact: true }).or(page.getByRole('button', { name: 'Bold', exact: true })).first().click();
+    assert.equal(await edited(page), '- «one\n- two»');
+    await edit(page, 'Say ‸');
+    await page.keyboard.press('Control+i');
+    await page.keyboard.type('this');
+    await page.keyboard.press('Control+i');
+    await page.keyboard.type(' now');
+    assert.equal(await edited(page), 'Say *this* now‸');
+    await page.keyboard.press('Control+ArrowLeft');
+    await page.keyboard.press('Control+Shift+x');
+    assert.equal(await edited(page), 'Say *this* ~~‸now~~');
+    // A code block's fence is longer than one in its text, and goes as a whole.
+    await edit(page, 'One\n```\ntwo\n```‸');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+Alt+c');
+    assert.equal(await edited(page), '````\n«One\n```\ntwo\n```»\n````');
+    await page.keyboard.press('Control+Alt+c');
+    assert.equal(await edited(page), '«One\n```\ntwo\n```»');
+    await page.context().close();
+}
+
+/** The "/" and ":" menus: what goes best with the text comes first, and Enter picks it however quickly it follows. */
+async function demoMenus(browser, errors) {
+    const page = await openScratch(browser, errors);
+    for (const [typed, made] of [['/di', '---\n‸'], ['/h2', '## ‸'], ['/tod', '- [ ] ‸'], [':fire', '🔥‸'], ['/usr', '/usr\n\n‸'], ['/ or', '/ or\n\n‸']]) {
+        for (const wait of [0, 400]) {
+            await edit(page, 'Top\n\n‸');
+            await page.keyboard.type(typed);
+            await page.waitForTimeout(wait);
+            await page.keyboard.press('Enter');
+            const now = await edited(page);
+            assert.ok(now.startsWith('Top\n\n') && now.endsWith(made), `${typed} ${wait}: ${now}`);
+        }
+    }
+    await edit(page, '‸');
+    await page.keyboard.type('/co');
+    await page.waitForSelector('.cm-tooltip-autocomplete li[aria-selected]:has-text("Code block")');
+    await page.keyboard.press('Tab');
+    assert.equal(await edited(page), '```\n‸\n```');
+    // Closed with Escape, it picks nothing.
+    await edit(page, '‸');
+    await page.keyboard.type('/co');
+    await page.waitForSelector('.cm-tooltip-autocomplete');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    assert.equal(await edited(page), '/co\n\n‸');
+    await page.context().close();
+}
+
+/** The cells of a database in the editor: a click next to them, cells with a link, undo, Enter in a table with a filter. */
+async function demoDbCells(browser, errors) {
+    const page = await openScratch(browser, errors);
+    const note = (rows, view = '{}') => `Top‸\n\n<!-- marknote-db {"columns":{"Id":{"type":"number"},"Name":{"type":"text"}},"view":${view}} -->\n| Id | Name |\n| ---: | --- |\n${rows}\n\nEnd`;
+    const rows = async () => (await edited(page)).split('\n').filter((l) => /^\| \d? ?\|/.test(l)).join('\n');
+    const value = () => page.evaluate(() => document.activeElement?.value);
+    await edit(page, note('| 1 | alpha |\n| 2 | a [b](b.md) |\n| 3 | c [d](d.md) |'));
+    // A click next to the cells: what was typed is kept, and the table stays a table.
+    await page.click('.cm-db [data-key="0:1"]');
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    await page.click('.cm-db .db-shown');
+    assert.equal(await rows(), '| 1 | alpha! |\n| 2 | a [b](b.md) |\n| 3 | c [d](d.md) |');
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator('.cm-db .db-table').count(), 1);
+    assert.match(await edited(page), /^Top‸/);
+    // A cell with a link is a text field when it is clicked, each time.
+    for (const [key, text] of [['1:1', 'a [b](b.md)'], ['2:1', 'c [d](d.md)']]) {
+        await page.locator(`.cm-db [data-key="${key}"]`).click({ position: { x: 3, y: 8 } });
+        assert.equal(await value(), text);
+        await page.keyboard.press('Control+a');
+        await page.keyboard.type(`x${key[0]}`);
+    }
+    await page.keyboard.press('Enter');
+    assert.equal(await rows(), '| 1 | alpha! |\n| 2 | x1 |\n| 3 | x2 |\n|  |  |');
+    // Undo goes on with the note when there is nothing more to undo in the cell, and after the row with the caret is gone.
+    await page.keyboard.type('new');
+    await page.keyboard.press('Control+z');
+    assert.equal(await value(), '');
+    await page.keyboard.press('Control+z');
+    assert.equal(await rows(), '| 1 | alpha! |\n| 2 | x1 |\n| 3 | c [d](d.md) |');
+    await page.keyboard.press('Control+z');
+    assert.equal(await rows(), '| 1 | alpha! |\n| 2 | a [b](b.md) |\n| 3 | c [d](d.md) |');
+    assert.equal(await page.locator('.cm-db .db-table').count(), 1);
+    // Escape leaves the cell as it was, and the note in the editor.
+    await page.click('.cm-db [data-key="0:1"]');
+    await page.keyboard.type('zz');
+    await page.keyboard.press('Escape');
+    assert.equal((await rows()).split('\n')[0], '| 1 | alpha! |');
+    await page.waitForSelector('.cm-content');
+    // No row is made that the filter would hide.
+    await edit(page, note('| 1 | one |\n| 2 | two |', '{"filter":{"and":[{"col":"Id","op":"gt","value":"1"}]}}'));
+    await page.click('.cm-db [data-key="1:1"]');
+    await page.keyboard.press('Enter');
+    assert.equal(await rows(), '| 1 | one |\n| 2 | two |');
+    await page.context().close();
+}
+
 /** A CSV file becomes a table or a database block, from its card or the block's menu, in the editor and in the note as shown. */
 async function demoCsv(browser, errors) {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -3400,7 +3592,7 @@ async function realMode(browser, errors) {
 (async () => {
     const browser = await chromium.launch();
     const errors = [];
-    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo csv', demoCsv], ['demo database widths', demoDbWidths], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
+    const steps = [['demo desktop', demoDesktop], ['demo rich notes', demoRich], ['demo drag and drop', demoDrag], ['demo phone', demoPhone], ['demo block handles', demoBlockHandles], ['demo heading keys', demoHeadingKeys], ['demo format keys', demoFormatKeys], ['demo callouts', demoCallouts], ['demo same look', demoSameLook], ['demo caret below blocks', demoCaretBelowBlocks], ['demo arrows across blocks', demoArrowAcrossBlocks], ['demo folder new note', demoFolderNewNote], ['demo select all', demoSelectAll], ['demo to-do block', demoTodo], ['demo to-do drag', demoTodoDrag], ['demo database', demoDatabase], ['demo review', demoReview], ['demo suggesting', demoSuggesting], ['demo editing markers', demoEditingMarkers], ['demo pages', demoPages], ['demo actions', demoActions], ['demo database rows', demoDbRows], ['demo database in editor', demoDatabaseInEditor], ['demo google doc', demoGoogleDoc], ['demo google doc menu', demoGoogleDocMenu], ['demo google doc pictures', demoGoogleDocPictures], ['demo version history', demoVersionHistory], ['demo block menu', demoBlockMenu], ['demo note links', demoLinks], ['demo click below', demoClickBelow], ['demo focusing click', demoFocusClick], ['demo join lines', demoJoinLines], ['demo block keys', demoBlockKeys], ['demo open at once', demoOpenAtOnce], ['demo colors', demoColors], ['demo handle menu', demoHandleMenu], ['demo quick open', demoQuickOpen], ['demo image paste', demoImagePaste], ['demo image size', demoImageSize], ['demo attachments', demoAttachments], ['demo attachment drops', demoAttachmentDrops], ['demo csv', demoCsv], ['demo database widths', demoDbWidths], ['demo database cells', demoDbCells], ['demo end of a note', demoNoteEnd], ['demo styles', demoStyles], ['demo menus', demoMenus], ['demo manual order', demoManualOrder], ['demo encrypted notebook', demoEncrypted], ['app updates', appUpdates], ['real mode', realMode], ['real tabs', realTabs]];
     let failed = false;
     const [part, parts] = (process.env.E2E_PART ?? '0/1').split('/').map(Number); // E2E_PART=0/3, 1/3 and 2/3 side by side
     for (const [name, fn] of steps.filter(([n], i) => (!process.env.E2E_ONLY || n.includes(process.env.E2E_ONLY)) && i % parts === part)) {

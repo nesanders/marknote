@@ -380,6 +380,16 @@ test("the Doc's edits that arrive while the user types on are kept too", async (
     assert.match(bodyOf(merged), /Ben says: Second/);
 });
 
+test('a sync leaves new paragraphs at the end that are still empty', () => {
+    const data = (rev) => `<!-- marknote-review {"google":{"docId":"d","revision":"${rev}"}} -->\n`;
+    const input = `One\n\nTwo\n\n${data('r1')}`;
+    const result = `One more\n\nTwo\n\n${data('r2')}`;
+    assert.equal(rebaseResult(input, result, input), result);
+    const typed = `One\n\nTwo\n\n\n\n${data('r1')}`;
+    assert.equal(rebaseResult(input, result, typed), `One more\n\nTwo\n\n\n\n${data('r2')}`);
+    assert.equal(rebaseResult(typed, result, typed), `One more\n\nTwo\n\n\n\n${data('r2')}`);
+});
+
 test('a sync that finds the Doc changed meanwhile keeps the base at what it sent', async () => {
     const { api, docId, text } = await setup('# Plan\n\nFirst paragraph here.\n\nSecond paragraph here.\n');
     const orig = api.batchUpdate.bind(api);

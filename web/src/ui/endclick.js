@@ -8,14 +8,14 @@
 
 import { ViewPlugin } from '@codemirror/view';
 import { focusByClick } from './clickfocus.js';
+import { visibleEnd } from './reviewedit.js';
 
-/** The change that gives the note an empty last paragraph, and where the cursor goes. */
-export function continueAtEnd(doc) {
+/** The change that gives the note an empty last paragraph, and where the cursor goes. `end`: where the note as shown ends. */
+export function continueAtEnd(doc, end = doc.length) {
     // A new paragraph needs a blank line before it (or it would continue the
     // list or paragraph above), so the end should look like "text", "", "|".
-    const end = doc.length;
     const blank = (n) => n >= 1 && !doc.line(n).text.trim();
-    const n = doc.lines;
+    const n = doc.lineAt(end).number;
     if (n === 1 && blank(1)) return { changes: null, cursor: end };
     if (blank(n) && blank(n - 1)) return { changes: null, cursor: end };
     const insert = blank(n) ? '\n' : '\n\n';
@@ -30,15 +30,15 @@ const plugin = ViewPlugin.fromClass(class {
             // Not on the scrollbar (it is part of the scroller element too).
             const box = view.scrollDOM.getBoundingClientRect();
             if (e.clientX >= box.left + view.scrollDOM.clientLeft + view.scrollDOM.clientWidth) return;
-            const { doc } = view.state;
             // Where the text really ends on screen (widget heights may not be measured yet).
-            const end = view.coordsAtPos(doc.length, -1);
-            const bottom = end ? end.bottom : view.documentTop + view.lineBlockAt(doc.length).bottom;
+            const last = visibleEnd(view.state);
+            const end = view.coordsAtPos(last, -1);
+            const bottom = end ? end.bottom : view.documentTop + view.lineBlockAt(last).bottom;
             if (e.clientY <= bottom) return;
             // Only the empty area under the text, not scrollbars or widgets placed there.
             if (e.target !== view.scrollDOM && e.target !== view.contentDOM && !e.target.classList?.contains('cm-scroller')) return;
             const go = () => {
-                const { changes, cursor } = continueAtEnd(view.state.doc);
+                const { changes, cursor } = continueAtEnd(view.state.doc, visibleEnd(view.state));
                 view.dispatch({ changes: changes ?? undefined, selection: { anchor: cursor }, scrollIntoView: true, userEvent: 'input' });
             };
             if (focusByClick(view, e, go)) return;

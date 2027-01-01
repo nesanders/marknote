@@ -63,11 +63,12 @@ struct Split {
     QString body;
     QJsonObject data;
 };
-/// The text without its review data line (trailing blank lines before it dropped too).
-Split split(const QString &text);
+/// The text without its review data line and the blank lines before it. With @p typing, for edits of the
+/// text, only the one blank line that is always there: others are new paragraphs, still empty.
+Split split(const QString &text, bool typing = false);
 /// The text with its review data set (or removed when there is none left).
-/// With @p prune, suggestion entries without markers are dropped.
-QString join(const QString &body, const QJsonObject &data, bool prune = true);
+/// With @p prune, suggestion entries without markers are dropped. @p typing: see split.
+QString join(const QString &body, const QJsonObject &data, bool prune = true, bool typing = false);
 
 /// Applies one operation ({type, ...}, docs/review.md) to a whole note.
 std::optional<QString> apply(const QString &text, const QJsonObject &op);
