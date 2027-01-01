@@ -8,6 +8,7 @@
 #include <QHash>
 #include <functional>
 #include <QObject>
+#include <QPointer>
 #include <QUndoStack>
 #include <QtQmlIntegration/qqmlintegration.h>
 
@@ -46,6 +47,11 @@ public:
     Q_INVOKABLE void
     editTableCellText(TreeItem *block, int row, int column, const QString &oldText, const QString &newText, int oldCursorPosition, int newCursorPosition);
     Q_INVOKABLE void parseBlock(TreeItem *block, const QString &text);
+    /// Makes an empty paragraph into another kind of block, with the caret where typing goes on: in the block, or below
+    /// one without text.
+    Q_INVOKABLE void makeBlock(TreeItem *block, const QString &markdown);
+    /// Whether @p block was just made so (once: the block asks when it is drawn, to take the caret).
+    Q_INVOKABLE bool takesCaret(TreeItem *block);
 
     Q_INVOKABLE void insertRowInTable(TreeItem *block, int index = -1);
     Q_INVOKABLE void insertColInTable(TreeItem *block, int index = -1);
@@ -257,6 +263,8 @@ Q_SIGNALS:
 private:
     // With @p orTodo, a to-do block is a stop too (the caret moves into its items).
     TreeItem *blockBelowWhichTextGoes(TreeItem *block) const;
+    /// The caret at the end of the text of @p block, or of what is in it; below it when that has none (a line, a file's card …).
+    void focusEndOf(TreeItem *block);
     /// Backspace or Delete next to a table, code, a line or a card: selects it, or removes it once it is selected.
     void removeObject(TreeItem *object, TreeItem *caretBlock, int cursorPosition);
     /// Backspace or Delete in an empty line next to code or a table: the line goes, the caret goes in there.
@@ -284,6 +292,7 @@ private:
 
     QHash<MDTreeModel *, QUndoStack *> m_undoStacks;
     MDTreeModel *m_model;
+    QPointer<TreeItem> m_taking; ///< the database just made, which takes the caret once it is drawn
     bool m_readOnly = false;
     QString m_copiedBlocks;
     bool m_travelling = false; ///< undoing or redoing

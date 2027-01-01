@@ -44,13 +44,28 @@ const BLOCKS = [
 const SECTIONS = Object.fromEntries(['Text', 'Lists', 'Blocks', 'Callouts'].map((name, rank) => [name, { name, rank }]));
 const KEYWORDS = { Toggle: 'fold collapse details expand arrow', 'Toggle heading': 'fold collapse details expand', 'Note callout': 'info box admonition alert', 'Tip callout': 'hint success box admonition alert', 'Important callout': 'question box admonition alert', 'Warning callout': 'attention box admonition alert', 'Caution callout': 'danger error box admonition alert', 'Action…': 'task todo capture inbox action item', 'Page…': 'page link note subpage sub-page child', Attachment: 'attach file drop empty upload', 'File…': 'attach attachment upload pdf document download', 'To-do list': 'todo task done due', Database: 'table notion filter sort group view kanban', Checklist: 'task todo checkbox', Divider: 'hr rule line', 'Diagram (Mermaid)': 'chart graph flow', Math: 'latex equation tex' };
 
+const norm = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** How well a block goes with what was typed after the "/" (as in the desktop's SlashMenuPopup.qml); 0: not at all. */
+export function rank(label, query) {
+    const name = norm(label);
+    const keywords = KEYWORDS[label] ?? '';
+    const starts = (text) => text.toLowerCase().split(/[^a-z0-9]+/).some((word) => word.startsWith(query));
+    if (name.startsWith(query)) return 5;
+    if (starts(label)) return 4;
+    if (starts(keywords)) return 3;
+    if (norm(`${label} ${keywords}`).includes(query)) return 2;
+    // Its letters in order.
+    return name.split('').reduce((at, c) => (at < query.length && c === query[at] ? at + 1 : at), 0) === query.length ? 1 : 0;
+}
+
 export function slashSource(onImage, onFile, onPage, onAction) {
     return (context) => {
         const line = context.state.doc.lineAt(context.pos);
         const before = context.state.sliceDoc(line.from, context.pos);
         // Also inside quotes, and in the title of a callout or toggle (a heading of it).
         const start = textStart(context.state, line) - line.from;
-        const m = /^(\s*(?:>\s?)*)\/([\w -]*)$/.exec(before.slice(start));
+        const m = /^(\s*(?:>\s?)*)\/((?! )[\w -]*)$/.exec(before.slice(start));
         if (!m) return null;
         m[1] = before.slice(0, start) + m[1];
         if (calloutAt(context.state, line.number)?.line === line.number) return null;
@@ -58,23 +73,19 @@ export function slashSource(onImage, onFile, onPage, onAction) {
         // Options are matched against the word after "/"; applying also removes the "/".
         const from = line.from + m[1].length + 1;
         // Own matching, so "todo", "to-do" and "task" all find the to-do block.
-        const norm = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
         const query = norm(m[2]);
-        // 3: the name starts with it, 2: name or keywords contain it, 1: its letters in order.
-        const score = (label) => {
-            if (!query || norm(label).startsWith(query)) return 3;
-            if (norm(label + ' ' + (KEYWORDS[label] ?? '')).includes(query)) return 2;
-            return norm(label).split('').reduce((at, c) => (at < query.length && c === query[at] ? at + 1 : at), 0) === query.length ? 1 : 0;
-        };
-        const found = BLOCKS.map((b, i) => [b, score(b[0]), i]).filter(([[label], sc]) => sc > 0 && !(quote && TOP_ONLY.has(label)))
-            .sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([b]) => b);
+        const found = BLOCKS.map((b, i) => [b, query ? rank(b[0], query) : 1, i]).filter(([[label], sc]) => sc > 0 && !(quote && TOP_ONLY.has(label)));
+        // (Weak matches only when there is nothing better.)
+        const least = Math.min(2, Math.max(0, ...found.map(([, sc]) => sc)));
+        const shown = found.filter(([, sc]) => sc >= least).sort((a, b) => b[1] - a[1] || a[2] - b[2]).map(([b]) => b);
         return {
             from,
             filter: false,
-            options: found.map(([label, section, hint, insert], i) => ({
+            options: shown.map(([label, section, hint, insert], i) => ({
                 label,
                 detail: hint,
-                section: SECTIONS[section],
+                // What was found is in order of how well it goes with the text, not by section.
+                ...(query ? {} : { section: SECTIONS[section] }),
                 boost: -i,
                 apply: (view, _completion, afterSlash, applyTo) => {
                     const applyFrom = afterSlash - 1;

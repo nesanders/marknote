@@ -124,6 +124,11 @@ moved (`moveRow`) and deleted (`deleteRow`). In both apps a row's handle, at
 its left, and a right-click on the row open its menu: Insert Row Above,
 Insert Row Below, Duplicate Row, Delete Row.
 
+Enter in a cell goes to the same column of the row that is shown below it, also
+when the edit gives its own row another place; in the last one it makes a new
+row with the values of the group, unless the view's filter would hide it. Undo
+in a cell first takes back what is typed there, then what was done to the note.
+
 A column is resized (`columnWidths`: a width by column name, 0 for none) by
 dragging the edge at the end of its header; a double click there, or *Default
 Width* in the column's menu, takes the width away again. A column keeps its

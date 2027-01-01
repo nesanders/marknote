@@ -126,6 +126,8 @@ public:
     /// The saved view run: {rows: [...]} or {groups: [{col, value, count, rows | groups}]}.
     Q_INVOKABLE QVariantMap query(const QString &markdown) const;
 
+    /// Whether row @p row (its number in the file) is one that the view shows.
+    Q_INVOKABLE bool shows(const QString &markdown, int row) const;
     Q_INVOKABLE QString setCell(const QString &markdown, int row, const QString &col, const QVariant &value) const;
     Q_INVOKABLE QString addRow(const QString &markdown, const QVariantMap &values) const;
     Q_INVOKABLE QString deleteRow(const QString &markdown, int row) const;

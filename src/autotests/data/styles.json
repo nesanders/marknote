@@ -1,0 +1,330 @@
+{
+  "about": "Bold, italic, struck through and code, on and off, in both apps (web/src/styles.js, src/styles.cpp). \"«\" and \"»\" are around what is selected, \"‸\" is the caret; null: nothing happens. Without a word to go around, the marks go around \"text\".",
+  "cases": [
+    {
+      "style": "bold",
+      "before": "One «two» three",
+      "after": "One **«two»** three"
+    },
+    {
+      "style": "bold",
+      "before": "One **«two»** three",
+      "after": "One «two» three"
+    },
+    {
+      "style": "bold",
+      "before": "One «**two**» three",
+      "after": "One «two» three"
+    },
+    {
+      "style": "bold",
+      "before": "One __«two»__ three",
+      "after": "One «two» three"
+    },
+    {
+      "style": "bold",
+      "before": "One« two »three",
+      "after": "One **«two»** three"
+    },
+    {
+      "style": "italic",
+      "before": "**«two»**",
+      "after": "***«two»***"
+    },
+    {
+      "style": "bold",
+      "before": "***«two»***",
+      "after": "*«two»*"
+    },
+    {
+      "style": "italic",
+      "before": "***«two»***",
+      "after": "**«two»**"
+    },
+    {
+      "style": "strike",
+      "before": "«two»",
+      "after": "~~«two»~~"
+    },
+    {
+      "style": "strike",
+      "before": "~«two»~",
+      "after": "«two»"
+    },
+    {
+      "style": "code",
+      "before": "a «b c» d",
+      "after": "a `«b c»` d"
+    },
+    {
+      "style": "code",
+      "before": "a `«b c»` d",
+      "after": "a «b c» d"
+    },
+    {
+      "style": "code",
+      "before": "a «b`c» d",
+      "after": "a ``«b`c»`` d"
+    },
+    {
+      "style": "bold",
+      "before": "**one «two» three**",
+      "after": "**one** «two» **three**"
+    },
+    {
+      "style": "bold",
+      "before": "**«one» two**",
+      "after": "«one» **two**"
+    },
+    {
+      "style": "bold",
+      "before": "**one «two»**",
+      "after": "**one** «two»"
+    },
+    {
+      "style": "bold",
+      "before": "**one «two** three»",
+      "after": "**one «two three»**"
+    },
+    {
+      "style": "bold",
+      "before": "«one **two** three»",
+      "after": "**«one two three»**"
+    },
+    {
+      "style": "italic",
+      "before": "*a **b «c»***",
+      "after": "*a* ***b* «c»**"
+    },
+    {
+      "style": "bold",
+      "before": "**a**«b»",
+      "after": "**a«b»**"
+    },
+    {
+      "style": "bold",
+      "before": "- «one\n- two»\n\nthree",
+      "after": "- **«one**\n- **two»**\n\nthree"
+    },
+    {
+      "style": "bold",
+      "before": "- **«one**\n- **two»**",
+      "after": "- «one\n- two»"
+    },
+    {
+      "style": "bold",
+      "before": "- **«one**\n- two»",
+      "after": "- **«one**\n- **two»**"
+    },
+    {
+      "style": "bold",
+      "before": "«One\n\n> two\n\n## Three»",
+      "after": "**«One**\n\n> **two**\n\n## **Three»**"
+    },
+    {
+      "style": "bold",
+      "before": "«| a | b |\n| --- | --- |\n| c | d |»",
+      "after": "| **«a** | **b** |\n| --- | --- |\n| **c** | **d»** |"
+    },
+    {
+      "style": "bold",
+      "before": "«- [ ] one 📅 2027-01-01»",
+      "after": "- [ ] **«one»** 📅 2027-01-01"
+    },
+    {
+      "style": "bold",
+      "before": "«> [!note] Title\n> text»",
+      "after": "> [!note] **«Title**\n> **text»**"
+    },
+    {
+      "style": "bold",
+      "before": "**«one\ntwo»**",
+      "after": "«one\ntwo»"
+    },
+    {
+      "style": "bold",
+      "before": "**one\n«two»**",
+      "after": "**one**\n«two»"
+    },
+    {
+      "style": "bold",
+      "before": "«one\ntwo»",
+      "after": "**«one**\n**two»**"
+    },
+    {
+      "style": "bold",
+      "before": "**«one**\n**two»**",
+      "after": "«one\ntwo»"
+    },
+    {
+      "style": "bold",
+      "before": "«```\ncode\n```»",
+      "after": null
+    },
+    {
+      "style": "bold",
+      "before": "```\nco‸de\n```",
+      "after": null
+    },
+    {
+      "style": "bold",
+      "before": "-‸--",
+      "after": null
+    },
+    {
+      "style": "bold",
+      "before": "<!-- marknote-d‸b {} -->",
+      "after": null
+    },
+    {
+      "style": "bold",
+      "before": "a *b «c* d»",
+      "after": "a *b **«c*** **d»**"
+    },
+    {
+      "style": "bold",
+      "before": "a [b «c](u) d» e",
+      "after": "a [b **«c**](u) **d»** e"
+    },
+    {
+      "style": "bold",
+      "before": "a «[b](u)» e",
+      "after": "a **«[b](u)»** e"
+    },
+    {
+      "style": "bold",
+      "before": "a `b «c` d» e",
+      "after": "a **`b «c` d»** e"
+    },
+    {
+      "style": "italic",
+      "before": "a «$x$ b» c",
+      "after": "a *«$x$ b»* c"
+    },
+    {
+      "style": "bold",
+      "before": "{==a «b==}{#c1} c» d",
+      "after": "{==a **«b**==}{#c1} **c»** d"
+    },
+    {
+      "style": "bold",
+      "before": "[«b»](u) *c*",
+      "after": "**[«b»](u)** *c*"
+    },
+    {
+      "style": "bold",
+      "before": "«a [b](u)*c»*",
+      "after": "**«a [b](u)*c»***"
+    },
+    {
+      "style": "italic",
+      "before": "{++«b»++}{#s1}",
+      "after": "{++*«b»*++}{#s1}"
+    },
+    {
+      "style": "bold",
+      "before": "one«, two» three",
+      "after": "one, **«two»** three"
+    },
+    {
+      "style": "bold",
+      "before": "(«one,»two)",
+      "after": "(**«one»**,two)"
+    },
+    {
+      "style": "bold",
+      "before": "one «(two)» three",
+      "after": "one **«(two)»** three"
+    },
+    {
+      "style": "bold",
+      "before": "**«one** (»two)",
+      "after": "«one (»two)"
+    },
+    {
+      "style": "bold",
+      "before": "One tw‸o",
+      "after": "One **tw‸o**"
+    },
+    {
+      "style": "bold",
+      "before": "One **tw‸o**",
+      "after": "One tw‸o"
+    },
+    {
+      "style": "bold",
+      "before": "One two‸",
+      "after": "One **two**‸"
+    },
+    {
+      "style": "bold",
+      "before": "One **two**‸",
+      "after": "One two‸"
+    },
+    {
+      "style": "bold",
+      "before": "One **two‸**",
+      "after": "One **two**‸"
+    },
+    {
+      "style": "bold",
+      "before": "One ‸two",
+      "after": "One **‸two**"
+    },
+    {
+      "style": "bold",
+      "before": "One two‸ three",
+      "after": "One **two**‸ three"
+    },
+    {
+      "style": "italic",
+      "before": "One **tw‸o**",
+      "after": "One ***tw‸o***"
+    },
+    {
+      "style": "bold",
+      "before": "I don‸'t",
+      "after": "I **don‸'t**"
+    },
+    {
+      "style": "bold",
+      "before": "One ‸",
+      "after": "One **«text»**"
+    },
+    {
+      "style": "bold",
+      "before": "‸",
+      "after": "**«text»**"
+    },
+    {
+      "style": "bold",
+      "before": "- ‸",
+      "after": "- **«text»**"
+    },
+    {
+      "style": "bold",
+      "before": "One\n\n‸\n\nTwo",
+      "after": "One\n\n**«text»**\n\nTwo"
+    },
+    {
+      "style": "code",
+      "before": "One ‸",
+      "after": "One `«text»`"
+    },
+    {
+      "style": "bold",
+      "before": "## ‸",
+      "after": "## **«text»**"
+    },
+    {
+      "style": "bold",
+      "before": "a «b <span style=\"color:red\">c» d</span>",
+      "after": "a **«b** <span style=\"color:red\">**c»** d</span>"
+    },
+    {
+      "style": "bold",
+      "before": "<span style=\"color:red\">«c»</span>",
+      "after": "<span style=\"color:red\">**«c»**</span>"
+    }
+  ]
+}

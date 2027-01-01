@@ -719,7 +719,7 @@ bool isDataLine(const QString &line)
     return error.error == QJsonParseError::NoError && doc.isObject();
 }
 
-Split split(const QString &text)
+Split split(const QString &text, bool typing)
 {
     const Data d = readData(text);
     if (d.line < 0) {
@@ -741,6 +741,9 @@ Split split(const QString &text)
         };
         while (!before.isEmpty() && stripCr(before.last()).isEmpty()) {
             before.removeLast();
+            if (typing) {
+                break;
+            }
         }
         const QString eol = text.contains(u"\r\n"_s) ? u"\r\n"_s : u"\n"_s;
         for (QString &l : before) {
@@ -753,7 +756,7 @@ Split split(const QString &text)
     return {raw.join(u'\n'), d.data};
 }
 
-QString join(const QString &body, const QJsonObject &data, bool prune)
+QString join(const QString &body, const QJsonObject &data, bool prune, bool typing)
 {
     QJsonObject d = data;
     if (prune && d.contains(u"suggestions"_s) && d.value(u"suggestions"_s).isObject()) {
@@ -782,8 +785,9 @@ QString join(const QString &body, const QJsonObject &data, bool prune)
     }
     const QString eol = body.contains(u"\r\n"_s) ? u"\r\n"_s : u"\n"_s;
     static const QRegularExpression trailing(u"(\\r?\\n)+$"_s);
+    static const QRegularExpression lastEnd(u"\\r?\\n\\z"_s);
     QString b = body;
-    b.remove(trailing);
+    b.remove(typing ? lastEnd : trailing);
     return (b.isEmpty() ? QString() : b + eol + eol) + u"<!-- marknote-review "_s + DatabaseBlock::stringify(d) + u" -->"_s + eol;
 }
 
@@ -1115,12 +1119,12 @@ QString mergeOwn(QString body, const QJsonObject &data, const QString &author, c
 
 std::optional<SuggestResult> suggestEdit(const QString &text, int from, int to, const QString &insert, const SuggestOptions &opts)
 {
-    const Split sp = split(text);
+    const Split sp = split(text, true);
     const auto r = suggestEditIn(sp.body, sp.data, from, to, insert, opts);
     if (!r) {
         return std::nullopt;
     }
-    return SuggestResult{join(r->body, r->data), r->cursor};
+    return SuggestResult{join(r->body, r->data, true, true), r->cursor};
 }
 
 LineBreak lineBreakAt(const QString &body, int pos)
@@ -1742,12 +1746,12 @@ DirectResult replaceVisible(const QString &md, int from, int to, const QString &
 
 std::optional<DirectResult> directEdit(const QString &text, int from, int to, const QString &insert, bool forward)
 {
-    const Split sp = split(text);
+    const Split sp = split(text, true);
     if (std::max(from, to) > sp.body.size()) {
         return std::nullopt;
     }
     const DirectResult r = directEditIn(sp.body, from, to, insert, forward);
-    return DirectResult{join(r.text, sp.data), r.cursor};
+    return DirectResult{join(r.text, sp.data, true, true), r.cursor};
 }
 
 int skipMarkerSyntax(const QString &text, int pos, bool forward)

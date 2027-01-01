@@ -325,7 +325,7 @@ function applyLf(body, op) {
         db.rows[op.row][ci] = normalizeCell(db.columns[ci].type, op.value);
         break;
     case 'addRow':
-        db.rows.push(db.columns.map((c) => normalizeCell(c.type, op.values?.[c.name] ?? '')));
+        db.rows.push(db.columns.map((c) => normalizeCell(c.type, Object.hasOwn(op.values ?? {}, c.name) ? op.values[c.name] ?? '' : '')));
         break;
     case 'insertRow':
         // An empty row above row N, or below it.

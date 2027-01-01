@@ -196,6 +196,7 @@ ecm_add_qml_module(marknote_static
         joinlines.h joinlines.cpp
         words.h words.cpp
         colors.h colors.cpp
+        styles.h styles.cpp
         colorhelper.h colorhelper.cpp
         turninto.h turninto.cpp
         quickopen.h quickopen.cpp

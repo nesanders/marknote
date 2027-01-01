@@ -64,6 +64,7 @@ function Cell({ db, col, k, row, line, onOp }) {
     };
     const enter = (e) => {
         if (e.key === 'Escape') {
+            e.preventDefault(); // (the note stays in the editor)
             e.target.value = value;
             e.target.blur();
         }
@@ -112,6 +113,10 @@ function TextCell({ k, value, label, blur, enter }) {
     useLayoutEffect(() => {
         if (rich && shown.current) decorateChips(shown.current, { clicks: true });
     });
+    const field = useRef(null);
+    useLayoutEffect(() => {
+        if (editing) field.current?.focus(); // (the browser's autofocus is for the first one on a page only)
+    }, [editing]);
     if (rich) {
         return (
             <div class="db-input db-rich" tabIndex={0} role="textbox" aria-label={label} data-key={k}
@@ -127,7 +132,7 @@ function TextCell({ k, value, label, blur, enter }) {
                 ref={shown} dangerouslySetInnerHTML={{ __html: renderInlineMarkdown(value) }} />
         );
     }
-    return <input type="text" class="db-input" data-key={k} data-saved={value} value={value} aria-label={label} autoFocus={editing}
+    return <input type="text" class="db-input" data-key={k} data-saved={value} value={value} aria-label={label} ref={field}
         onBlur={(e) => {
             blur(e);
             setEditing(false);
@@ -171,12 +176,27 @@ function onTableKey(e, db, order, groupOf, line, onOp) {
     const i = order.indexOf(at.row);
     let next = i >= 0 && i + 1 < order.length ? order[i + 1] : null;
     if (next === null) {
-        ops.push({ type: 'addRow', values: groupOf.get(at.row) ?? {} });
-        next = db.rows.length;
+        const values = groupOf.get(at.row) ?? {};
+        const cells = db.columns.map((c) => Database.normalizeCell(c.type, Object.hasOwn(values, c.name) ? values[c.name] : ''));
+        if (Database.matches(db, cells, db.view.filter)) {
+            ops.push({ type: 'addRow', values });
+            next = db.rows.length;
+        } else next = at.row; // (the filter would hide a new one)
     }
     pendingFocus = { line, key: `${next}:${at.k}`, sel: null };
     if (ops.length) onOp(ops);
     else document.querySelector(`.db-block [data-key="${next}:${at.k}"]`)?.focus();
+}
+
+/** Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) in a cell: what is typed there and not in the note yet, then what was done to the note. */
+function onUndoKey(e, onUndo) {
+    const key = e.key.toLowerCase();
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || (key !== 'z' && key !== 'y') || !cellAt(e.target)) return false;
+    const { saved } = e.target.dataset;
+    if (saved !== undefined && e.target.value !== saved) return true; // (the browser's own)
+    e.preventDefault();
+    onUndo(key === 'y' || e.shiftKey);
+    return true;
 }
 
 /** Splits pasted text into rows of cells (tabs between cells, as spreadsheets and Notion copy them). */
@@ -432,8 +452,8 @@ function lay(table, layout) {
     });
 }
 
-/** The interactive database. `markdown` is the block; ops are given to onOp (without `line`). */
-export function DatabaseView({ markdown, line, onOp }) {
+/** The interactive database. `markdown` is the block; ops are given to onOp (without `line`). `onUndo`: in the editor, (redo) => … */
+export function DatabaseView({ markdown, line, onOp, onUndo = null }) {
     const db = Database.parse(markdown);
     // Kept across re-renders of the note (each edit mounts the view again).
     const ui = uiState.get(line) ?? { panel: null, collapsed: new Set() };
@@ -603,7 +623,7 @@ export function DatabaseView({ markdown, line, onOp }) {
             )}
             {typeof panel?.col === 'number' && db.columns[panel.col] && <ColumnMenu key={panel.col} db={db} k={panel.col} onOp={onOp} close={() => setPanel(null)} />}
             <div class="db-scroll">
-                <table class={`db-table${layout.cls}`} style={{ width: layout.width }} onKeyDown={(e) => onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
+                <table class={`db-table${layout.cls}`} style={{ width: layout.width }} onKeyDown={(e) => (onUndo && onUndoKey(e, onUndo)) || onTableKey(e, db, order, groupOf, line, onOp)} onPaste={(e) => onTablePaste(e, db, order, groupOf, line, onOp)}>
                     <colgroup>{layout.cols.map((width) => <col style={{ width }} />)}</colgroup>
                     <thead>
                         <tr>

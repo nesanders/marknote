@@ -9,7 +9,7 @@
 // Coloured text (docs/colors.md) is in here too: the tags around it are hidden and
 // kept whole in the same way.
 
-import { Annotation, Facet, RangeSet, StateField, EditorState, Transaction } from '@codemirror/state';
+import { Annotation, EditorSelection, Facet, Prec, RangeSet, StateField, EditorState, Transaction } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 import { SearchQuery, setSearchQuery } from '@codemirror/search';
 import * as Review from '../review.js';
@@ -97,6 +97,60 @@ const finding = EditorState.transactionFilter.of((tr) => {
     return { changes: tr.changes, selection: tr.selection, effects, scrollIntoView: tr.scrollIntoView };
 });
 
+const bodyEnds = new WeakMap(); // of a document
+/** Where a note as people see it ends: before the hidden review data line and the blank line over it; null without one. */
+function bodyEnd(doc) {
+    if (!bodyEnds.has(doc)) {
+        let end = null;
+        // (It is the last line with anything in it.)
+        for (let n = doc.lines; n > 0; --n) {
+            const line = doc.line(n);
+            if (DATA_RE.test(line.text)) end = Math.max(0, line.from - (n > 2 && !doc.line(n - 1).text ? 2 : 1));
+            if (line.text.trim()) break;
+        }
+        bodyEnds.set(doc, end);
+    }
+    return bodyEnds.get(doc);
+}
+/** Where the note ends as it is shown in the editor. */
+export const visibleEnd = (state) => (state.field(live, false) ? bodyEnd(state.doc) : null) ?? state.doc.length;
+
+/**
+ * The review data line is not shown, so nothing is typed or deleted there (all comments would be
+ * gone with a few Backspaces), and the caret does not go there or behind it.
+ */
+const keepData = EditorState.transactionFilter.of((tr) => {
+    // (What is done to a note as a whole, as by a sync, comes as "input.todo", ./todoedit.js: that can change the line.)
+    const typed = ['input', 'delete', 'move'].some((e) => tr.isUserEvent(e)) && !tr.isUserEvent('input.todo');
+    const end = tr.docChanged && typed ? bodyEnd(tr.startState.doc) : null;
+    if (end === null) return tr;
+    const changes = [];
+    let over = false;
+    tr.changes.iterChanges((fromA, toA, fromB, toB, insert) => {
+        over ||= toA > end;
+        changes.push({ from: Math.min(fromA, end), to: Math.min(toA, end), insert });
+    });
+    if (!over) return tr;
+    const set = tr.startState.changes(changes);
+    return {
+        changes: set,
+        selection: tr.selection && within(tr.newSelection, set.apply(tr.startState.doc)),
+        effects: tr.effects,
+        annotations: Transaction.userEvent.of(tr.annotation(Transaction.userEvent)),
+        scrollIntoView: tr.scrollIntoView,
+    };
+});
+const keepCaret = EditorState.transactionFilter.of((tr) => {
+    if (!tr.selection) return tr;
+    const selection = within(tr.newSelection, tr.newDoc);
+    return selection === tr.newSelection ? tr : [tr, { selection, sequential: true }];
+});
+function within(selection, doc) {
+    const last = bodyEnd(doc) ?? doc.length;
+    if (selection.ranges.every((r) => r.to <= last)) return selection;
+    return EditorSelection.create(selection.ranges.map((r) => EditorSelection.range(Math.min(r.anchor, last), Math.min(r.head, last))), selection.mainIndex);
+}
+
 /** There where markers are hidden. */
 const live = StateField.define({ create: () => true, update: (v) => v });
 
@@ -113,7 +167,8 @@ export function reviewMarks(hide) {
         update: (value, tr) => (tr.docChanged || tr.selection || tr.effects.length ? build(tr.state, hide, true) : value),
         provide: (f) => EditorView.atomicRanges.of((view) => view.state.field(f) ?? RangeSet.empty),
     });
-    return hide ? [field, atoms, directEditing, live, copying, finding] : [field, atoms];
+    // (Filters go from the last one to the first: what is typed is kept out of the data line before the others see it.)
+    return hide ? [field, atoms, Prec.highest(keepCaret), directEditing, live, copying, finding, Prec.lowest(keepData)] : [field, atoms];
 }
 
 /** Where the caret at pos is past what is hidden right beside it (dir: 1 after it, -1 before it); pos when nothing is. */

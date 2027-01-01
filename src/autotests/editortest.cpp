@@ -4,6 +4,7 @@
 #include "../attachments.h"
 #include "../colors.h"
 #include "../commands/commandmanager.h"
+#include "../databaseblock.h"
 #include "../gdocs/gdocsfake.h"
 #include "../gdocs/gdocslink.h"
 #include "../gdocs/gdocssync.h"
@@ -13,6 +14,7 @@
 #include "../notemetadata/frontmatter.h"
 #include "../reviewblock.h"
 #include "../rich_documenthandler.h"
+#include "../todoblock.h"
 #include "../typeahead.h"
 
 #include <KLocalizedQmlContext>
@@ -223,7 +225,11 @@ class EditorTest : public QObject
         int from = sel.value(u"from"_s).toInt();
         int to = sel.value(u"to"_s).toInt();
         if (block->type() == MDOptions::ElementType::Code) {
-            const int code = int(note.indexOf(u"```\n"_s + at->property("text").toString())) + 4;
+            const auto fence = note.indexOf(u"```\n"_s + at->property("text").toString());
+            if (fence < 0) { // in a quote
+                return trimmed(note) + u"\n(caret in: "_s + at->property("text").toString() + u")"_s;
+            }
+            const int code = int(fence) + 4;
             from = code + start;
             to = code + end;
         }
@@ -258,6 +264,18 @@ class EditorTest : public QObject
         }
         if (step == u"join"_s) { // (Ctrl+J: the shortcut is the menu's)
             QMetaObject::invokeMethod(view(), "joinLines");
+            settle();
+            return;
+        }
+        if (step.startsWith(u"make "_s)) { // the "/" menu, for the empty paragraph with the caret
+            const QString kind = step.mid(5);
+            // (As the page does: a new one below, and the line with the "/" goes.)
+            TreeItem *typed = model()->focusedBlock();
+            m_manager.beginMacro(u"Insert"_s);
+            m_manager.insertParagraphBelow(typed, QString());
+            m_manager.makeBlock(model()->focusedBlock(), kind == u"to-do"_s ? TodoHelper().newBlock() : kind == u"database"_s ? DatabaseHelper().newBlock() : QString(kind).replace(u"|n"_s, u"\n"_s));
+            m_manager.removeBlocks({typed});
+            m_manager.endMacro();
             settle();
             return;
         }
@@ -492,6 +510,7 @@ class EditorTest : public QObject
         QTest::newRow("review") << u"Start here\n\nThe {--old--}{#s1}{++new++}{#s1} plan\n\n- one {==noted==}{#c1} two\n- three\n\n{==All of it==}{#c2}\n\nEnd here\n\n<!-- marknote-review {\"comments\":{\"c1\":{\"posts\":[{\"author\":\"A\",\"text\":\"x\"}]},\"c2\":{\"posts\":[{\"author\":\"A\",\"text\":\"y\"}]}},\"suggestions\":{\"s1\":{\"author\":\"A\"}}} -->\n"_s;
         QTest::newRow("colors") << u"Start <span style=\"color:red\">here</span>\n\n<span style=\"color:red\">Alpha **bold** in</span> <span style=\"background-color:yellow\">it</span>\n\n- one <span style=\"background-color:yellow\">two</span>\n- <span style=\"color:red\">three</span>\n  - four\n\n## <span style=\"color:red\">Head</span> two\n\n| aa | <span style=\"color:red\">bb</span> |\n| :--- | :--- |\n| cc | dd |\n\n> more <span style=\"color:red\">words</span>\n\nEnd <span style=\"color:red\">he</span>re\n"_s;
         QTest::newRow("cards") << u"Start here\n\n<!-- marknote-todo -->\n- [ ] buy milk\n- [ ] call home\n\nBetween\n\n[📎 a.pdf](a.pdf)\n\nUnder it\n\n1. first\n2. second\n\n   more of it\n3. third\n\nEnd here\n"_s;
+        QTest::newRow("mixed") << u"# Title one\n\nStart 😀 here now\n\n- [ ] open task\n  - [x] inside done\n- three\n\n  more of it\n\n> - quote one\n> - second\n\n---\n\n<!-- marknote-db {\"columns\":{\"Name\":{\"type\":\"text\"}},\"view\":{}} -->\n| Name |\n| --- |\n| cell |\n\nBetween\n\n### Third\n\nLast line  \nwith four\n"_s;
     }
 
     /// Without what is written differently for the same text.
@@ -554,7 +573,11 @@ class EditorTest : public QObject
             // What is copied is what the note says there.
             const auto chosenBlocks = model()->selectedBlocks();
             const bool oneLevel = std::ranges::all_of(chosenBlocks, [&](TreeItem *block) {
-                return block->parent() == chosenBlocks.first()->parent() && (chosenBlocks.size() == 1 || block->parent()->type() != MDOptions::ElementType::Blockquote);
+                bool quoted = false; // (also a list in a quote)
+                for (TreeItem *at = block->parent(); at; at = at->parent()) {
+                    quoted = quoted || at->type() == MDOptions::ElementType::Blockquote;
+                }
+                return block->parent() == chosenBlocks.first()->parent() && (chosenBlocks.size() == 1 || !quoted);
             });
             const auto text = [](const QString &md) { // (of blocks of several levels or in a quote: without their indentation and marks)
                 return QString(md)
@@ -830,6 +853,18 @@ ApplicationWindow {
         row("backspace: callout", u"> [!NOTE]\n> ‹One ›two"_s, u"Backspace"_s, u"> [!NOTE]\n> ‸two"_s);
         row("backspace: title of a toggle", u"> [!toggle]- ‹One ›two\n> three"_s, u"Backspace"_s, u"> [!toggle]- ‸two\n> three"_s);
         row("backspace: heading, its text", u"One\n\n## Two‸"_s, u"shift+Home, Backspace, type x"_s, u"One\n\n## x‸"_s);
+        // A block that Backspace or Delete selected next to the text is for the next one of these, not for one after something else.
+        row("divider: selected, and deleted", u"One\n\n---\n\n‸Two"_s, u"Backspace, Backspace"_s, u"One\n\n‸Two"_s);
+        row("divider: selected, then typed beside it", u"One\n\n---\n\n‸Two"_s, u"Backspace, type xy, Backspace"_s, u"One\n\n---\n\nx‸Two"_s);
+        row("divider: selected, then the caret moved", u"One\n\n---\n\n‸Two"_s, u"Backspace, End, Backspace"_s, u"One\n\n---\n\nTw‸"_s);
+        row("divider: selected, then all of the text", u"One\n\n---\n\n‸Two"_s, u"Backspace, ctrl+A, type y, Backspace"_s, u"One\n\n---\n\n‸"_s);
+        row("divider: selected, and cut", u"One\n\n---\n\n‸Two"_s, u"Backspace, ctrl+X"_s, u"One\n\n‸Two"_s);
+        row("divider: selected, and copied", u"One\n\n---\n\nTwo‸\n\nThree"_s, u"Home, Backspace, ctrl+C, End, Return, ctrl+V"_s, u"One\n\n---\n\nTwo\n\n---\n\n‸Three"_s);
+        row("divider: selected, copied in place, then typed beside it", u"One\n\n---\n\n‸Two"_s, u"Backspace, block copy, type xy"_s, u"One\n\n---\n\n---\n\nxy‸Two"_s);
+        row("divider: pasted at the end", u"One\n\n---\n\nTwo‸"_s, u"Home, Backspace, ctrl+C, End, Return, ctrl+V, type x"_s, u"One\n\n---\n\nTwo\n\n---\n\nx‸"_s);
+        row("divider: pasted at the end, and undone", u"One\n\n---\n\nTwo‸"_s, u"Home, Backspace, ctrl+C, End, Return, ctrl+V, ctrl+Z"_s, u"One\n\n---\n\nTwo\n\n‸"_s);
+        row("blocks pasted over others", u"One‸\n\nTwo\n\nThree\n\nFour"_s, u"shift+Down, shift+Down, ctrl+C, click Three, shift+Down, shift+Down, ctrl+V, type x"_s, u"One\n\nTwo\n\nOne\n\nTwo\n\nThreex‸"_s);
+        row("table: selected, then typed beside it", u"One‸\n\n| a | b |\n| :--- | :--- |\n| c | d |\n\nTwo"_s, u"Delete, type x, Backspace, type y, Delete"_s, u"Oney‸\n\n| a | b |\n| :--- | :--- |\n| c | d |\n\nTwo"_s);
         // Typing over a selection.
         row("type over: backwards", u"One\n\n‹Two› three"_s, u"type x"_s, u"One\n\nx‸ three"_s);
         row("type over: forwards", u"One\n\n«Two» three"_s, u"type x"_s, u"One\n\nx‸ three"_s);
@@ -905,6 +940,15 @@ ApplicationWindow {
         row("tab: list item", u"- one\n- t‸wo"_s, u"Tab"_s, u"- one\n  - t‸wo"_s);
         row("shift+tab: list item", u"- one\n  - t‸wo"_s, u"shift+Tab"_s, u"- one\n- t‸wo"_s);
         row("shift+tab: text", u"One\n\nTw‸o"_s, u"shift+Tab, type x"_s, u"One\n\nTwx‸o"_s);
+        row("code: a fence in it", u"```\na‸\n```\n\nEnd"_s, u"Return, type ```, Return, type b"_s, u"````\na\n```\nb‸\n````\n\nEnd"_s);
+        row("code: a fence in it, and no more", u"```\na‸\n```\n\nEnd"_s, u"Return, type ````, Backspace, Backspace, Backspace, Backspace, type b"_s, u"```\na\nb‸\n```\n\nEnd"_s);
+        // From the "/" menu: typing goes on in the new block, or below it.
+        row("make: code", u"One‸\n\nEnd"_s, u"Return, make ```|n|n```, type x"_s, u"One\n\n```\nx‸\n```\n\nEnd"_s);
+        row("make: a table", u"One‸\n\nEnd"_s, u"Return, make | a | b ||n| --- | --- ||n|  |  |, End, type x"_s, u"One\n\n| ax | b |\n| :--- | :--- |\n|  |  |\n\nEnd\n(caret in: ax)"_s);
+        row("make: a line", u"One‸\n\nEnd"_s, u"Return, make ---, type x"_s, u"One\n\n---\n\nx‸\n\nEnd"_s);
+        row("make: a line, undone", u"One‸\n\nEnd"_s, u"Return, make ---, ctrl+Z, type x"_s, u"One\n\nx‸\n\nEnd"_s);
+        row("make: a to-do block", u"One‸\n\nEnd"_s, u"Return, make to-do, type x, wait 700"_s, u"One\n\n<!-- marknote-todo -->\n- [ ] x\n\nEnd\n(caret in: x)"_s);
+        row("make: a database", u"One‸\n\nEnd"_s, u"Return, make database, type x, Tab, wait 100"_s, u"One\n\n"_s + DatabaseHelper().newBlock().replace(u"|  |  |  |"_s, u"| x |  |  |"_s) + u"\n\nEnd"_s);
         row("tab: code lines", u"```\na\nb\nc‸\n```"_s, u"shift+Up, Tab"_s, u"```\na\n«\tb\n\tc»\n```"_s);
         row("shift+tab: code", u"```\na\n\tbc‸\n```"_s, u"shift+Tab"_s, u"```\na\nbc‸\n```"_s);
         row("spaces before a line", u"One‸"_s, u"Return, type      x, click One"_s, u"O‸ne\n\nx"_s);
@@ -1659,6 +1703,35 @@ ApplicationWindow {
         QVERIFY(!before.contains(nullptr));
     }
 
+    /// What the "/" menu offers for a text: what goes best with it is first (Enter picks that).
+    void slashMenu()
+    {
+        QQmlComponent component(m_engine.get());
+        component.loadFromModule("org.kde.marknote", "SlashMenuPopup");
+        QScopedPointer<QObject> menu(component.create());
+        QVERIFY2(menu, qPrintable(component.errorString()));
+        const auto types = [&](const QString &text) {
+            menu->setProperty("filterText", text);
+            QStringList out;
+            const auto items = menu->property("filteredItems").value<QJSValue>().toVariant().toList();
+            for (const QVariant &item : items) {
+                out << item.toMap().value(u"type"_s).toString();
+            }
+            return out;
+        };
+        const std::pair<QString, QString> first[] = {{u"di"_s, u"divider"_s}, {u"ta"_s, u"table"_s}, {u"tod"_s, u"todo"_s}, {u"To-d"_s, u"todo"_s}, {u"co"_s, u"code"_s},
+                                                     {u"da"_s, u"database"_s}, {u"pa"_s, u"paragraph"_s}, {u"page"_s, u"page"_s}, {u"h2"_s, u"heading2"_s}, {u"heading 3"_s, u"heading3"_s},
+                                                     {u"2"_s, u"heading2"_s}, {u"list"_s, u"unordered_list"_s}, {u"text"_s, u"paragraph"_s}, {u"bulleted"_s, u"unordered_list"_s}, {u"hr"_s, u"divider"_s}, {u"warn"_s, u"callout_WARNING"_s}, {u""_s, u"heading1"_s}};
+        for (const auto &[text, type] : first) {
+            const QStringList found = types(text);
+            QVERIFY2(!found.isEmpty() && found.first() == type, qPrintable(text + u": "_s + found.join(u", "_s)));
+            QCOMPARE(found.last(), u"close"_s);
+        }
+        // Nothing goes with these: there is no menu, and Enter is the text's.
+        QCOMPARE(types(u"usr"_s), QStringList());
+        QCOMPARE(types(u" "_s), QStringList());
+    }
+
     /// The cells of a database: Enter and the arrows go from one to the next, also when the rows are sorted, and
     /// what is not near the window is not made.
     void databaseCells()
@@ -1704,21 +1777,44 @@ ApplicationWindow {
         QCOMPARE(text(), u"2"_s);
         press(u"ctrl+A"_s);
         press(u"type 9"_s); // now the first row
-        press(u"Return"_s);
-        QCOMPARE(text(), u"3"_s);
+        press(u"Return"_s); // (to the one that was below it, as in the web app)
+        QCOMPARE(text(), u"1"_s);
         QVERIFY(model()->toMarkdown().contains(u"| two | 9 |"_s));
         press(u"ctrl+A"_s);
-        press(u"type 1"_s); // now the last one: the caret goes with it
+        press(u"type 5"_s); // now over the last one: the caret goes with it
         press(u"shift+Tab"_s);
-        QCOMPARE(text(), u"three"_s);
-        press(u"Up"_s);
         QCOMPARE(text(), u"one"_s);
+        press(u"Up"_s);
+        QCOMPARE(text(), u"two"_s);
         press(u"Down"_s);
         press(u"Tab"_s);
         press(u"ctrl+A"_s);
-        press(u"type 99"_s); // the first again, while the last one is clicked
+        press(u"type 99"_s); // the first, while the last one is clicked
+        press(u"click three"_s);
+        QCOMPARE(text(), u"three"_s);
+        // The row with the caret becomes the last one: no new row for Enter.
         press(u"click one"_s);
-        QCOMPARE(text(), u"one"_s);
+        press(u"Tab"_s);
+        press(u"type 0"_s); // (Tab selects what is there)
+        press(u"Return"_s);
+        QCOMPARE(text(), u"9"_s);
+        QVERIFY(model()->toMarkdown().contains(u"| one | 0 |"_s));
+        QCOMPARE(model()->toMarkdown().count(u"\n| "_s), 5);
+        // The caret is after the text where Enter and the arrows go.
+        press(u"type 1"_s);
+        press(u"Down"_s);
+        press(u"type 2"_s);
+        press(u"Up"_s);
+        QVERIFY2(model()->toMarkdown().contains(u"| two | 91 |"_s) && model()->toMarkdown().contains(u"| three | 32 |"_s), qPrintable(model()->toMarkdown()));
+
+        // Enter in the last row makes none that the filter would hide.
+        open(note(u"\"filter\":{\"and\":[{\"col\":\"N\",\"op\":\"gt\",\"value\":\"1\"}]}"_s, {u"one"_s, u"two"_s, u"three"_s}));
+        press(u"click three"_s);
+        press(u"End"_s);
+        press(u"type !"_s);
+        press(u"Return"_s);
+        QCOMPARE(model()->toMarkdown().count(u"\n| "_s), 5);
+        QVERIFY(model()->toMarkdown().contains(u"| three! | 3 |"_s));
 
         QStringList many;
         for (int i = 0; i < 1000; ++i) {

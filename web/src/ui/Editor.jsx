@@ -14,9 +14,12 @@ import { tags as t } from '@lezer/highlight';
 import { livePreview } from './livepreview.js';
 import { slashSource } from './slash.js';
 import { emojiSource, emojiShortcodes } from './emojicomplete.js';
+import { menuKeys } from './menukeys.js';
 import { loadEmoji } from '../emoji.js';
 import { blockHandles } from './blockhandles.js';
 import { blockRun, deleteBlocks, duplicateBlocks, moveBlockBy } from './blockcommands.js';
+import { toggleStyle } from '../styles.js';
+import { fenceFor } from '../turninto.js';
 import { caseChanges, textMask } from '../words.js';
 import { colorsOf, paint, parts } from '../colors.js';
 import { todoBlocks } from './todoedit.js';
@@ -69,6 +72,17 @@ function wrap(view, before, after = before, fallback = 'text') {
         changes: { from, to, insert: before + selected + after },
         selection: { anchor: from + before.length, head: from + before.length + selected.length },
     });
+    view.focus();
+}
+
+/** Bold, italic …: on, or off where it is on. */
+function toggle(view, style) {
+    const { from, to, anchor, head } = view.state.selection.main;
+    const r = toggleStyle(view.state.doc.toString(), from, to, style, style === 'code' ? 'code' : 'text');
+    if (r) {
+        const selection = anchor <= head ? { anchor: r.from, head: r.to } : { anchor: r.to, head: r.from };
+        view.dispatch({ changes: r.changes, selection, scrollIntoView: true, annotations: isolateHistory.of('full') });
+    }
     view.focus();
 }
 
@@ -131,11 +145,15 @@ function toggleCodeBlock(view) {
     const last = state.doc.lineAt(to).number;
     // Inside a fence? Count the fence lines above the first line.
     let open = -1;
+    let fence = '';
     for (let n = 1; n <= state.doc.lines; ++n) {
-        if (!/^\s*(```|~~~)/.test(state.doc.line(n).text)) continue;
+        const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(state.doc.line(n).text);
+        if (!m) continue;
         if (open < 0) {
+            if (m[1][0] === '`' && m[2].includes('`')) continue; // code in a line
             open = n;
-        } else {
+            fence = m[1];
+        } else if (m[1].startsWith(fence) && !m[2].trim()) {
             if (first > open && last < n) {
                 view.dispatch({ changes: [{ from: state.doc.line(open).from, to: Math.min(state.doc.length, state.doc.line(open).to + 1) }, { from: Math.max(0, state.doc.line(n).from - 1), to: state.doc.line(n).to }] });
                 view.focus();
@@ -146,9 +164,11 @@ function toggleCodeBlock(view) {
     }
     const a = state.doc.line(first);
     const b = state.doc.line(last);
+    const mark = fenceFor(state.sliceDoc(a.from, b.to).split('\n'));
+    const by = mark.length + 1;
     view.dispatch({
-        changes: [{ from: a.from, insert: '```\n' }, { from: b.to, insert: '\n```' }],
-        selection: { anchor: a.from + 4 + (from - a.from), head: a.from + 4 + (to - a.from) },
+        changes: [{ from: a.from, insert: `${mark}\n` }, { from: b.to, insert: `\n${mark}` }],
+        selection: { anchor: from + by, head: to + by },
     });
     view.focus();
 }
@@ -267,9 +287,9 @@ function lastColor(how) {
 }
 
 export const actions = {
-    bold: (v) => wrap(v, '**'),
-    italic: (v) => wrap(v, '*'),
-    code: (v) => wrap(v, '`', '`', 'code'),
+    bold: (v) => toggle(v, 'bold'),
+    italic: (v) => toggle(v, 'italic'),
+    code: (v) => toggle(v, 'code'),
     link: (v) => wrap(v, '[', '](https://)', 'link'),
     insert: (v, text) => {
         const { from, to } = v.state.selection.main;
@@ -278,7 +298,7 @@ export const actions = {
         v.dispatch({ changes: { from, to, insert: pre + text }, selection: { anchor: from + pre.length + text.length } });
         v.focus();
     },
-    strike: (v) => wrap(v, '~~'),
+    strike: (v) => toggle(v, 'strike'),
     /** Ctrl+K: a link of what is selected in a block; the block itself (or all that is selected) goes otherwise, as in Kate. */
     linkOrDelete: (v) => {
         if (!v.state.selection.main.empty && !blockRun(v.state)?.several) actions.link(v);
@@ -417,6 +437,7 @@ export function Editor({ value, onChange, viewRef, autoFocus, live = true, sugge
                 doc: value,
                 extensions: [
                     basicSetup,
+                    menuKeys(slashData.map((d) => d.autocomplete)),
                     // Above basicSetup's own keys (Ctrl+Alt+Up/Down add cursors there).
                     Prec.highest(keymap.of([
                         tabKey,

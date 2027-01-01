@@ -1066,6 +1066,12 @@ QVariantMap DatabaseHelper::query(const QString &markdown) const
     return db ? DatabaseBlock::query(*db).toVariantMap() : QVariantMap();
 }
 
+bool DatabaseHelper::shows(const QString &markdown, int row) const
+{
+    const auto db = DatabaseBlock::parse(markdown);
+    return db && row >= 0 && row < db->rows.size() && DatabaseBlock::matches(*db, db->rows.at(row), db->view.filter);
+}
+
 QString DatabaseHelper::run(const QString &markdown, QJsonObject op) const
 {
     op[u"line"_s] = 0;

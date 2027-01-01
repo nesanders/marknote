@@ -467,10 +467,12 @@ export async function syncNote(text, api, opts = {}) {
  * own pushed edits as the Doc's, doubling them.
  */
 export function rebaseResult(input, result, current) {
-    if (current === input) return result;
     const [i, r, c] = [input, result, current].map((x) => Review.split(x));
+    // (New paragraphs at the end that are still empty: the Doc has none of them, but the caret can be there.)
+    const empty = Review.split(current, true).body.slice(c.body.length);
+    if (current === input && !empty) return result;
     const body = i.body === r.body ? c.body : patch(c.body, theirsOnto(i.body, c.body, r.body));
-    return Review.join(body, mergeReviewData(i.data, c.data, r.data));
+    return Review.join(body + empty, mergeReviewData(i.data, c.data, r.data), true);
 }
 
 const squash = (t) => t.replace(/\uFFFC/g, '').replace(/\s+/g, ' ').trim();

@@ -85,6 +85,7 @@ Item {
         }
     }
 
+    /// The "/" or ":" menu, from when it starts to show (not when it is drawn in full: Enter may come before) until it closes.
     property var activePopup: null
 
     /// The rich editor page, for comments and suggested edits (docs/review.md).
@@ -261,15 +262,22 @@ Item {
         const x = field.mapFromItem(null, root.arriving.x, 0).x;
         field.cursorPosition = field.positionAt(x, line.y + line.height / 2);
     }
-    /// Another key than Up or Down: the next of those starts from where the caret is then.
+    /// A key pressed in a text field. Another one than Up or Down: the next of those starts from where the caret is then.
     function noteKey(event): void {
         if (event.key !== Qt.Key_Up && event.key !== Qt.Key_Down) {
             root.caretX = -1;
         }
+        // What Backspace or Delete selected next to the text (a line, a table …) is for the next one of these, not for
+        // one after something else was typed.
+        const model = CommandManager.model;
+        if (model?.hasSelection && ![Qt.Key_Backspace, Qt.Key_Delete, Qt.Key_Shift, Qt.Key_Control, Qt.Key_Meta, Qt.Key_Alt, Qt.Key_AltGr].includes(event.key)
+                && !event.matches(StandardKey.Copy) && !event.matches(StandardKey.Cut)) {
+            model.clearSelection();
+        }
     }
 
     function handleKeyEvent(event): bool {
-        if (!activePopup || !activePopup.opened) {
+        if (!activePopup) {
             return false;
         }
 

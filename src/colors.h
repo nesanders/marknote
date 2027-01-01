@@ -52,6 +52,25 @@ QString withoutEmpty(QString text);
 /// ends: for marks that go around a text ("**").
 QList<std::pair<int, int>> parts(const QString &text, int from, int to);
 
+struct Place {
+    int from = 0;
+    int to = 0;
+    int start = 0; ///< of its paragraph
+    int end = 0;
+};
+/// Where text is (code, dividers … are none): a line or a cell of a table each.
+QList<Place> places(const QString &text);
+
+struct Node {
+    enum Kind { Bold, Italic, Strike, Link, Review, Code, Whole } kind = Whole; ///< Whole: one thing (a formula, an address, a tag …)
+    int from = 0;
+    int a = 0; ///< the text in the marks
+    int b = 0;
+    int to = 0;
+};
+/// The marks in a paragraph (from @p from to @p to), outer ones first.
+QList<Node> inlineNodes(const QString &text, int from, int to);
+
 /// A name of the palette, or empty for no colour; without a value: not all the same
 /// (colorsOf), or left as it is (paint).
 struct Look {

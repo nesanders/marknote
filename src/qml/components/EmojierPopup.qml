@@ -18,7 +18,7 @@ Popup {
     signal emojiSelected(string emoji)
 
     onMatchesChanged: listView.currentIndex = 0
-    onOpened: listView.currentIndex = 0
+    onAboutToShow: listView.currentIndex = 0
 
     function moveSelectionUp(): void {
         if (listView.currentIndex > 0) {

@@ -1075,8 +1075,17 @@ Item {
                     return;
                 }
 
-                // A line, table … that Backspace or Delete selected next to the text: either of them takes it out.
-                if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && !selected && model.hasSelection && !EditorActions.suggesting) {
+                // A line, table … that Backspace or Delete selected next to the text: either of them takes it out, and
+                // it can be copied and cut.
+                const cuts = event.matches(StandardKey.Cut);
+                if (!selected && model.hasSelection && (cuts || event.matches(StandardKey.Copy))) {
+                    EditorActions.copyAction.trigger();
+                    if (!cuts || EditorActions.suggesting) {
+                        event.accepted = true;
+                        return;
+                    }
+                }
+                if ((cuts || event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) && !selected && model.hasSelection && !EditorActions.suggesting) {
                     const at = textEdit.cursorPosition;
                     CommandManager.removeBlocks(model.selectedBlocks());
                     model.requestFocus(root.block, at);

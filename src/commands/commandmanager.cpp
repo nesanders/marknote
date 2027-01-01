@@ -238,6 +238,20 @@ static bool isObject(const TreeItem *block)
     }
 }
 
+/// Blocks without text of their own for the caret to be in: what is typed next goes below them.
+static bool hasNoText(const TreeItem *block)
+{
+    switch (block->type()) {
+    case MDOptions::ElementType::HorizontalLine:
+    case MDOptions::ElementType::Attachment:
+    case MDOptions::ElementType::Database:
+    case MDOptions::ElementType::Action:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /// The items of a list, when that is all @p markdown is. (They are the caller's.)
 static QList<TreeItem *> listItemsOf(const QString &markdown, const TreeItem *place)
 {
@@ -572,7 +586,11 @@ void CommandManager::duplicateBlocks(const QList<TreeItem *> &blocks, TreeItem *
     for (const int child : std::as_const(rows)) {
         at = child < at->childCount() ? at->child(child) : at;
     }
-    m_model->requestFocus(at, focused ? position : 0);
+    if (hasNoText(at)) {
+        m_model->selectBlock(at); // (a caret stays where it is: what is typed next would wait for one in there)
+    } else {
+        m_model->requestFocus(at, focused ? position : 0);
+    }
 }
 
 bool CommandManager::moveBlocksBy(const QList<TreeItem *> &blocks, int delta)
@@ -817,6 +835,42 @@ void CommandManager::parseBlock(TreeItem *block, const QString &text)
         return;
     }
     pushCommand(new ParseBlockCommand(block, text, m_model));
+}
+
+void CommandManager::makeBlock(TreeItem *block, const QString &markdown)
+{
+    auto stack = currentUndoStack();
+    if (!isInNote(block) || !stack) {
+        return;
+    }
+    TreeItem *parent = block->parent();
+    const int row = block->row();
+    stack->beginMacro(u"Insert block"_s);
+    pushCommand(new ParseBlockCommand(block, markdown, m_model));
+    TreeItem *made = row < parent->childCount() ? parent->child(row) : nullptr;
+    if (made && made->type() == MDOptions::ElementType::Database) {
+        m_taking = made;
+        Q_EMIT m_model->focusRequested(made, 0); // (what is typed until it is there waits for it)
+    } else if (made && hasNoText(made)) {
+        TreeItem *below = row + 1 < parent->childCount() ? parent->child(row + 1) : nullptr;
+        if (below && below->type() == MDOptions::ElementType::Paragraph && getBlockText(below).trimmed().isEmpty()) {
+            m_model->requestFocus(below, 0);
+        } else {
+            insertParagraphBelow(made, QString());
+        }
+    } else if (made) {
+        m_model->requestFocus(made, made->type() == MDOptions::ElementType::Code ? -1 : 0); // (a diagram starts with an example)
+    }
+    stack->endMacro();
+}
+
+bool CommandManager::takesCaret(TreeItem *block)
+{
+    if (!block || m_taking != block) {
+        return false;
+    }
+    m_taking = nullptr;
+    return true;
 }
 
 void CommandManager::insertRowInTable(TreeItem *block, int index)
@@ -1201,13 +1255,13 @@ void CommandManager::insertBlockBelow(TreeItem *block, const QString &markdown)
     if (paragraph && paragraph != block) {
         pushCommand(new ParseBlockCommand(paragraph, markdown, m_model));
     }
-    if (auto stack = currentUndoStack()) {
-        stack->endMacro();
-    }
     // The paragraph was replaced by what it parsed into: focus that, not the
     // detached paragraph (a later Insert action would otherwise do nothing).
     if (parent && row >= 0 && row < parent->childCount()) {
-        m_model->requestFocus(parent->child(row), -1);
+        focusEndOf(parent->child(row));
+    }
+    if (auto stack = currentUndoStack()) {
+        stack->endMacro();
     }
 }
 
@@ -1535,6 +1589,21 @@ bool CommandManager::isCopiedBlocks(const QString &markdown) const
     return !markdown.isEmpty() && markdown.trimmed() == m_copiedBlocks;
 }
 
+void CommandManager::focusEndOf(TreeItem *block)
+{
+    TreeItem *text = MDTreeModel::edgeTextOf(block, true);
+    if (!hasNoText(text)) {
+        m_model->requestFocus(text, -1);
+        return;
+    }
+    TreeItem *below = text->row() + 1 < text->parent()->childCount() ? text->parent()->child(text->row() + 1) : nullptr;
+    if (below && isText(below)) {
+        m_model->requestFocus(below, 0);
+    } else {
+        insertParagraphBelow(text, QString());
+    }
+}
+
 bool CommandManager::pasteBlocks(TreeItem *block, const QString &before, const QString &after, const QString &markdown)
 {
     auto stack = currentUndoStack();
@@ -1570,9 +1639,11 @@ bool CommandManager::pasteBlocks(TreeItem *block, const QString &before, const Q
     TreeItem *parent = block->parent();
     const int row = block->row();
     const int count = parent->childCount();
+    stack->beginMacro(u"Paste"_s);
     pushCommand(new ParseBlockCommand(block, parts.join(u"\n\n"_s), m_model));
     const int last = row + (parent->childCount() - count) - below;
-    m_model->requestFocus(MDTreeModel::edgeTextOf(parent->child(std::max(row, last)), true), -1);
+    focusEndOf(parent->child(std::max(row, last)));
+    stack->endMacro();
     return true;
 }
 
@@ -1592,14 +1663,16 @@ void CommandManager::pasteOverBlocks(const QList<TreeItem *> &blocks, const QStr
         }
     }
     if (!made) {
-        insertBlockBelow(blockBelowWhichTextGoes(last), markdown);
-        made = m_model->focusedBlock();
+        TreeItem *below = blockBelowWhichTextGoes(last);
+        const int count = below->parent()->childCount();
+        insertBlockBelow(below, markdown);
+        made = below->parent()->child(below->row() + below->parent()->childCount() - count); // the last of them
     }
     removeBlocks(blocks);
-    stack->endMacro();
     if (isInNote(made)) {
-        m_model->requestFocus(made, -1);
+        focusEndOf(made);
     }
+    stack->endMacro();
 }
 
 TreeItem *CommandManager::blockBelowWhichTextGoes(TreeItem *block) const
